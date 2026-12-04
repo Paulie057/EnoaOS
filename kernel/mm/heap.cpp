@@ -157,3 +157,5 @@ void  operator delete(void* p) noexcept   { kfree(p); }
 void  operator delete[](void* p) noexcept { kfree(p); }
 void  operator delete(void* p, size_t) noexcept   { kfree(p); }
 void  operator delete[](void* p, size_t) noexcept { kfree(p); }
+
+extern "C" void __cxa_pure_virtual() { panic("pure virtual call"); }

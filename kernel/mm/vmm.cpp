@@ -119,6 +119,12 @@ uint64_t translate(AddressSpace* as, uint64_t virt) {
     return (*pte & ADDR_MASK) | (virt & 0xFFF);
 }
 
+uint64_t flags_of(AddressSpace* as, uint64_t virt) {
+    uint64_t* pte = walk(as->pml4_phys, virt, false);
+    if (!pte || !(*pte & PRESENT)) return 0;
+    return *pte & ~ADDR_MASK;
+}
+
 bool is_user_range(AddressSpace* as, uint64_t virt, uint64_t len, bool write) {
     if (virt >= USER_TOP || len > USER_TOP - virt) return false;
     for (uint64_t p = virt & ~0xFFFULL; p < virt + len; p += 4096) {

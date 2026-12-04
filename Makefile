@@ -32,12 +32,11 @@ KERNEL_ELF := $(BUILD)/kernel.elf
 FONT_INC   := $(BUILD)/gen/font8x16.inc
 FONT_TTF   ?= /usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf
 
-# ---- user programs: static ELF64, embedded into the kernel ----
-USER_PROGS    := hello bounce primes crash spawner
-USER_CXXFLAGS := $(COMMON_FLAGS) -target x86_64-unknown-none-elf -fno-pic -fno-pie -mgeneral-regs-only
+# ---- user programs: static ELF64, installed to /bin on the disk ----
+USER_PROGS    := hello bounce primes crash spawner cat ls mandel fputest
+USER_CXXFLAGS := $(COMMON_FLAGS) -target x86_64-unknown-none-elf -fno-pic -fno-pie
 USER_LIB_OBJ  := $(BUILD)/user/lib/enoa.o $(BUILD)/user/lib/crt0.o
 USER_ELFS     := $(USER_PROGS:%=$(BUILD)/user/%.elf)
-USER_BLOBS    := $(BUILD)/gen/user_blobs.o
 
 IMG := $(BUILD)/enoaos.img
 
@@ -76,31 +75,22 @@ $(BUILD)/user/%.o: user/%.cpp user/lib/enoa.h common/syscalls.h
 $(BUILD)/user/%.elf: $(BUILD)/user/%.o $(USER_LIB_OBJ) user/linker.ld
 	$(LD) -T user/linker.ld -nostdlib -static -z max-page-size=4096 -o $@ $(USER_LIB_OBJ) $<
 
-$(BUILD)/gen/user_blobs.asm: Makefile
-	@mkdir -p $(dir $@)
-	@{ echo 'section .rodata'; echo 'align 8'; \
-	   echo 'global user_blob_count, user_blob_start, user_blob_end, user_blob_name'; \
-	   echo 'user_blob_count: dq $(words $(USER_PROGS))'; \
-	   echo 'user_blob_start:'; for p in $(USER_PROGS); do echo "  dq blob_$$p"; done; \
-	   echo 'user_blob_end:';   for p in $(USER_PROGS); do echo "  dq blob_$${p}_end"; done; \
-	   echo 'user_blob_name:';  for p in $(USER_PROGS); do echo "  dq name_$$p"; done; \
-	   for p in $(USER_PROGS); do echo "name_$$p: db \"$$p\", 0"; done; \
-	   for p in $(USER_PROGS); do echo 'align 16'; echo "blob_$$p: incbin \"$(BUILD)/user/$$p.elf\""; echo "blob_$${p}_end:"; done; \
-	   echo 'section .note.GNU-stack noalloc noexec nowrite progbits'; } > $@
+$(KERNEL_ELF): $(KERNEL_OBJ) kernel/linker.ld
+	$(LD) -T kernel/linker.ld -nostdlib -static -z max-page-size=4096 -o $@ $(KERNEL_OBJ)
 
-$(USER_BLOBS): $(BUILD)/gen/user_blobs.asm $(USER_ELFS)
-	$(NASM) -f elf64 $< -o $@
-
-$(KERNEL_ELF): $(KERNEL_OBJ) $(USER_BLOBS) kernel/linker.ld
-	$(LD) -T kernel/linker.ld -nostdlib -static -z max-page-size=4096 -o $@ $(KERNEL_OBJ) $(USER_BLOBS)
-
-$(IMG): $(BOOT_EFI) $(KERNEL_ELF)
-	rm -f $@
+# GPT disk, one EFI System Partition (FAT32) at 1 MiB holding the bootloader, kernel and /bin
+ESP_IMG := $(BUILD)/esp.img
+$(IMG): $(BOOT_EFI) $(KERNEL_ELF) $(USER_ELFS) $(wildcard rootfs/*)
+	rm -f $@ $(ESP_IMG)
+	mkfs.fat -C -F 32 -n ENOAOS $(ESP_IMG) 63488 >/dev/null
+	mmd   -i $(ESP_IMG) ::/EFI ::/EFI/BOOT ::/EnoaOS ::/bin
+	mcopy -i $(ESP_IMG) $(BOOT_EFI) ::/EFI/BOOT/BOOTX64.EFI
+	mcopy -i $(ESP_IMG) $(KERNEL_ELF) ::/EnoaOS/kernel.elf
+	for p in $(USER_PROGS); do mcopy -i $(ESP_IMG) $(BUILD)/user/$$p.elf ::/bin/$$p; done
+	mcopy -i $(ESP_IMG) rootfs/* ::/
 	dd if=/dev/zero of=$@ bs=1M count=64 status=none
-	mkfs.fat -F 32 -n ENOAOS $@ >/dev/null
-	mmd   -i $@ ::/EFI ::/EFI/BOOT ::/EnoaOS
-	mcopy -i $@ $(BOOT_EFI) ::/EFI/BOOT/BOOTX64.EFI
-	mcopy -i $@ $(KERNEL_ELF) ::/EnoaOS/kernel.elf
+	sgdisk -o -n 1:2048:+62M -t 1:ef00 -c 1:EnoaOS $@ >/dev/null
+	dd if=$(ESP_IMG) of=$@ bs=512 seek=2048 conv=notrunc status=none
 	@echo "==> $@ hotovo"
 
 $(BUILD)/OVMF_VARS.fd:

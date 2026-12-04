@@ -1,6 +1,7 @@
 #include "sched.h"
 #include "timer.h"
 #include "../arch/x86_64/cpu.h"
+#include "../arch/x86_64/fpu.h"
 #include "../arch/x86_64/gdt.h"
 #include "../arch/x86_64/idt.h"
 #include "../lib/print.h"
@@ -62,6 +63,8 @@ void schedule() {
     gdt::set_kernel_stack(next->kstack_top);
     syscall_kstack = next->kstack_top;
     vmm::activate(next->proc ? next->proc->as : vmm::kernel_space());
+    fpu::save(prev->fpu);
+    fpu::restore(next->fpu);
     switch_context(&prev->rsp, next->rsp);
 }
 
@@ -73,6 +76,7 @@ Thread* alloc_thread(const char* name) {
     t->kstack = (uint8_t*)kmalloc(sched::KSTACK_SIZE);
     if (!t->kstack) panic("sched: nelze alokovat zasobnik");
     t->kstack_top = ((uint64_t)t->kstack + sched::KSTACK_SIZE) & ~0xFULL;
+    fpu::init_state(t->fpu);
     return t;
 }
 
@@ -131,6 +135,7 @@ void init() {
     boot->id = next_id++;
     memcpy(boot->name, "kmain", 6);
     boot->state = ThreadState::Running;
+    fpu::init_state(boot->fpu);
     uint64_t rsp; asm volatile("mov %%rsp, %0" : "=r"(rsp));
     boot->kstack_top = rsp;   // boot stack from the bootloader; kmain never enters ring 3
     boot->all_next = all_threads; all_threads = boot;
@@ -166,11 +171,12 @@ Thread* build_kthread(const char* name, void (*fn)(void*), void* arg) {
     return t;
 }
 
-Thread* create_user_thread(Process* p, const char* name, uint64_t entry, uint64_t user_stack) {
+Thread* create_user_thread(Process* p, const char* name, uint64_t entry, uint64_t user_stack, uint64_t arg) {
     Thread* t = alloc_thread(name);
     t->proc = p;
     auto* sp = (uint64_t*)(t->kstack_top - 96);
     for (int i = 0; i < 6; i++) sp[i] = 0;       // r15..rbx
+    sp[3] = arg;                                 // r12 -> rdi in uthread_trampoline
     sp[6]  = (uint64_t)uthread_trampoline;
     sp[7]  = entry;                              // rip
     sp[8]  = gdt::USER_CODE;                     // cs

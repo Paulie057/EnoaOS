@@ -3,9 +3,15 @@
 #include "arch/x86_64/acpi.h"
 #include "arch/x86_64/apic.h"
 #include "arch/x86_64/cpu.h"
+#include "arch/x86_64/fpu.h"
 #include "arch/x86_64/gdt.h"
 #include "arch/x86_64/idt.h"
+#include "drivers/ahci.h"
+#include "drivers/block.h"
 #include "drivers/console.h"
+#include "drivers/pci.h"
+#include "fs/fat32.h"
+#include "fs/vfs.h"
 #include "drivers/keyboard.h"
 #include "drivers/serial.h"
 #include "lib/print.h"
@@ -47,7 +53,7 @@ static void logo() {
     kprintf("\n");
     for (int i = 0; i < 6; i++) { kset_color(grad[i]); kprintf("  %s\n", art[i]); }
     kset_color(color::GREY);
-    kprintf("  v0.2 \"Genesis\"  -  x86_64  -  (c) EnoaSoft\n\n");
+    kprintf("  v0.3 \"Genesis\"  -  x86_64  -  (c) EnoaSoft\n\n");
     kreset_color();
 }
 
@@ -67,7 +73,7 @@ static void statusd(void*) {
                   s / 3600, (s / 60) % 60, s % 60);
         {
             IrqGuard g;
-            console::set_status("EnoaOS 0.2", right);
+            console::set_status("EnoaOS 0.3", right);
         }
         sched::sleep_ms(1000);
     }
@@ -79,7 +85,7 @@ extern "C" [[noreturn]] void kmain(enoa::BootInfo* bi) {
     if (bi->magic != enoa::BOOTINFO_MAGIC) cpu::halt_forever();
 
     console::init(bi->fb);
-    console::set_status("EnoaOS 0.2", "boot...");
+    console::set_status("EnoaOS 0.3", "boot...");
     logo();
 
     gdt::init();                ok("GDT + TSS");
@@ -102,6 +108,7 @@ extern "C" [[noreturn]] void kmain(enoa::BootInfo* bi) {
     ioapic::init();
     ok("APIC: LAPIC id %u, IOAPIC %u GSI, PIC vypnut", lapic::id(), ioapic::gsi_count());
 
+    fpu::init();                ok("FPU/SSE (fxsave pri prepnuti)");
     sched::init();
     timer::init();
     ok("Scheduler + LAPIC timer %u Hz (%u tiku/ms)", timer::HZ, lapic::timer_ticks_per_ms());
@@ -110,6 +117,20 @@ extern "C" [[noreturn]] void kmain(enoa::BootInfo* bi) {
     cpu::sti();
 
     asm volatile("int3");       // self-test of the exception path
+
+    pci::init();
+    ok("PCI: %d zarizeni", pci::count());
+    int disks = ahci::init();
+    ok("AHCI: %d SATA disk(y), %d blokovych zarizeni", disks, block::count());
+    for (int i = 0; i < block::count() && !vfs::root_fs(); i++) {
+        BlockDevice* d = block::get(i);
+        if (!fat32::probe(d)) continue;
+        if (auto* fs = fat32::mount(d)) {
+            vfs::mount_root(fs, d->name);
+            ok("VFS: / = %s (fat32, %lu MiB)", d->name, fs->total_bytes() >> 20);
+        }
+    }
+    if (!vfs::root_fs()) { kset_color(color::RED); kprintf("  [CHYBA] korenovy souborovy system nenalezen\n"); kreset_color(); }
 
     sched::spawn_kernel("statusd", statusd, nullptr);
     shell::run(bi);

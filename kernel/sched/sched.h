@@ -18,6 +18,7 @@ struct Thread {
     Process*    proc;           // nullptr = kernel thread
     Thread*     next;           // run queue / wait queue link
     Thread*     all_next;       // list of all threads
+    alignas(16) uint8_t fpu[512];   // FXSAVE area
 };
 
 // Threads blocked on a condition. Use under IrqGuard:
@@ -35,7 +36,7 @@ constexpr uint32_t TIME_SLICE  = 5;      // ticks (50 ms)
 
 void    init();                           // current context becomes thread "kmain"
 Thread* spawn_kernel(const char* name, void (*fn)(void*), void* arg);
-Thread* create_user_thread(Process* p, const char* name, uint64_t entry, uint64_t user_stack);
+Thread* create_user_thread(Process* p, const char* name, uint64_t entry, uint64_t user_stack, uint64_t arg);
 Thread* current();
 bool    running();
 

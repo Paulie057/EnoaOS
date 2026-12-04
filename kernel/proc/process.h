@@ -2,6 +2,7 @@
 #include <stdint.h>
 #include "../sched/sched.h"
 #include "../mm/vmm.h"
+#include "../fs/vfs.h"
 
 struct Process {
     bool              used;
@@ -17,6 +18,9 @@ struct Process {
     bool              kill_requested;
     uint64_t          start_tick;
     WaitQueue         waiters;
+    vfs::File*        fds[16];
+    char              path[64];
+    char              cwd[64];
 };
 
 namespace process {
@@ -25,12 +29,12 @@ constexpr int MAX = 64;
 constexpr uint64_t USER_STACK_TOP  = 0x00007FFFFFFFF000ULL;
 constexpr uint64_t USER_STACK_SIZE = 64 * 1024;
 
-// Built-in programs (linked into the kernel image)
-struct Program { const char* name; const uint8_t* data; uint64_t size; const char* desc; };
-const Program* programs(int* count);
-const Program* find_program(const char* name);
+constexpr int MAX_FDS = 16;
+constexpr int ARGS_MAX = 200;
 
-Process* spawn(const char* program, bool detached, const char** error);
+// program: absolute path, or a bare name looked up in /bin
+// cwd: working directory for relative paths (nullptr = inherit from the caller, or "/")
+Process* spawn(const char* program, const char* args, const char* cwd, bool detached, const char** error);
 int      wait(Process* p);              // blocks until exit, releases the slot
 Process* current();
 Process* find(int pid);               // includes exited-but-not-waited

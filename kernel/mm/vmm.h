@@ -35,6 +35,7 @@ AddressSpace* kernel_space();
 bool     map(AddressSpace* as, uint64_t virt, uint64_t phys, uint64_t flags);
 uint64_t unmap(AddressSpace* as, uint64_t virt);            // returns old phys (0 if none)
 uint64_t translate(AddressSpace* as, uint64_t virt);        // phys or 0
+uint64_t flags_of(AddressSpace* as, uint64_t virt);         // PTE flag bits or 0
 bool     is_user_range(AddressSpace* as, uint64_t virt, uint64_t len, bool write);
 
 void* map_mmio(uint64_t phys, uint64_t size);

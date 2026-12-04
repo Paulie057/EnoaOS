@@ -35,8 +35,18 @@ inline int  getpid()                       { return (int)syscall0(sys::GETPID); 
 inline uint64_t uptime_ms()                { return (uint64_t)syscall0(sys::UPTIME_MS); }
 inline long fb_fill(int x, int y, int w, int h, uint32_t rgb) { return syscall5(sys::FB_FILL, x, y, w, h, rgb); }
 inline long fb_info(uint32_t out[2])       { return syscall1(sys::FB_INFO, (long)out); }
-inline int  spawn(const char* prog)        { return (int)syscall1(sys::SPAWN, (long)prog); }
+inline int  spawn(const char* prog, const char* args = "") { return (int)syscall2(sys::SPAWN, (long)prog, (long)args); }
 inline int  wait(int pid)                  { return (int)syscall1(sys::WAIT, pid); }
+inline long syscall3(long n, long a, long b, long c) {
+    long r; asm volatile("syscall" : "=a"(r) : "a"(n), "D"(a), "S"(b), "d"(c) : "rcx", "r11", "memory"); return r;
+}
+inline int  open(const char* path)                 { return (int)syscall1(sys::OPEN, (long)path); }
+inline long read(int fd, void* buf, size_t len)    { return syscall3(sys::READ, fd, (long)buf, (long)len); }
+inline int  close(int fd)                          { return (int)syscall1(sys::CLOSE, fd); }
+inline int  stat(const char* path, sys::DirEntry* out) { return (int)syscall2(sys::STAT, (long)path, (long)out); }
+inline int  readdir(const char* path, uint64_t i, sys::DirEntry* out) { return (int)syscall3(sys::READDIR, (long)path, (long)i, (long)out); }
+
+const char* args();                    // command line arguments (one string)
 
 size_t strlen(const char* s);
 void   print(const char* s);

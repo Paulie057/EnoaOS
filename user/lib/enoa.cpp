@@ -5,7 +5,11 @@ void* memset(void* d, int c, size_t n) { auto p = (uint8_t*)d; while (n--) *p++ 
 void* memcpy(void* d, const void* s, size_t n) { auto a = (uint8_t*)d; auto b = (const uint8_t*)s; while (n--) *a++ = *b++; return d; }
 }
 
+extern "C" const char* __enoa_args;
+
 namespace enoa {
+
+const char* args() { return __enoa_args ? __enoa_args : ""; }
 
 size_t strlen(const char* s) { size_t n = 0; while (s[n]) n++; return n; }
 
@@ -40,6 +44,16 @@ int printf(const char* f, ...) {
         case 'x': num(b, lng ? va_arg(ap, unsigned long) : va_arg(ap, unsigned), 16, false, width, pad); break;
         case 's': { const char* s = va_arg(ap, const char*); while (*s) b.put(*s++); break; }
         case 'c': b.put((char)va_arg(ap, int)); break;
+        case 'f': {
+            double v = va_arg(ap, double);
+            if (v < 0) { b.put('-'); v = -v; }
+            uint64_t ip = (uint64_t)v;
+            num(b, ip, 10, false, 0, ' ');
+            b.put('.');
+            double frac = v - (double)ip;
+            for (int k = 0; k < (width ? width : 4); k++) { frac *= 10; int dgt = (int)frac; b.put((char)('0' + dgt)); frac -= dgt; }
+            break;
+        }
         default:  b.put(*f);
         }
     }

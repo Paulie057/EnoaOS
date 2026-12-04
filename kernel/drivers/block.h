@@ -1,0 +1,27 @@
+#pragma once
+#include <stdint.h>
+
+// Block devices: whole disks (drivers) and partitions (views into a parent).
+struct BlockDevice {
+    char     name[16];
+    char     model[41];
+    uint64_t sectors;            // 512-byte sectors
+    bool (*read)(BlockDevice* dev, uint64_t lba, uint32_t count, void* buf);
+    bool (*write)(BlockDevice* dev, uint64_t lba, uint32_t count, const void* buf);
+    void*        driver;         // driver private data
+    BlockDevice* parent;         // set for partitions
+    uint64_t     offset;         // partition start LBA in parent
+    char         part_type[24];
+};
+
+namespace block {
+constexpr uint32_t SECTOR = 512;
+
+void         add(BlockDevice* dev);          // registers + scans partitions
+int          count();
+BlockDevice* get(int i);
+BlockDevice* find(const char* name);
+
+bool read(BlockDevice* dev, uint64_t lba, uint32_t count, void* buf);
+bool write(BlockDevice* dev, uint64_t lba, uint32_t count, const void* buf);
+}

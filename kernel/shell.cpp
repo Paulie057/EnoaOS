@@ -2,7 +2,10 @@
 #include "arch/x86_64/acpi.h"
 #include "arch/x86_64/apic.h"
 #include "arch/x86_64/cpu.h"
+#include "drivers/block.h"
 #include "drivers/console.h"
+#include "drivers/pci.h"
+#include "fs/vfs.h"
 #include "drivers/keyboard.h"
 #include "lib/print.h"
 #include "lib/string.h"
@@ -21,12 +24,19 @@ const enoa::BootInfo* boot;
 
 constexpr int LINE_MAX = 128;
 char history[LINE_MAX];
+char cwd[vfs::PATH_MAX] = "/";
 
 void prompt() {
     kset_color(color::GREEN);   kprintf("root");
     kset_color(color::GREY);    kprintf("@");
     kset_color(color::BLUE);    kprintf("enoaos");
+    kset_color(color::ORANGE);  kprintf(" %s", cwd);
     kset_color(color::WHITE);   kprintf(" > ");
+}
+
+bool resolve(const char* arg, char* out) {
+    if (!vfs::normalize(cwd, *arg ? arg : ".", out, vfs::PATH_MAX)) { kprintf("  prilis dlouha cesta\n"); return false; }
+    return true;
 }
 
 int read_line(char* buf, int max) {
@@ -75,7 +85,7 @@ void err(const char* fmt, const char* a = "") { kset_color(color::RED); kprintf(
 void cmd_help(const char*);
 
 void cmd_about(const char*) {
-    kset_color(color::ORANGE); kprintf("EnoaOS 0.2 \"Genesis\""); kreset_color();
+    kset_color(color::ORANGE); kprintf("EnoaOS 0.3 \"Genesis\""); kreset_color();
     kprintf(" - vyvojarsky OS od nuly, (c) EnoaSoft\n");
     kprintf("  bootloader : %s\n", boot->bootloader);
     kprintf("  kernel     : %lu KiB @ 0x%lx (phys 0x%lx)\n", boot->kernel_size / 1024, boot->kernel_virt, boot->kernel_phys);
@@ -202,19 +212,86 @@ void cmd_ps(const char*) {
     kreset_color();
 }
 
-void cmd_ls(const char*) {
-    int n; auto* p = process::programs(&n);
-    for (int i = 0; i < n; i++) {
-        kset_color(color::CYAN); kprintf("  %-10s", p[i].name);
-        kset_color(color::GREY); kprintf("%5lu B  %s\n", p[i].size, p[i].desc);
-    }
+void cmd_ls(const char* arg) {
+    char path[vfs::PATH_MAX];
+    if (!resolve(arg, path)) return;
+    struct Ctx { int files, dirs; uint64_t bytes; } c{0, 0, 0};
+    bool ok = vfs::list(path, [](const vfs::DirEntry& e, void* p) {
+        auto* c = (Ctx*)p;
+        if (e.dir) { kset_color(color::BLUE); kprintf("  %-28s", e.name); kset_color(color::GREY); kprintf("   <DIR>\n"); c->dirs++; }
+        else { kset_color(color::WHITE); kprintf("  %-28s", e.name); kset_color(color::GREY); kprintf("%8lu B\n", e.size); c->files++; c->bytes += e.size; }
+        return true;
+    }, &c);
     kreset_color();
+    if (!ok) { err("  adresar nenalezen: %s\n", path); return; }
+    kset_color(color::GREY); kprintf("  %d souboru (%lu B), %d adresaru\n", c.files, c.bytes, c.dirs); kreset_color();
 }
 
-void run_program(const char* name, bool background) {
-    if (!*name) { kprintf("  pouziti: %s PROGRAM   (seznam: ls)\n", background ? "bg" : "run"); return; }
+void cmd_cd(const char* arg) {
+    char path[vfs::PATH_MAX];
+    if (!resolve(*arg ? arg : "/", path)) return;
+    vfs::Inode n;
+    if (!vfs::lookup(path, n) || !n.dir) { err("  adresar nenalezen: %s\n", path); return; }
+    memcpy(cwd, path, sizeof(cwd));
+}
+
+void cmd_cat(const char* arg) {
+    if (!*arg) { kprintf("  pouziti: cat SOUBOR\n"); return; }
+    char path[vfs::PATH_MAX];
+    if (!resolve(arg, path)) return;
+    vfs::File* f = vfs::open(path);
+    if (!f) { err("  soubor nenalezen: %s\n", path); return; }
+    char buf[513];
+    int64_t n;
+    bool binary = false;
+    while ((n = vfs::read(f, buf, 512)) > 0) {
+        for (int64_t i = 0; i < n; i++) {
+            if (buf[i] == '\r') buf[i] = ' ';
+            else if (!buf[i] || (buf[i] < 32 && buf[i] != '\n' && buf[i] != '\t')) { binary = true; break; }
+        }
+        if (binary) break;
+        buf[n] = 0;
+        kprintf("%s", buf);
+    }
+    if (binary) err("\n  [binarni soubor - vypis zastaven]\n");
+    vfs::close(f);
+}
+
+void cmd_lspci(const char*) {
+    for (int i = 0; i < pci::count(); i++) {
+        auto& d = pci::get(i);
+        kset_color(color::GREY);  kprintf("  %02x:%02x.%x  ", d.bus, d.slot, d.func);
+        kset_color(color::CYAN);  kprintf("%04x:%04x  ", d.vendor, d.device);
+        kreset_color();           kprintf("[%02x%02x] %s\n", d.class_code, d.subclass, pci::class_name(d.class_code, d.subclass));
+    }
+}
+
+void cmd_disks(const char*) {
+    for (int i = 0; i < block::count(); i++) {
+        BlockDevice* d = block::get(i);
+        uint64_t mib = d->sectors * 512 >> 20;
+        if (d->parent) kprintf("    %-10s %6lu MiB  %s, od LBA %lu\n", d->name, mib, d->part_type, d->offset);
+        else { kset_color(color::CYAN); kprintf("  %-12s", d->name); kreset_color(); kprintf("%6lu MiB  %s\n", mib, d->model); }
+    }
+    if (auto* fs = vfs::root_fs())
+        kprintf("  / = %s (%s), %lu MiB, volne %lu MiB\n", vfs::root_source(), fs->type(), fs->total_bytes() >> 20, fs->free_bytes() >> 20);
+}
+
+void run_program(const char* line, bool background) {
+    if (!*line) { kprintf("  pouziti: %s PROGRAM [argumenty]   (programy: ls /bin)\n", background ? "bg" : "run"); return; }
+    char name[vfs::PATH_MAX];
+    int i = 0;
+    while (line[i] && line[i] != ' ' && i < vfs::PATH_MAX - 1) { name[i] = line[i]; i++; }
+    name[i] = 0;
+    const char* args = line + i;
+    while (*args == ' ') args++;
+    char path[vfs::PATH_MAX];
+    const char* prog = name;
+    bool has_slash = false;
+    for (const char* c = name; *c; c++) if (*c == '/') has_slash = true;
+    if (has_slash) { if (!resolve(name, path)) return; prog = path; }
     const char* e = nullptr;
-    Process* p = process::spawn(name, background, &e);
+    Process* p = process::spawn(prog, args, cwd, background, &e);
     if (!p) { err("  nelze spustit: %s\n", e); return; }
     if (background) { kprintf("  [%d] %s bezi na pozadi\n", p->pid, p->name); return; }
     process::set_foreground(p);
@@ -234,8 +311,13 @@ struct Cmd { const char* name; void (*fn)(const char*); const char* desc; };
 const Cmd CMDS[] = {
     {"help",     cmd_help,     "tento seznam"},
     {"about",    cmd_about,    "informace o systemu"},
-    {"ls",       cmd_ls,       "seznam programu"},
-    {"run",      [](const char* a) { run_program(a, false); }, "spust program (Ctrl+C ukonci)"},
+    {"ls",       cmd_ls,       "obsah adresare"},
+    {"cd",       cmd_cd,       "zmen adresar"},
+    {"pwd",      [](const char*) { kprintf("%s\n", cwd); }, "aktualni adresar"},
+    {"cat",      cmd_cat,      "vypis textovy soubor"},
+    {"disks",    cmd_disks,    "disky, oddily, souborovy system"},
+    {"lspci",    cmd_lspci,    "zarizeni na PCI"},
+    {"run",      [](const char* a) { run_program(a, false); }, "spust program z /bin (Ctrl+C ukonci)"},
     {"bg",       [](const char* a) { run_program(a, true); },  "spust program na pozadi"},
     {"ps",       cmd_ps,       "bezici thready a procesy"},
     {"kill",     cmd_kill,     "ukonci proces podle PID"},
@@ -272,7 +354,7 @@ void run(const enoa::BootInfo* bi) {
     kprintf("\nNapis ");
     kset_color(color::CYAN); kprintf("help"); kreset_color();
     kprintf(" pro prikazy, ");
-    kset_color(color::CYAN); kprintf("ls"); kreset_color();
+    kset_color(color::CYAN); kprintf("ls /bin"); kreset_color();
     kprintf(" pro programy.\n\n");
 
     char line[LINE_MAX];

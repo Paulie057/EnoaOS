@@ -13,6 +13,6 @@ SECTIONS {
     .text   : ALIGN(4096) { *(.text._start) *(.text .text.*) } :text
     .rodata : ALIGN(4096) { *(.rodata .rodata.*) } :rodata
     .data   : ALIGN(4096) { *(.data .data.*) } :data
-    .bss    : { *(COMMON) *(.bss .bss.*) } :data
+    .bss    : ALIGN(4096) { *(COMMON) *(.bss .bss.*) } :data
     /DISCARD/ : { *(.eh_frame*) *(.note .note.*) *(.comment) }
 }

@@ -2,7 +2,7 @@
 
 Hobby operační systém od nuly — vlastní UEFI bootloader + C++20 kernel pro x86_64. (c) EnoaSoft
 
-## Stav (v0.2 "Genesis")
+## Stav (v0.3 "Genesis")
 
 **EnoaBoot** (`boot/`) – UEFI aplikace (PE32+), žádné gnu-efi, vlastní `efi.h`
 - nastaví GOP video mód, načte `\EnoaOS\kernel.elf`, postaví stránkování (HHDM + higher-half kernel)
@@ -14,19 +14,25 @@ Hobby operační systém od nuly — vlastní UEFI bootloader + C++20 kernel pro
 - **multitasking**: kernel thready, preemptivní round-robin (50 ms), sleep, wait queues, reaper
 - **userspace**: ring 3, `syscall`/`sysret`, procesy s vlastním adresním prostorem, ELF loader,
   pád procesu nezabije kernel, Ctrl+C / `kill`
+- **FPU/SSE**: stav (fxsave) se ukládá při každém přepnutí, userspace smí používat SSE/double
+- **úložiště**: PCI enumerace, AHCI (SATA, DMA), block layer, GPT/MBR oddíly, FAT32 (čtení, LFN), VFS
 - **ovladače**: framebuffer konzole + stavový řádek, COM1, PS/2 klávesnice
-- **shell**: `help ls run bg ps kill mem memmap cpu acpi uptime alloc heaptest peek echo clear int3 crash reboot shutdown`
+- **shell**: `help ls cd pwd cat disks lspci run bg ps kill mem memmap cpu acpi uptime alloc heaptest peek echo clear int3 crash reboot shutdown`
 
-**Userspace** (`user/`) – `libenoa` (syscall wrappery, printf, read_line) + programy
-`hello`, `bounce`, `primes`, `crash`, `spawner`. Programy se zatím vkládají do kernelu (`user_blobs.asm`).
+**Userspace** (`user/`) – `libenoa` (syscally, printf včetně `%f`, read_line, argumenty) + programy v `/bin` na disku:
+`hello`, `bounce`, `primes`, `crash`, `spawner`, `cat`, `ls`, `mandel`, `fputest`.
+Procesy mají argumenty, pracovní adresář a tabulku souborů (`open/read/close/stat/readdir`).
 ABI syscallů je v `common/syscalls.h`.
+
+**Disk image** – GPT, jeden EFI System oddíl (FAT32) s `EFI/BOOT/BOOTX64.EFI`, `EnoaOS/kernel.elf`,
+`bin/*` a obsahem složky `rootfs/`. Stejný image jde zapsat na USB a nabootovat na reálném PC.
 
 ## Build
 
-Potřeba: `clang`, `lld`, `nasm`, `python3` + Pillow, `mtools`, `dosfstools`, `qemu-system-x86`, `ovmf`.
+Potřeba: `clang`, `lld`, `nasm`, `python3` + Pillow, `mtools`, `dosfstools`, `gdisk`, `qemu-system-x86`, `ovmf`.
 
 ```sh
-sudo apt install clang lld nasm mtools dosfstools qemu-system-x86 ovmf python3-pil
+sudo apt install clang lld nasm mtools dosfstools gdisk qemu-system-x86 ovmf python3-pil
 make          # build/enoaos.img
 make run      # QEMU + OVMF, sériový log v terminálu
 make debug    # QEMU čeká na gdb (target remote :1234, symbol-file build/kernel.elf)
@@ -44,9 +50,11 @@ kernel/arch/x86_64/    entry, GDT, IDT, ISR, ACPI, APIC, PIT/PIC
 kernel/mm/             pmm, vmm, heap
 kernel/sched/          scheduler, context switch, timer
 kernel/proc/           procesy, ELF loader, syscally
-kernel/drivers/        console, serial, keyboard
+kernel/drivers/        console, serial, keyboard, pci, ahci, block
+kernel/fs/             vfs, fat32
 kernel/shell.cpp       vestavěný shell
-user/                  libenoa + ukázkové programy
+user/                  libenoa + programy (instalují se do /bin)
+rootfs/                soubory kopírované do kořene disku
 tools/mkfont.py        bitmapový font z DejaVu Sans Mono
 ```
 
@@ -64,8 +72,8 @@ Vývojářský OS EnoaSoft (web, hry, mobil). Postaveno kompletně na vlastním 
 ## Roadmapa
 
 1. ~~VMM, heap~~ · ~~ACPI + APIC~~ · ~~multitasking~~ · ~~userspace + syscally~~ (v0.2)
-2. **FPU/SSE** – ukládání stavu při přepnutí (fxsave/xsave), userspace bez `-mgeneral-regs-only`
-3. **Úložiště + VFS** – PCI, AHCI/NVMe/virtio-blk, FAT32 → vlastní FS, programy z disku místo vkládání
+2. ~~FPU/SSE~~ · ~~PCI + AHCI~~ · ~~GPT + FAT32 + VFS~~ · ~~programy z disku~~ (v0.3)
+3. **Zápis na disk** – FAT32 write, `write/create/mkdir/unlink` syscally, page cache; NVMe, USB mass storage; vlastní FS (EnoaFS)
 4. **SMP** – AP trampolína, per-CPU data (`swapgs`), spinlocky
 5. **libc + toolchain** – port libc (mlibc / vlastní), `fork`/`exec`, signály, pipes, terminál
 6. **Síť** – virtio-net / e1000, TCP/IP, TLS (potřeba pro online aktivaci licencí)

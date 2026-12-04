@@ -39,9 +39,13 @@ bool load(vmm::AddressSpace* as, const uint8_t* data, uint64_t size, uint64_t* e
         uint64_t end   = (ph->vaddr + ph->memsz + 0xFFF) & ~0xFFFULL;
         for (uint64_t v = start; v < end; v += 4096) {
             uint64_t phys = vmm::translate(as, v);
-            if (!phys) {                                        // pages may be shared by two segments
+            if (!phys) {
                 phys = pmm::alloc_page();                       // zeroed -> .bss for free
                 if (!phys || !vmm::map(as, v, phys, flags)) return fail("nedostatek pameti");
+            } else {                                            // page shared by two segments: union of rights
+                uint64_t merged = vmm::flags_of(as, v) | (flags & vmm::WRITE);
+                if (!(flags & vmm::NX)) merged &= ~vmm::NX;
+                vmm::map(as, v, phys, merged);
             }
             // copy the part of the file image that falls into this page
             uint64_t file_lo = ph->vaddr, file_hi = ph->vaddr + ph->filesz;

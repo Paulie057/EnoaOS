@@ -6,37 +6,15 @@
 #include "../mm/pmm.h"
 #include "../sched/timer.h"
 #include "../drivers/keyboard.h"
+#include "../mm/heap.h"
 
-// user_blobs.asm (generated): name table + embedded ELF files
-extern "C" const uint8_t* const user_blob_start[];
-extern "C" const uint8_t* const user_blob_end[];
-extern "C" const char* const    user_blob_name[];
-extern "C" const uint64_t       user_blob_count;
+static const char* strchr_(const char* s, char c) { for (; *s; s++) if (*s == c) return s; return nullptr; }
 
 namespace {
 
 Process  table[process::MAX];
 int      next_pid = 1;
 Process* fg;
-process::Program progs[32];
-int      prog_count = -1;
-
-const char* describe(const char* n) {
-    if (!strcmp(n, "hello"))  return "pozdrav, ukazka syscallu a cteni z klavesnice";
-    if (!strcmp(n, "bounce")) return "animace ctverce pres FB_FILL (spust na pozadi: bg)";
-    if (!strcmp(n, "primes")) return "CPU narocny vypocet prvocisel (test preempce)";
-    if (!strcmp(n, "crash"))  return "zapise na NULL - kernel ho ukonci a prezije";
-    if (!strcmp(n, "spawner"))return "spusti dalsi procesy pres SPAWN/WAIT";
-    return "";
-}
-
-void load_programs() {
-    if (prog_count >= 0) return;
-    prog_count = 0;
-    for (uint64_t i = 0; i < user_blob_count && prog_count < 32; i++)
-        progs[prog_count++] = {user_blob_name[i], user_blob_start[i],
-                               (uint64_t)(user_blob_end[i] - user_blob_start[i]), describe(user_blob_name[i])};
-}
 
 bool map_user_stack(vmm::AddressSpace* as) {
     for (uint64_t v = process::USER_STACK_TOP - process::USER_STACK_SIZE; v < process::USER_STACK_TOP; v += 4096) {
@@ -50,29 +28,29 @@ bool map_user_stack(vmm::AddressSpace* as) {
 
 namespace process {
 
-const Program* programs(int* count) { load_programs(); *count = prog_count; return progs; }
-
-const Program* find_program(const char* name) {
-    load_programs();
-    for (int i = 0; i < prog_count; i++) if (!strcmp(progs[i].name, name)) return &progs[i];
-    return nullptr;
-}
-
-Process* spawn(const char* name, bool detached, const char** error) {
-    const Program* prog = find_program(name);
-    if (!prog) { if (error) *error = "program nenalezen"; return nullptr; }
+Process* spawn(const char* program, const char* args, const char* cwd, bool detached, const char** error) {
+    if (!cwd) cwd = current() ? current()->cwd : "/";
+    char path[64];
+    if (strchr_(program, '/')) { if (!vfs::normalize(cwd, program, path, sizeof(path))) { *error = "neplatna cesta"; return nullptr; } }
+    else ksnprintf(path, sizeof(path), "/bin/%s", program);
+    uint8_t* image; uint64_t image_size;
+    if (!vfs::read_all(path, &image, &image_size)) { if (error) *error = "program nenalezen"; return nullptr; }
+    const char* name = path;
+    for (const char* c = path; *c; c++) if (*c == '/') name = c + 1;
 
     Process* p = nullptr;
     {
         IrqGuard g;
         for (auto& s : table) if (!s.used) { p = &s; break; }
-        if (!p) { if (error) *error = "tabulka procesu je plna"; return nullptr; }
+        if (!p) { if (error) *error = "tabulka procesu je plna"; kfree(image); return nullptr; }
         *p = Process{};
         p->used = true;
         p->pid = next_pid++;
     }
     size_t n = strlen(name); if (n > sizeof(p->name) - 1) n = sizeof(p->name) - 1;
     memcpy(p->name, name, n);
+    memcpy(p->path, path, sizeof(p->path));
+    { size_t c = strlen(cwd); if (c > sizeof(p->cwd) - 1) c = sizeof(p->cwd) - 1; memcpy(p->cwd, cwd, c); p->cwd[c] = 0; }
     p->detached = detached;
     p->parent = current() ? current()->pid : 0;
     p->start_tick = timer::ticks();
@@ -81,8 +59,9 @@ Process* spawn(const char* name, bool detached, const char** error) {
     uint64_t entry = 0;
     const char* err = nullptr;
     if (!p->as) err = "nedostatek pameti";
-    else if (!elf::load(p->as, prog->data, prog->size, &entry, &err)) {}
+    else if (!elf::load(p->as, image, image_size, &entry, &err)) {}
     else if (!map_user_stack(p->as)) err = "nelze alokovat zasobnik";
+    kfree(image);
     if (err) {
         if (p->as) vmm::destroy_user_space(p->as);
         IrqGuard g; p->used = false;
@@ -90,7 +69,16 @@ Process* spawn(const char* name, bool detached, const char** error) {
         return nullptr;
     }
 
-    p->thread = sched::create_user_thread(p, name, entry, USER_STACK_TOP - 16);
+    // argument string at the very top of the user stack; crt0 gets its address in rdi
+    uint64_t args_va = USER_STACK_TOP - 256;
+    {
+        auto* dst = (char*)pmm::phys_to_virt(vmm::translate(p->as, args_va));
+        size_t n = args ? strlen(args) : 0;
+        if (n > ARGS_MAX) n = ARGS_MAX;
+        if (n) memcpy(dst, args, n);
+        dst[n] = 0;
+    }
+    p->thread = sched::create_user_thread(p, name, entry, USER_STACK_TOP - 512, args_va);
     return p;
 }
 
@@ -140,6 +128,7 @@ void on_thread_exit(Process* p) {
 }
 
 void on_reap(Process* p) {
+    for (auto& f : p->fds) if (f) { vfs::close(f); f = nullptr; }
     vmm::destroy_user_space(p->as);
     p->as = nullptr;
     p->thread = nullptr;
