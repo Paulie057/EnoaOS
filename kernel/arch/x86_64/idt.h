@@ -7,12 +7,14 @@ struct InterruptFrame {
     uint64_t rbp, rdi, rsi, rdx, rcx, rbx, rax;
     uint64_t vector, error;
     uint64_t rip, cs, rflags, rsp, ss;   // pushed by the CPU
+    bool from_user() const { return cs & 3; }
 };
 
-using IrqHandler = void (*)(InterruptFrame*);
+using IntHandler = void (*)(InterruptFrame*);
 
 namespace idt {
 void init();
-void set_exception_handler(uint8_t vector, IrqHandler h); // overrides panic for that exception
-void set_irq_handler(uint8_t irq, IrqHandler h);          // irq 0-15
+// Exceptions (<32) without a handler panic (kernel) or kill the process (user).
+// Vectors >= 32 get an automatic LAPIC EOI after the handler.
+void set_handler(uint8_t vector, IntHandler h);
 }

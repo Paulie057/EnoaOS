@@ -1,25 +1,37 @@
 // EnoaOS kernel entry point.
 #include "../common/bootinfo.h"
+#include "arch/x86_64/acpi.h"
+#include "arch/x86_64/apic.h"
 #include "arch/x86_64/cpu.h"
 #include "arch/x86_64/gdt.h"
 #include "arch/x86_64/idt.h"
-#include "arch/x86_64/pic.h"
 #include "drivers/console.h"
 #include "drivers/keyboard.h"
 #include "drivers/serial.h"
 #include "lib/print.h"
+#include "lib/sync.h"
+#include "mm/heap.h"
 #include "mm/pmm.h"
+#include "mm/vmm.h"
 #include "panic.h"
+#include "proc/syscall.h"
+#include "sched/sched.h"
+#include "sched/timer.h"
 #include "shell.h"
 
 using ctor_fn = void (*)();
 extern "C" ctor_fn __init_array_start[], __init_array_end[];
 
-static void ok(const char* what) {
+static void ok(const char* fmt, ...) __attribute__((format(printf, 1, 2)));
+static void ok(const char* fmt, ...) {
+    char msg[128];
+    va_list ap; va_start(ap, fmt);
+    kvsnprintf(msg, sizeof(msg), fmt, ap);
+    va_end(ap);
     kset_color(color::GREY);  kprintf("  [");
     kset_color(color::GREEN); kprintf(" OK ");
     kset_color(color::GREY);  kprintf("] ");
-    kreset_color();           kprintf("%s\n", what);
+    kreset_color();           kprintf("%s\n", msg);
 }
 
 static void logo() {
@@ -35,7 +47,7 @@ static void logo() {
     kprintf("\n");
     for (int i = 0; i < 6; i++) { kset_color(grad[i]); kprintf("  %s\n", art[i]); }
     kset_color(color::GREY);
-    kprintf("  v0.1 \"Genesis\"  -  x86_64  -  (c) EnoaSoft\n\n");
+    kprintf("  v0.2 \"Genesis\"  -  x86_64  -  (c) EnoaSoft\n\n");
     kreset_color();
 }
 
@@ -45,36 +57,60 @@ static void on_breakpoint(InterruptFrame* f) {
     kreset_color();
 }
 
+// Kernel thread: refreshes the status bar once a second.
+static void statusd(void*) {
+    for (;;) {
+        uint64_t s = timer::uptime_ms() / 1000;
+        char right[96];
+        ksnprintf(right, sizeof(right), "RAM %lu/%lu MiB  |  heap %lu KiB  |  %02lu:%02lu:%02lu",
+                  pmm::used_bytes() >> 20, pmm::total_bytes() >> 20, heap::stats().used >> 10,
+                  s / 3600, (s / 60) % 60, s % 60);
+        {
+            IrqGuard g;
+            console::set_status("EnoaOS 0.2", right);
+        }
+        sched::sleep_ms(1000);
+    }
+}
+
 extern "C" [[noreturn]] void kmain(enoa::BootInfo* bi) {
     serial::init();
     serial::write("\r\n[EnoaOS] kernel start\r\n");
     if (bi->magic != enoa::BOOTINFO_MAGIC) cpu::halt_forever();
 
-    for (ctor_fn* c = __init_array_start; c < __init_array_end; c++) (*c)();
-
     console::init(bi->fb);
-    console::set_status("EnoaOS 0.1", "boot...");
+    console::set_status("EnoaOS 0.2", "boot...");
     logo();
 
     gdt::init();                ok("GDT + TSS");
     idt::init();
-    idt::set_exception_handler(3, on_breakpoint);
-    ok("IDT (48 vektoru, #DF na IST1)");
+    idt::set_handler(3, on_breakpoint);
+    ok("IDT (256 vektoru, #DF na IST1)");
 
     pmm::init(bi);
-    {
-        char msg[96];
-        ksnprintf(msg, sizeof(msg), "PMM: %lu MiB pouzitelne, %lu MiB volne",
-                  pmm::total_bytes() >> 20, pmm::free_bytes() >> 20);
-        ok(msg);
-    }
+    ok("PMM: %lu MiB pouzitelne", pmm::total_bytes() >> 20);
+    vmm::init(bi);
+    ok("VMM: vlastni PML4, identity map zrusena, W^X kernelu%s", vmm::nx_supported() ? " (NX)" : "");
+    heap::init();
+    for (ctor_fn* c = __init_array_start; c < __init_array_end; c++) (*c)();
+    ok("Heap: kmalloc/new na 0x%lx", vmm::HEAP_BASE);
 
-    pic::init();                ok("PIC 8259 premapovan na 32-47");
-    pit::init();                ok("PIT 100 Hz");
-    keyboard::init();           ok("PS/2 klavesnice");
+    acpi::init(bi->rsdp_phys);
+    ok("ACPI %s: %u CPU, %u IOAPIC, %u tabulek", acpi::info().oem, acpi::info().cpu_count,
+       acpi::info().ioapic_count, acpi::info().table_count);
+    lapic::init();
+    ioapic::init();
+    ok("APIC: LAPIC id %u, IOAPIC %u GSI, PIC vypnut", lapic::id(), ioapic::gsi_count());
+
+    sched::init();
+    timer::init();
+    ok("Scheduler + LAPIC timer %u Hz (%u tiku/ms)", timer::HZ, lapic::timer_ticks_per_ms());
+    keyboard::init();           ok("PS/2 klavesnice pres IOAPIC");
+    syscall::init();            ok("syscall/sysret, ring 3");
     cpu::sti();
 
     asm volatile("int3");       // self-test of the exception path
 
+    sched::spawn_kernel("statusd", statusd, nullptr);
     shell::run(bi);
 }

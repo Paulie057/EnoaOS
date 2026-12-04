@@ -2,6 +2,7 @@
 #include <stdint.h>
 #include "../drivers/console.h"
 #include "../drivers/serial.h"
+#include "sync.h"
 
 namespace {
 
@@ -80,6 +81,7 @@ void put_buf(void* ctx, char c) {
 } // namespace
 
 void kvprintf(const char* fmt, va_list ap) {
+    IrqGuard g;                       // whole line stays together across threads
     Sink s{put_kernel, nullptr};
     format(s, fmt, ap);
 }
@@ -88,12 +90,19 @@ void kprintf(const char* fmt, ...) {
     va_list ap; va_start(ap, fmt); kvprintf(fmt, ap); va_end(ap);
 }
 
-int ksnprintf(char* buf, size_t size, const char* fmt, ...) {
+int kvsnprintf(char* buf, size_t size, const char* fmt, va_list ap) {
     BufCtx ctx{buf, size, 0};
     Sink s{put_buf, &ctx};
-    va_list ap; va_start(ap, fmt); format(s, fmt, ap); va_end(ap);
+    format(s, fmt, ap);
     if (size) buf[ctx.pos < size ? ctx.pos : size - 1] = 0;
     return (int)ctx.pos;
+}
+
+int ksnprintf(char* buf, size_t size, const char* fmt, ...) {
+    va_list ap; va_start(ap, fmt);
+    int n = kvsnprintf(buf, size, fmt, ap);
+    va_end(ap);
+    return n;
 }
 
 void kset_color(unsigned fg) { console::set_fg(fg); }

@@ -11,4 +11,5 @@ constexpr uint16_t TSS         = 0x28;
 constexpr int IST_DOUBLE_FAULT = 1;
 
 void init();
+void set_kernel_stack(uint64_t rsp0);   // TSS.RSP0: stack used on ring 3 -> ring 0
 }

@@ -1,0 +1,53 @@
+#pragma once
+#include <stdint.h>
+
+struct InterruptFrame;
+struct Process;
+
+enum class ThreadState : uint8_t { Ready, Running, Sleeping, Blocked, Dead };
+
+struct Thread {
+    uint64_t    rsp;            // saved kernel stack pointer (must stay first: used by switch.asm)
+    uint64_t    id;
+    char        name[24];
+    ThreadState state;
+    uint8_t*    kstack;
+    uint64_t    kstack_top;
+    uint64_t    wake_tick;
+    uint64_t    cpu_ticks;
+    Process*    proc;           // nullptr = kernel thread
+    Thread*     next;           // run queue / wait queue link
+    Thread*     all_next;       // list of all threads
+};
+
+// Threads blocked on a condition. Use under IrqGuard:
+//   IrqGuard g; while (!cond) wq.wait();
+struct WaitQueue {
+    Thread* head = nullptr;
+    void wait();          // interrupts must be disabled by the caller
+    void wake_all();
+};
+
+namespace sched {
+
+constexpr uint64_t KSTACK_SIZE = 16 * 1024;
+constexpr uint32_t TIME_SLICE  = 5;      // ticks (50 ms)
+
+void    init();                           // current context becomes thread "kmain"
+Thread* spawn_kernel(const char* name, void (*fn)(void*), void* arg);
+Thread* create_user_thread(Process* p, const char* name, uint64_t entry, uint64_t user_stack);
+Thread* current();
+bool    running();
+
+void yield();
+void sleep_ms(uint64_t ms);
+[[noreturn]] void exit();
+
+void on_tick(uint64_t tick);              // timer IRQ
+void preempt_point();                     // tail of every interrupt
+[[noreturn]] void kill_current_on_fault(InterruptFrame* f);
+
+uint64_t context_switches();
+void     for_each(void (*fn)(Thread*, void*), void* ctx);
+const char* state_name(ThreadState s);
+}

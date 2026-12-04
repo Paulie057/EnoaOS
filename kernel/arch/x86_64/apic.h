@@ -1,0 +1,24 @@
+#pragma once
+#include <stdint.h>
+
+namespace vector {
+constexpr uint8_t TIMER    = 32;
+constexpr uint8_t KEYBOARD = 33;
+constexpr uint8_t SPURIOUS = 0xFF;
+}
+
+// Local APIC of the current CPU.
+namespace lapic {
+void     init();
+void     eoi();
+uint32_t id();
+void     start_timer(uint32_t hz, uint8_t vector);   // calibrated against the PIT
+uint32_t timer_ticks_per_ms();
+}
+
+// IOAPIC: routes external interrupts (GSIs) to LAPIC vectors.
+namespace ioapic {
+void init();
+void route_isa_irq(uint8_t irq, uint8_t vector);   // applies ACPI overrides
+uint32_t gsi_count();
+}

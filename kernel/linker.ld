@@ -14,6 +14,9 @@ SECTIONS {
 
     .text : ALIGN(4096) { *(.text .text.*) } :text
 
+    . = ALIGN(4096);
+    __text_end = .;
+
     .rodata : ALIGN(4096) {
         *(.rodata .rodata.*)
         . = ALIGN(8);
@@ -23,9 +26,13 @@ SECTIONS {
         __init_array_end = .;
     } :rodata
 
+    . = ALIGN(4096);
+    __rodata_end = .;
+
     .data : ALIGN(4096) { *(.data .data.*) } :data
     .bss  : ALIGN(4096) { *(COMMON) *(.bss .bss.*) } :data
 
+    . = ALIGN(4096);
     __kernel_end = .;
 
     /DISCARD/ : { *(.eh_frame*) *(.note .note.*) *(.comment) }

@@ -1,0 +1,51 @@
+// libenoa - minimal userspace runtime for EnoaOS programs.
+#pragma once
+#include <stdint.h>
+#include <stddef.h>
+#include <stdarg.h>
+#include "../../common/syscalls.h"
+
+extern "C" int main();   // C linkage so crt0 can call it (freestanding: main is not special)
+
+namespace enoa {
+
+inline long syscall0(long n) {
+    long r; asm volatile("syscall" : "=a"(r) : "a"(n) : "rcx", "r11", "memory"); return r;
+}
+inline long syscall1(long n, long a) {
+    long r; asm volatile("syscall" : "=a"(r) : "a"(n), "D"(a) : "rcx", "r11", "memory"); return r;
+}
+inline long syscall2(long n, long a, long b) {
+    long r; asm volatile("syscall" : "=a"(r) : "a"(n), "D"(a), "S"(b) : "rcx", "r11", "memory"); return r;
+}
+inline long syscall5(long n, long a, long b, long c, long d, long e) {
+    long r;
+    register long r10 asm("r10") = d;
+    register long r8 asm("r8") = e;
+    asm volatile("syscall" : "=a"(r) : "a"(n), "D"(a), "S"(b), "d"(c), "r"(r10), "r"(r8) : "rcx", "r11", "memory");
+    return r;
+}
+
+[[noreturn]] inline void exit(int code) { syscall1(sys::EXIT, code); __builtin_unreachable(); }
+inline long write(const char* s, size_t n) { return syscall2(sys::WRITE, (long)s, (long)n); }
+inline int  read_char()                    { return (int)syscall0(sys::READ_CHAR); }
+inline void sleep_ms(uint64_t ms)          { syscall1(sys::SLEEP_MS, (long)ms); }
+inline void yield()                        { syscall0(sys::YIELD); }
+inline int  getpid()                       { return (int)syscall0(sys::GETPID); }
+inline uint64_t uptime_ms()                { return (uint64_t)syscall0(sys::UPTIME_MS); }
+inline long fb_fill(int x, int y, int w, int h, uint32_t rgb) { return syscall5(sys::FB_FILL, x, y, w, h, rgb); }
+inline long fb_info(uint32_t out[2])       { return syscall1(sys::FB_INFO, (long)out); }
+inline int  spawn(const char* prog)        { return (int)syscall1(sys::SPAWN, (long)prog); }
+inline int  wait(int pid)                  { return (int)syscall1(sys::WAIT, pid); }
+
+size_t strlen(const char* s);
+void   print(const char* s);
+int    printf(const char* fmt, ...) __attribute__((format(printf, 1, 2)));
+int    read_line(char* buf, int max);   // echoes input, returns length (-1 if killed)
+
+} // namespace enoa
+
+extern "C" {
+void* memset(void* d, int c, size_t n);
+void* memcpy(void* d, const void* s, size_t n);
+}

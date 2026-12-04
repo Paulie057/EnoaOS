@@ -1,7 +1,8 @@
 #include "idt.h"
+#include "apic.h"
 #include "gdt.h"
-#include "pic.h"
 #include "../../panic.h"
+#include "../../sched/sched.h"
 
 namespace {
 
@@ -17,8 +18,7 @@ struct [[gnu::packed]] IdtEntry {
 struct [[gnu::packed]] Idtr { uint16_t limit; uint64_t base; };
 
 alignas(16) IdtEntry idt_table[256];
-IrqHandler exception_handlers[32];
-IrqHandler irq_handlers[16];
+IntHandler handlers[256];
 
 void set_gate(int vec, uint64_t handler, uint8_t ist, uint8_t attr) {
     auto& e = idt_table[vec];
@@ -33,38 +33,34 @@ void set_gate(int vec, uint64_t handler, uint8_t ist, uint8_t attr) {
 
 } // namespace
 
-extern "C" uint64_t isr_stub_table[48];
+extern "C" uint64_t isr_stub_table[256];
 
 extern "C" void isr_dispatch(InterruptFrame* f) {
-    if (f->vector < 32) {
-        if (exception_handlers[f->vector]) { exception_handlers[f->vector](f); return; }
-        panic_exception(f);
+    uint64_t v = f->vector;
+    if (v < 32) {
+        if (handlers[v])          handlers[v](f);
+        else if (f->from_user())  sched::kill_current_on_fault(f);   // does not return
+        else                      panic_exception(f);
+    } else if (v == vector::SPURIOUS) {
+        return;
+    } else {
+        if (handlers[v]) handlers[v](f);
+        lapic::eoi();
     }
-    if (f->vector >= 32 && f->vector < 48) {
-        uint8_t irq = f->vector - 32;
-        if (pic::is_spurious(irq)) return;
-        if (irq_handlers[irq]) irq_handlers[irq](f);
-        pic::eoi(irq);
-    }
+    sched::preempt_point();
 }
 
 namespace idt {
 
 void init() {
-    for (int i = 0; i < 48; i++) {
+    for (int i = 0; i < 256; i++) {
         uint8_t ist = (i == 8) ? gdt::IST_DOUBLE_FAULT : 0;
-        set_gate(i, isr_stub_table[i], ist, 0x8E); // present, ring 0, interrupt gate
+        set_gate(i, isr_stub_table[i], ist, 0x8E);     // present, DPL0, interrupt gate
     }
     Idtr idtr{sizeof(idt_table) - 1, (uint64_t)idt_table};
     asm volatile("lidt %0" :: "m"(idtr));
 }
 
-void set_exception_handler(uint8_t v, IrqHandler h) { if (v < 32) exception_handlers[v] = h; }
-
-void set_irq_handler(uint8_t irq, IrqHandler h) {
-    if (irq >= 16) return;
-    irq_handlers[irq] = h;
-    pic::unmask(irq);
-}
+void set_handler(uint8_t v, IntHandler h) { handlers[v] = h; }
 
 }

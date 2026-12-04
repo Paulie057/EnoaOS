@@ -1,4 +1,4 @@
-; Interrupt stubs: vectors 0-31 (CPU exceptions) and 32-47 (legacy PIC IRQs).
+; Interrupt stubs for all 256 vectors (0-31 CPU exceptions, 32+ APIC interrupts).
 bits 64
 section .text
 
@@ -56,7 +56,7 @@ isr_common:
 
 ; exceptions with an error code: 8, 10-14, 17, 21, 29, 30
 %assign i 0
-%rep 48
+%rep 256
   %if i == 8 || (i >= 10 && i <= 14) || i == 17 || i == 21 || i == 29 || i == 30
     ISR_ERR i
   %else
@@ -69,7 +69,7 @@ section .rodata
 global isr_stub_table
 isr_stub_table:
 %assign i 0
-%rep 48
+%rep 256
     dq isr_ %+ i
   %assign i i+1
 %endrep

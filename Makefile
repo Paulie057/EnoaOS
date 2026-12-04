@@ -32,6 +32,13 @@ KERNEL_ELF := $(BUILD)/kernel.elf
 FONT_INC   := $(BUILD)/gen/font8x16.inc
 FONT_TTF   ?= /usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf
 
+# ---- user programs: static ELF64, embedded into the kernel ----
+USER_PROGS    := hello bounce primes crash spawner
+USER_CXXFLAGS := $(COMMON_FLAGS) -target x86_64-unknown-none-elf -fno-pic -fno-pie -mgeneral-regs-only
+USER_LIB_OBJ  := $(BUILD)/user/lib/enoa.o $(BUILD)/user/lib/crt0.o
+USER_ELFS     := $(USER_PROGS:%=$(BUILD)/user/%.elf)
+USER_BLOBS    := $(BUILD)/gen/user_blobs.o
+
 IMG := $(BUILD)/enoaos.img
 
 .PHONY: all run debug clean
@@ -54,8 +61,38 @@ $(BUILD)/kernel/%.asm.o: kernel/%.asm
 	@mkdir -p $(dir $@)
 	$(NASM) -f elf64 -g $< -o $@
 
-$(KERNEL_ELF): $(KERNEL_OBJ) kernel/linker.ld
-	$(LD) -T kernel/linker.ld -nostdlib -static -z max-page-size=4096 -o $@ $(KERNEL_OBJ)
+$(BUILD)/user/lib/enoa.o: user/lib/enoa.cpp user/lib/enoa.h common/syscalls.h
+	@mkdir -p $(dir $@)
+	$(CXX) $(USER_CXXFLAGS) -c $< -o $@
+
+$(BUILD)/user/lib/crt0.o: user/lib/crt0.asm
+	@mkdir -p $(dir $@)
+	$(NASM) -f elf64 $< -o $@
+
+$(BUILD)/user/%.o: user/%.cpp user/lib/enoa.h common/syscalls.h
+	@mkdir -p $(dir $@)
+	$(CXX) $(USER_CXXFLAGS) -c $< -o $@
+
+$(BUILD)/user/%.elf: $(BUILD)/user/%.o $(USER_LIB_OBJ) user/linker.ld
+	$(LD) -T user/linker.ld -nostdlib -static -z max-page-size=4096 -o $@ $(USER_LIB_OBJ) $<
+
+$(BUILD)/gen/user_blobs.asm: Makefile
+	@mkdir -p $(dir $@)
+	@{ echo 'section .rodata'; echo 'align 8'; \
+	   echo 'global user_blob_count, user_blob_start, user_blob_end, user_blob_name'; \
+	   echo 'user_blob_count: dq $(words $(USER_PROGS))'; \
+	   echo 'user_blob_start:'; for p in $(USER_PROGS); do echo "  dq blob_$$p"; done; \
+	   echo 'user_blob_end:';   for p in $(USER_PROGS); do echo "  dq blob_$${p}_end"; done; \
+	   echo 'user_blob_name:';  for p in $(USER_PROGS); do echo "  dq name_$$p"; done; \
+	   for p in $(USER_PROGS); do echo "name_$$p: db \"$$p\", 0"; done; \
+	   for p in $(USER_PROGS); do echo 'align 16'; echo "blob_$$p: incbin \"$(BUILD)/user/$$p.elf\""; echo "blob_$${p}_end:"; done; \
+	   echo 'section .note.GNU-stack noalloc noexec nowrite progbits'; } > $@
+
+$(USER_BLOBS): $(BUILD)/gen/user_blobs.asm $(USER_ELFS)
+	$(NASM) -f elf64 $< -o $@
+
+$(KERNEL_ELF): $(KERNEL_OBJ) $(USER_BLOBS) kernel/linker.ld
+	$(LD) -T kernel/linker.ld -nostdlib -static -z max-page-size=4096 -o $@ $(KERNEL_OBJ) $(USER_BLOBS)
 
 $(IMG): $(BOOT_EFI) $(KERNEL_ELF)
 	rm -f $@
@@ -82,3 +119,4 @@ clean:
 	rm -rf $(BUILD)
 
 -include $(KERNEL_OBJ:.o=.d)
+.SECONDARY:
