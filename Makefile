@@ -33,7 +33,7 @@ FONT_INC   := $(BUILD)/gen/font8x16.inc
 FONT_TTF   ?= /usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf
 
 # ---- user programs: static ELF64, installed to /bin on the disk ----
-USER_PROGS    := hello bounce primes crash spawner cat ls mandel fputest
+USER_PROGS    := hello bounce primes crash spawner cat ls mandel fputest note
 USER_CXXFLAGS := $(COMMON_FLAGS) -target x86_64-unknown-none-elf -fno-pic -fno-pie
 USER_LIB_OBJ  := $(BUILD)/user/lib/enoa.o $(BUILD)/user/lib/crt0.o
 USER_ELFS     := $(USER_PROGS:%=$(BUILD)/user/%.elf)

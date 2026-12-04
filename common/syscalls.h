@@ -7,7 +7,7 @@
 namespace sys {
 enum : long {
     EXIT       = 0,   // (int code)
-    WRITE      = 1,   // (const char* buf, size_t len) -> console
+    WRITE      = 1,   // (fd, const void* buf, size_t len); fd 1/2 = console
     READ_CHAR  = 2,   // () -> blocking keyboard read
     SLEEP_MS   = 3,   // (uint64 ms)
     YIELD      = 4,
@@ -17,20 +17,26 @@ enum : long {
     FB_INFO    = 8,   // (uint32 out[2]) -> width, height
     SPAWN      = 9,   // (const char* program, const char* args) -> pid; bare names come from /bin
     WAIT       = 10,  // (pid) -> exit code
-    OPEN       = 11,  // (const char* path) -> fd
+    OPEN       = 11,  // (const char* path, uint32 flags) -> fd   (flags: O_*)
     READ       = 12,  // (fd, void* buf, size_t len) -> bytes read, 0 at EOF
     CLOSE      = 13,  // (fd)
     STAT       = 14,  // (const char* path, DirEntry* out)
     READDIR    = 15,  // (const char* path, uint64 index, DirEntry* out) -> 1 entry, 0 end
+    MKDIR      = 16,  // (const char* path)
+    UNLINK     = 17,  // (const char* path) files and empty directories
+    TIME       = 18,  // () -> unix time (UTC)
     COUNT
 };
+
+enum : uint32_t { O_READ = 1, O_WRITE = 2, O_CREATE = 4, O_TRUNC = 8, O_APPEND = 16 };
 
 struct DirEntry {
     char     name[96];
     uint64_t size;
     uint32_t is_dir;
     uint32_t _pad;
+    uint64_t mtime;
 };
 
-enum : long { E_BADF = -9, E_MFILE = -24, E_FAULT = -14, E_INVAL = -22, E_NOENT = -2, E_NOSYS = -38 };
+enum : long { E_IO = -5, E_EXIST = -17, E_NOSPC = -28, E_ROFS = -30, E_NOTEMPTY = -39, E_BADF = -9, E_MFILE = -24, E_FAULT = -14, E_INVAL = -22, E_NOENT = -2, E_NOSYS = -38 };
 }

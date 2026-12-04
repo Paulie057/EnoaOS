@@ -6,6 +6,8 @@
 #include "drivers/console.h"
 #include "drivers/pci.h"
 #include "fs/vfs.h"
+#include "drivers/rtc.h"
+#include "sys/users.h"
 #include "drivers/keyboard.h"
 #include "lib/print.h"
 #include "lib/string.h"
@@ -27,19 +29,26 @@ char history[LINE_MAX];
 char cwd[vfs::PATH_MAX] = "/";
 
 void prompt() {
-    kset_color(color::GREEN);   kprintf("root");
+    const users::User* u = users::current();
+    kset_color(u && u->admin ? color::GREEN : color::CYAN); kprintf("%s", u ? u->name : "?");
     kset_color(color::GREY);    kprintf("@");
-    kset_color(color::BLUE);    kprintf("enoaos");
+    kset_color(color::BLUE);    kprintf("%s", users::hostname());
     kset_color(color::ORANGE);  kprintf(" %s", cwd);
     kset_color(color::WHITE);   kprintf(" > ");
 }
 
+// Resolves a path argument against cwd; surrounding "quotes" allow spaces.
 bool resolve(const char* arg, char* out) {
+    char tmp[vfs::PATH_MAX];
+    size_t n = strlen(arg);
+    if (n >= 2 && arg[0] == '"' && arg[n - 1] == '"' && n - 2 < sizeof(tmp)) {
+        memcpy(tmp, arg + 1, n - 2); tmp[n - 2] = 0; arg = tmp;
+    }
     if (!vfs::normalize(cwd, *arg ? arg : ".", out, vfs::PATH_MAX)) { kprintf("  prilis dlouha cesta\n"); return false; }
     return true;
 }
 
-int read_line(char* buf, int max) {
+int read_line(char* buf, int max, bool secret = false) {
     int len = 0;
     for (;;) {
         console::draw_cursor(true);
@@ -48,12 +57,12 @@ int read_line(char* buf, int max) {
         if (c == '\n') { kprintf("\n"); buf[len] = 0; return len; }
         if (c == '\b') { if (len) { len--; kprintf("\b"); } continue; }
         if (c == 3)  { kprintf("^C\n"); buf[0] = 0; return 0; }                              // Ctrl+C
-        if (c == 12) { console::clear(); prompt(); buf[len] = 0; kprintf("%s", buf); continue; } // Ctrl+L
-        if (c == '\t' && len == 0 && history[0]) {                                            // Tab = last command
+        if (c == 12 && !secret) { console::clear(); prompt(); buf[len] = 0; kprintf("%s", buf); continue; } // Ctrl+L
+        if (c == '\t' && len == 0 && history[0] && !secret) {                                            // Tab = last command
             for (len = 0; history[len] && len < max - 1; len++) buf[len] = history[len];
             buf[len] = 0; kprintf("%s", buf); continue;
         }
-        if (c >= 32 && c < 127 && len < max - 1) { buf[len++] = c; kprintf("%c", c); }
+        if (c >= 32 && c < 127 && len < max - 1) { buf[len++] = c; kprintf("%c", secret ? '*' : c); }
     }
 }
 
@@ -85,7 +94,7 @@ void err(const char* fmt, const char* a = "") { kset_color(color::RED); kprintf(
 void cmd_help(const char*);
 
 void cmd_about(const char*) {
-    kset_color(color::ORANGE); kprintf("EnoaOS 0.3 \"Genesis\""); kreset_color();
+    kset_color(color::ORANGE); kprintf("EnoaOS 0.4 \"Genesis\""); kreset_color();
     kprintf(" - vyvojarsky OS od nuly, (c) EnoaSoft\n");
     kprintf("  bootloader : %s\n", boot->bootloader);
     kprintf("  kernel     : %lu KiB @ 0x%lx (phys 0x%lx)\n", boot->kernel_size / 1024, boot->kernel_virt, boot->kernel_phys);
@@ -307,6 +316,132 @@ void cmd_kill(const char* arg) {
     kprintf("  signal odeslan procesu %d (%s)\n", p->pid, p->name);
 }
 
+bool path_arg(const char* arg, char* out, const char* usage) {
+    if (!*arg) { kprintf("  pouziti: %s\n", usage); return false; }
+    return resolve(arg, out);
+}
+
+void report(int e, const char* what, const char* path) {
+    if (e) { kset_color(color::RED); kprintf("  %s %s: %s\n", what, path, vfs::strerror(e)); kreset_color(); }
+}
+
+void cmd_mkdir(const char* arg) {
+    char p[vfs::PATH_MAX];
+    if (path_arg(arg, p, "mkdir ADRESAR")) report(vfs::mkdir(p), "mkdir", p);
+}
+
+void cmd_rm(const char* arg) {
+    char p[vfs::PATH_MAX];
+    if (path_arg(arg, p, "rm SOUBOR|PRAZDNY_ADRESAR")) report(vfs::unlink(p), "rm", p);
+}
+
+void cmd_touch(const char* arg) {
+    char p[vfs::PATH_MAX];
+    if (!path_arg(arg, p, "touch SOUBOR")) return;
+    int e = 0;
+    vfs::File* f = vfs::open(p, vfs::O_WRITE | vfs::O_CREATE, &e);
+    if (f) vfs::close(f); else report(e, "touch", p);
+}
+
+void cmd_cp(const char* arg) {
+    char a[vfs::PATH_MAX], b[vfs::PATH_MAX], src[vfs::PATH_MAX], dst[vfs::PATH_MAX];
+    int i = 0;
+    while (arg[i] && arg[i] != ' ' && i < vfs::PATH_MAX - 1) { a[i] = arg[i]; i++; }
+    a[i] = 0;
+    const char* rest = arg + i; while (*rest == ' ') rest++;
+    if (!a[0] || !*rest) { kprintf("  pouziti: cp ZDROJ CIL\n"); return; }
+    memcpy(b, rest, strlen(rest) + 1);
+    if (!resolve(a, src) || !resolve(b, dst)) return;
+    vfs::Inode n;
+    if (vfs::lookup(dst, n) && n.dir) {                      // copy into directory
+        const char* base = src; for (const char* c = src; *c; c++) if (*c == '/') base = c + 1;
+        char tmp[vfs::PATH_MAX]; ksnprintf(tmp, sizeof(tmp), "%s/%s", dst, base);
+        memcpy(dst, tmp, sizeof(dst));
+    }
+    uint8_t* data; uint64_t size;
+    if (!vfs::read_all(src, &data, &size)) { err("  cp: nelze cist %s\n", src); return; }
+    int e = vfs::write_all(dst, data, size);
+    kfree(data);
+    if (e) report(e, "cp", dst); else kprintf("  %lu B -> %s\n", size, dst);
+}
+
+// echo TEXT [> FILE | >> FILE]
+void cmd_echo(const char* arg) {
+    const char* redir = nullptr;
+    bool append = false;
+    for (const char* c = arg; *c; c++) if (*c == '>') { redir = c; append = c[1] == '>'; break; }
+    if (!redir) { kprintf("%s\n", arg); return; }
+    char text[LINE_MAX]; int n = (int)(redir - arg);
+    while (n > 0 && arg[n - 1] == ' ') n--;
+    memcpy(text, arg, n); text[n++] = '\n';
+    const char* file = redir + (append ? 2 : 1); while (*file == ' ') file++;
+    char p[vfs::PATH_MAX];
+    if (!path_arg(file, p, "echo TEXT > SOUBOR")) return;
+    int e = 0;
+    vfs::File* f = vfs::open(p, vfs::O_WRITE | vfs::O_CREATE | (append ? vfs::O_APPEND : vfs::O_TRUNC), &e);
+    if (!f) { report(e, "echo", p); return; }
+    int64_t w = vfs::write(f, text, n);
+    vfs::close(f);
+    if (w != n) report(w < 0 ? (int)w : vfs::E_IO, "echo", p);
+}
+
+void cmd_date(const char*) {
+    auto t = rtc::now();
+    static const char* months[] = {"", "ledna", "unora", "brezna", "dubna", "kvetna", "cervna", "cervence",
+                                    "srpna", "zari", "rijna", "listopadu", "prosince"};
+    kprintf("  %u. %s %u  %02u:%02u:%02u UTC   (unix %lu)\n", t.day, t.month <= 12 ? months[t.month] : "?", t.year,
+            t.hour, t.minute, t.second, rtc::unix_time());
+}
+
+void cmd_whoami(const char*) {
+    const users::User* u = users::current();
+    kprintf("  %s (%s), domov %s\n", u->name, u->admin ? "admin" : "uzivatel", u->home);
+}
+
+bool ask_password(const char* prompt_text, char* out, int max) {
+    kprintf("%s", prompt_text);
+    if (read_line(out, max, true) <= 0) return false;
+    return true;
+}
+
+bool new_password(char* out, int max) {
+    char again[64];
+    for (int tries = 0; tries < 3; tries++) {
+        if (!ask_password("  nove heslo: ", out, max)) continue;
+        if (strlen(out) < 4) { err("  heslo musi mit aspon 4 znaky\n"); continue; }
+        if (!ask_password("  heslo znovu: ", again, sizeof(again))) continue;
+        if (!strcmp(out, again)) return true;
+        err("  hesla se neshoduji\n");
+    }
+    return false;
+}
+
+void cmd_passwd(const char*) {
+    const users::User* u = users::current();
+    char old[64], pw[64];
+    if (!ask_password("  soucasne heslo: ", old, sizeof(old)) || !users::verify(u->name, old, nullptr)) { err("  spatne heslo\n"); return; }
+    if (!new_password(pw, sizeof(pw))) return;
+    int e = users::set_password(u->name, pw);
+    if (e) report(e, "passwd", u->name); else kprintf("  heslo zmeneno\n");
+}
+
+void cmd_useradd(const char* arg) {
+    if (!users::current()->admin) { err("  jen administrator muze pridavat uzivatele\n"); return; }
+    if (!users::valid_name(arg)) { kprintf("  pouziti: useradd JMENO   (mala pismena, cisla, _ - .)\n"); return; }
+    char pw[64];
+    if (!new_password(pw, sizeof(pw))) return;
+    int e = users::add(arg, pw, false);
+    if (e) report(e, "useradd", arg); else kprintf("  uzivatel %s vytvoren, domov /home/%s\n", arg, arg);
+}
+
+void cmd_users(const char*) {
+    users::User list[32];
+    int n = users::list(list, 32);
+    for (int i = 0; i < n; i++) kprintf("  %-16s %-8s %s\n", list[i].name, list[i].admin ? "admin" : "user", list[i].home);
+}
+
+bool logout_requested;
+
 struct Cmd { const char* name; void (*fn)(const char*); const char* desc; };
 const Cmd CMDS[] = {
     {"help",     cmd_help,     "tento seznam"},
@@ -315,6 +450,16 @@ const Cmd CMDS[] = {
     {"cd",       cmd_cd,       "zmen adresar"},
     {"pwd",      [](const char*) { kprintf("%s\n", cwd); }, "aktualni adresar"},
     {"cat",      cmd_cat,      "vypis textovy soubor"},
+    {"mkdir",    cmd_mkdir,    "vytvor adresar"},
+    {"rm",       cmd_rm,       "smaz soubor nebo prazdny adresar"},
+    {"touch",    cmd_touch,    "vytvor prazdny soubor"},
+    {"cp",       cmd_cp,       "zkopiruj soubor"},
+    {"date",     cmd_date,     "datum a cas (RTC)"},
+    {"whoami",   cmd_whoami,   "prihlaseny uzivatel"},
+    {"users",    cmd_users,    "seznam uctu"},
+    {"useradd",  cmd_useradd,  "novy ucet (admin)"},
+    {"passwd",   cmd_passwd,   "zmen heslo"},
+    {"logout",   [](const char*) { logout_requested = true; }, "odhlasit"},
     {"disks",    cmd_disks,    "disky, oddily, souborovy system"},
     {"lspci",    cmd_lspci,    "zarizeni na PCI"},
     {"run",      [](const char* a) { run_program(a, false); }, "spust program z /bin (Ctrl+C ukonci)"},
@@ -329,7 +474,7 @@ const Cmd CMDS[] = {
     {"alloc",    cmd_alloc,    "test PMM: alokuj a uvolni N stranek"},
     {"heaptest", cmd_heaptest, "zatezovy test kmalloc/kfree"},
     {"peek",     cmd_peek,     "precti 8 B z virtualni adresy"},
-    {"echo",     [](const char* a) { kprintf("%s\n", a); }, "vypis text"},
+    {"echo",     cmd_echo,     "vypis text (echo TEXT > SOUBOR, >> pripoji)"},
     {"clear",    [](const char*) { console::clear(); }, "vycisti obrazovku (Ctrl+L)"},
     {"int3",     [](const char*) { asm volatile("int3"); kprintf("  ...a jsme zpet v shellu.\n"); }, "test breakpointu"},
     {"crash",    [](const char*) { *(volatile uint64_t*)0x10 = 1; }, "NULL zapis v kernelu (panic)"},
@@ -345,12 +490,71 @@ void cmd_help(const char*) {
     kreset_color();
 }
 
+
+
+void first_boot_setup() {
+    kset_color(color::ORANGE);
+    kprintf("\n  ==== Vitej v EnoaOS - prvni spusteni ====\n\n");
+    kreset_color();
+    if (!vfs::root_fs() || !vfs::root_fs()->writable()) { err("  disk neni zapisovatelny - ucet nelze ulozit\n"); return; }
+    char name[users::NAME_MAX + 1], pw[64], host[32];
+    for (;;) {
+        kprintf("  jmeno uzivatele (mala pismena): ");
+        read_line(name, sizeof(name));
+        if (users::valid_name(name)) break;
+        err("  neplatne jmeno - zacni pismenem, pouzij a-z 0-9 _ - .\n");
+    }
+    while (!new_password(pw, sizeof(pw))) err("  zkus to znovu\n");
+    kprintf("  nazev pocitace [enoaos]: ");
+    read_line(host, sizeof(host));
+    if (!host[0]) memcpy(host, "enoaos", 7);
+    int e = users::add(name, pw, true);
+    if (e) { report(e, "ucet", name); return; }
+    users::set_hostname(host);
+    kset_color(color::GREEN); kprintf("\n  Ucet %s (administrator) vytvoren, domov /home/%s.\n\n", name, name); kreset_color();
+}
+
+bool login_prompt() {
+    char name[users::NAME_MAX + 1], pw[64];
+    kprintf("%s login: ", users::hostname());
+    if (read_line(name, sizeof(name)) <= 0) return false;
+    kprintf("heslo: ");
+    read_line(pw, sizeof(pw), true);
+    users::User u;
+    if (!users::verify(name, pw, &u)) { err("  prihlaseni selhalo\n\n"); sched::sleep_ms(1000); return false; }
+    users::login(u);
+    vfs::Inode h;
+    if (!vfs::lookup(u.home, h)) vfs::mkdir(u.home);
+    memcpy(cwd, u.home, strlen(u.home) + 1);
+    kset_color(color::GREEN); kprintf("\nAhoj %s!", u.name); kreset_color();
+    return true;
+}
+
 } // namespace
 
 namespace shell {
 
+void session();
+
 void run(const enoa::BootInfo* bi) {
     boot = bi;
+    if (!users::configured()) first_boot_setup();
+    for (;;) {
+        if (!users::configured()) {                  // read-only disk: emergency session
+            static users::User root{"root", true, "/"};
+            users::login(root);
+        } else {
+            kprintf("\n");
+            while (!login_prompt()) {}
+        }
+        session();
+        users::logout();
+        kprintf("\nOdhlaseno.\n");
+    }
+}
+
+void session() {
+    logout_requested = false;
     kprintf("\nNapis ");
     kset_color(color::CYAN); kprintf("help"); kreset_color();
     kprintf(" pro prikazy, ");
@@ -366,6 +570,7 @@ void run(const enoa::BootInfo* bi) {
         bool found = false;
         for (auto& c : CMDS) if (!strcmp(line, c.name)) { c.fn(arg); found = true; break; }
         if (!found) err("  neznamy prikaz: %s\n", line);
+        if (logout_requested) return;
     }
 }
 

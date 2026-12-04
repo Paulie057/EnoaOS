@@ -5,6 +5,20 @@
 namespace {
 vfs::FileSystem* root;
 char root_src[32];
+
+// "/a/b/c" -> parent "/a/b", name "c"
+bool split_parent(const char* path, char* parent, char* name) {
+    int len = (int)strlen(path);
+    int slash = len - 1;
+    while (slash > 0 && path[slash] != '/') slash--;
+    if (path[slash] != '/' || slash == len - 1) return false;
+    if (slash == 0) { parent[0] = '/'; parent[1] = 0; }
+    else { memcpy(parent, path, slash); parent[slash] = 0; }
+    int nlen = len - slash - 1;
+    if (nlen >= 128) return false;
+    memcpy(name, path + slash + 1, nlen); name[nlen] = 0;
+    return true;
+}
 }
 
 namespace vfs {
@@ -28,7 +42,6 @@ bool normalize(const char* cwd, const char* path, char* out, int size) {
     append(path);
     tmp[len] = 0;
 
-    // component stack
     int out_len = 0;
     out[0] = 0;
     const char* p = tmp;
@@ -81,10 +94,23 @@ bool list(const char* path, ListFn fn, void* ctx) {
     return dir.fs->list(dir, fn, ctx);
 }
 
-File* open(const char* path) {
+File* open(const char* path, uint32_t flags, int* error) {
+    auto fail = [&](int e) -> File* { if (error) *error = e; return nullptr; };
+    if (!root) return fail(E_NOENT);
+    if ((flags & (O_WRITE | O_CREATE | O_TRUNC | O_APPEND)) && !root->writable()) return fail(E_ROFS);
     Inode n;
-    if (!lookup(path, n) || n.dir) return nullptr;
-    auto* f = new File{n, 0};
+    if (!lookup(path, n)) {
+        if (!(flags & O_CREATE)) return fail(E_NOENT);
+        char parent[PATH_MAX], name[128];
+        Inode dir;
+        if (!split_parent(path, parent, name) || !lookup(parent, dir)) return fail(E_NOENT);
+        if (!dir.dir) return fail(E_NOTDIR);
+        int r = root->create(dir, name, false, n);
+        if (r) return fail(r);
+    }
+    if (n.dir) return fail(E_ISDIR);
+    if (flags & O_TRUNC) { int r = n.fs->truncate(n); if (r) return fail(r); }
+    auto* f = new File{n, (flags & O_APPEND) ? n.size : 0, flags ? flags : O_READ};
     return f;
 }
 
@@ -96,7 +122,34 @@ int64_t read(File* f, void* buf, uint64_t len) {
     return r;
 }
 
+int64_t write(File* f, const void* buf, uint64_t len) {
+    if (!(f->flags & (O_WRITE | O_APPEND | O_CREATE))) return E_INVAL;
+    if (f->flags & O_APPEND) f->pos = f->node.size;
+    int64_t r = f->node.fs->write(f->node, f->pos, buf, len);
+    if (r > 0) f->pos += r;
+    return r;
+}
+
 void close(File* f) { delete f; }
+
+int mkdir(const char* path) {
+    if (!root) return E_NOENT;
+    Inode n;
+    if (lookup(path, n)) return E_EXIST;
+    char parent[PATH_MAX], name[128];
+    Inode dir;
+    if (!split_parent(path, parent, name) || !lookup(parent, dir)) return E_NOENT;
+    if (!dir.dir) return E_NOTDIR;
+    return root->create(dir, name, true, n);
+}
+
+int unlink(const char* path) {
+    if (!root) return E_NOENT;
+    char parent[PATH_MAX], name[128];
+    Inode dir;
+    if (!split_parent(path, parent, name) || !lookup(parent, dir)) return E_NOENT;
+    return root->remove(dir, name);
+}
 
 bool read_all(const char* path, uint8_t** data, uint64_t* size) {
     File* f = open(path);
@@ -108,6 +161,31 @@ bool read_all(const char* path, uint8_t** data, uint64_t* size) {
     if (!ok) { kfree(buf); return false; }
     *data = buf; *size = n;
     return true;
+}
+
+int write_all(const char* path, const void* data, uint64_t size) {
+    int err = 0;
+    File* f = open(path, O_WRITE | O_CREATE | O_TRUNC, &err);
+    if (!f) return err;
+    int64_t r = size ? write(f, data, size) : 0;
+    close(f);
+    return r == (int64_t)size ? OK : (r < 0 ? (int)r : E_IO);
+}
+
+const char* strerror(int e) {
+    switch (e) {
+    case OK:         return "ok";
+    case E_NOENT:    return "neexistuje";
+    case E_IO:       return "chyba vstupu/vystupu";
+    case E_EXIST:    return "uz existuje";
+    case E_NOTDIR:   return "neni adresar";
+    case E_ISDIR:    return "je adresar";
+    case E_INVAL:    return "neplatny argument";
+    case E_NOSPC:    return "disk je plny";
+    case E_ROFS:     return "jen pro cteni";
+    case E_NOTEMPTY: return "adresar neni prazdny";
+    default:         return "neznama chyba";
+    }
 }
 
 }

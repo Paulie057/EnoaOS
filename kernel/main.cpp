@@ -53,7 +53,7 @@ static void logo() {
     kprintf("\n");
     for (int i = 0; i < 6; i++) { kset_color(grad[i]); kprintf("  %s\n", art[i]); }
     kset_color(color::GREY);
-    kprintf("  v0.3 \"Genesis\"  -  x86_64  -  (c) EnoaSoft\n\n");
+    kprintf("  v0.4 \"Genesis\"  -  x86_64  -  (c) EnoaSoft\n\n");
     kreset_color();
 }
 
@@ -73,7 +73,7 @@ static void statusd(void*) {
                   s / 3600, (s / 60) % 60, s % 60);
         {
             IrqGuard g;
-            console::set_status("EnoaOS 0.3", right);
+            console::set_status("EnoaOS 0.4", right);
         }
         sched::sleep_ms(1000);
     }
@@ -85,7 +85,7 @@ extern "C" [[noreturn]] void kmain(enoa::BootInfo* bi) {
     if (bi->magic != enoa::BOOTINFO_MAGIC) cpu::halt_forever();
 
     console::init(bi->fb);
-    console::set_status("EnoaOS 0.3", "boot...");
+    console::set_status("EnoaOS 0.4", "boot...");
     logo();
 
     gdt::init();                ok("GDT + TSS");

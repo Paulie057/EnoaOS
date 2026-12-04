@@ -27,7 +27,7 @@ inline long syscall5(long n, long a, long b, long c, long d, long e) {
 }
 
 [[noreturn]] inline void exit(int code) { syscall1(sys::EXIT, code); __builtin_unreachable(); }
-inline long write(const char* s, size_t n) { return syscall2(sys::WRITE, (long)s, (long)n); }
+
 inline int  read_char()                    { return (int)syscall0(sys::READ_CHAR); }
 inline void sleep_ms(uint64_t ms)          { syscall1(sys::SLEEP_MS, (long)ms); }
 inline void yield()                        { syscall0(sys::YIELD); }
@@ -40,7 +40,12 @@ inline int  wait(int pid)                  { return (int)syscall1(sys::WAIT, pid
 inline long syscall3(long n, long a, long b, long c) {
     long r; asm volatile("syscall" : "=a"(r) : "a"(n), "D"(a), "S"(b), "d"(c) : "rcx", "r11", "memory"); return r;
 }
-inline int  open(const char* path)                 { return (int)syscall1(sys::OPEN, (long)path); }
+inline long write(int fd, const void* buf, size_t n) { return syscall3(sys::WRITE, fd, (long)buf, (long)n); }
+inline long write(const char* s, size_t n)         { return write(1, s, n); }
+inline int  open(const char* path, uint32_t flags = sys::O_READ) { return (int)syscall2(sys::OPEN, (long)path, flags); }
+inline int  mkdir(const char* path)                { return (int)syscall1(sys::MKDIR, (long)path); }
+inline int  unlink(const char* path)               { return (int)syscall1(sys::UNLINK, (long)path); }
+inline uint64_t time()                             { return (uint64_t)syscall0(sys::TIME); }
 inline long read(int fd, void* buf, size_t len)    { return syscall3(sys::READ, fd, (long)buf, (long)len); }
 inline int  close(int fd)                          { return (int)syscall1(sys::CLOSE, fd); }
 inline int  stat(const char* path, sys::DirEntry* out) { return (int)syscall2(sys::STAT, (long)path, (long)out); }

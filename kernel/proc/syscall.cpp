@@ -11,6 +11,7 @@
 #include "../sched/timer.h"
 #include "../fs/vfs.h"
 #include "../lib/string.h"
+#include "../drivers/rtc.h"
 
 extern "C" void syscall_entry();
 
@@ -23,7 +24,7 @@ bool user_ok(uint64_t ptr, uint64_t len, bool write) {
     return p && vmm::is_user_range(p->as, ptr, len, write);
 }
 
-int64_t sys_write(uint64_t buf, uint64_t len) {
+int64_t sys_write_console(uint64_t buf, uint64_t len) {
     if (len > 64 * 1024) return sys::E_INVAL;
     if (!user_ok(buf, len, false)) return sys::E_FAULT;
     char tmp[257];
@@ -63,36 +64,56 @@ bool user_path(uint64_t ptr, char* out) {
     return copy_str(ptr, raw, sizeof(raw)) && vfs::normalize(me ? me->cwd : "/", raw, out, vfs::PATH_MAX);
 }
 
-void fill_entry(sys::DirEntry* d, const char* name, uint64_t size, bool dir) {
+void fill_entry(sys::DirEntry* d, const char* name, uint64_t size, bool dir, uint64_t mtime) {
     memset(d, 0, sizeof(*d));
     size_t n = strlen(name); if (n > sizeof(d->name) - 1) n = sizeof(d->name) - 1;
     memcpy(d->name, name, n);
-    d->size = size; d->is_dir = dir;
+    d->size = size; d->is_dir = dir; d->mtime = mtime;
 }
 
-int64_t sys_open(Process* me, uint64_t path_ptr) {
+constexpr int FD_BASE = 3;   // 0 stdin, 1 stdout, 2 stderr
+
+int64_t sys_write(Process* me, uint64_t fd, uint64_t buf, uint64_t len) {
+    if (fd == 1 || fd == 2) return sys_write_console(buf, len);
+    uint64_t i = fd - FD_BASE;
+    if (fd < FD_BASE || i >= (uint64_t)process::MAX_FDS || !me->fds[i]) return sys::E_BADF;
+    if (len > 1024 * 1024) len = 1024 * 1024;
+    if (!user_ok(buf, len, false)) return sys::E_FAULT;
+    return vfs::write(me->fds[i], (const void*)buf, len);
+}
+
+int64_t sys_path_op(uint64_t path_ptr, int (*op)(const char*)) {
     char path[vfs::PATH_MAX];
     if (!user_path(path_ptr, path)) return sys::E_FAULT;
-    int fd = -1;
-    for (int i = 0; i < process::MAX_FDS; i++) if (!me->fds[i]) { fd = i; break; }
-    if (fd < 0) return sys::E_MFILE;
-    vfs::File* f = vfs::open(path);
-    if (!f) return sys::E_NOENT;
-    me->fds[fd] = f;
-    return fd;
+    return op(path);
+}
+
+int64_t sys_open(Process* me, uint64_t path_ptr, uint64_t flags) {
+    char path[vfs::PATH_MAX];
+    if (!user_path(path_ptr, path)) return sys::E_FAULT;
+    int slot = -1;
+    for (int i = 0; i < process::MAX_FDS; i++) if (!me->fds[i]) { slot = i; break; }
+    if (slot < 0) return sys::E_MFILE;
+    int err = 0;
+    vfs::File* f = vfs::open(path, (uint32_t)flags & 31, &err);
+    if (!f) return err ? err : sys::E_NOENT;
+    me->fds[slot] = f;
+    return slot + FD_BASE;
 }
 
 int64_t sys_read(Process* me, uint64_t fd, uint64_t buf, uint64_t len) {
-    if (fd >= (uint64_t)process::MAX_FDS || !me->fds[fd]) return sys::E_BADF;
+    uint64_t i = fd - FD_BASE;
+    if (fd < FD_BASE || i >= (uint64_t)process::MAX_FDS || !me->fds[i]) return sys::E_BADF;
     if (len > 1024 * 1024) len = 1024 * 1024;
     if (!user_ok(buf, len, true)) return sys::E_FAULT;
-    return vfs::read(me->fds[fd], (void*)buf, len);
+    return vfs::read(me->fds[i], (void*)buf, len);
 }
 
 int64_t sys_close(Process* me, uint64_t fd) {
-    if (fd >= (uint64_t)process::MAX_FDS || !me->fds[fd]) return sys::E_BADF;
-    vfs::close(me->fds[fd]);
-    me->fds[fd] = nullptr;
+    uint64_t i = fd - FD_BASE;
+    if (fd < FD_BASE || i >= (uint64_t)process::MAX_FDS || !me->fds[i]) return sys::E_BADF;
+    vfs::close(me->fds[i]);
+    me->fds[i] = nullptr;
     return 0;
 }
 
@@ -104,7 +125,7 @@ int64_t sys_stat(uint64_t path_ptr, uint64_t out) {
     if (!vfs::lookup(path, n)) return sys::E_NOENT;
     const char* base = path;
     for (const char* c = path; *c; c++) if (*c == '/' && c[1]) base = c + 1;
-    fill_entry((sys::DirEntry*)out, base, n.size, n.dir);
+    fill_entry((sys::DirEntry*)out, base, n.size, n.dir, n.mtime);
     return 0;
 }
 
@@ -119,7 +140,7 @@ int64_t sys_readdir(uint64_t path_ptr, uint64_t index, uint64_t out) {
             return true;
         }, &c)) return sys::E_NOENT;
     if (!c.found) return 0;
-    fill_entry((sys::DirEntry*)out, c.e.name, c.e.size, c.e.dir);
+    fill_entry((sys::DirEntry*)out, c.e.name, c.e.size, c.e.dir, c.e.mtime);
     return 1;
 }
 
@@ -138,7 +159,7 @@ extern "C" void syscall_dispatch(SyscallFrame* f) {
     int64_t r = sys::E_NOSYS;
     switch (f->rax) {
     case sys::EXIT:      process::exit_current((int)f->rdi);
-    case sys::WRITE:     r = sys_write(f->rdi, f->rsi); break;
+    case sys::WRITE:     r = sys_write(me, f->rdi, f->rsi, f->rdx); break;
     case sys::READ_CHAR: r = keyboard::getchar_interruptible(&me->kill_requested); break;
     case sys::SLEEP_MS:  sched::sleep_ms(f->rdi > 3600000 ? 3600000 : f->rdi); r = 0; break;
     case sys::YIELD:     sched::yield(); r = 0; break;
@@ -158,11 +179,14 @@ extern "C" void syscall_dispatch(SyscallFrame* f) {
         r = 0; break;
     case sys::SPAWN:   r = sys_spawn(f->rdi, f->rsi); break;
     case sys::WAIT:    r = sys_wait(f->rdi); break;
-    case sys::OPEN:    r = sys_open(me, f->rdi); break;
+    case sys::OPEN:    r = sys_open(me, f->rdi, f->rsi); break;
     case sys::READ:    r = sys_read(me, f->rdi, f->rsi, f->rdx); break;
     case sys::CLOSE:   r = sys_close(me, f->rdi); break;
     case sys::STAT:    r = sys_stat(f->rdi, f->rsi); break;
     case sys::READDIR: r = sys_readdir(f->rdi, f->rsi, f->rdx); break;
+    case sys::MKDIR:   r = sys_path_op(f->rdi, vfs::mkdir); break;
+    case sys::UNLINK:  r = sys_path_op(f->rdi, vfs::unlink); break;
+    case sys::TIME:    r = (int64_t)rtc::unix_time(); break;
     }
     if (me && me->kill_requested) process::exit_current(-130);   // Ctrl+C / kill
     f->rax = (uint64_t)r;

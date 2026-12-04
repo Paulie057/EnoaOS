@@ -164,8 +164,10 @@ void shutdown() {
         cpu::outw(fadt->pm1a_cnt, (slp_typ_a << 10) | (1 << 13));
         if (fadt->pm1b_cnt) cpu::outw(fadt->pm1b_cnt, (slp_typ_b << 10) | (1 << 13));
     }
+    pit::wait_ms(100);
     cpu::outw(0x604, 0x2000);   // QEMU fallbacks
     cpu::outw(0xB004, 0x2000);
+    pit::wait_ms(100);
     kprintf("Vypnuti selhalo - muzes vypnout pocitac.\n");
     cpu::halt_forever();
 }
