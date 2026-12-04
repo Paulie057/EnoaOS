@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: LicenseRef-EnoaSoft-Source-Available
+// Copyright (c) 2026 EnoaSoft. All rights reserved.
 // note - append lines to a text file (writes through OPEN/WRITE).  usage: run note poznamky.txt
 #include "lib/enoa.h"
 using namespace enoa;

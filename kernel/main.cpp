@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: LicenseRef-EnoaSoft-Source-Available
+// Copyright (c) 2026 EnoaSoft. All rights reserved.
 // EnoaOS kernel entry point.
 #include "../common/bootinfo.h"
 #include "arch/x86_64/acpi.h"

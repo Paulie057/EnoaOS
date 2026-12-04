@@ -1,3 +1,5 @@
+/* SPDX-License-Identifier: LicenseRef-EnoaSoft-Source-Available */
+/* Copyright (c) 2026 EnoaSoft. All rights reserved. */
 /* EnoaOS kernel - higher half at -2 GiB */
 OUTPUT_FORMAT(elf64-x86-64)
 ENTRY(kernel_start)

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: LicenseRef-EnoaSoft-Source-Available
+// Copyright (c) 2026 EnoaSoft. All rights reserved.
 // EnoaBoot - UEFI bootloader for EnoaOS.
 //
 // 1. sets a GOP video mode

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: LicenseRef-EnoaSoft-Source-Available
+// Copyright (c) 2026 EnoaSoft. All rights reserved.
 // EnoaOS - boot protocol shared between EnoaBoot (UEFI) and the kernel.
 // Plain fixed-width types only: the bootloader is MS ABI, the kernel SysV.
 #pragma once

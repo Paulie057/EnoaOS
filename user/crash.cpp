@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: LicenseRef-EnoaSoft-Source-Available
+// Copyright (c) 2026 EnoaSoft. All rights reserved.
 // crash - user-mode fault; the kernel must kill only this process.
 #include "lib/enoa.h"
 using namespace enoa;

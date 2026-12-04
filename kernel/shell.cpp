@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: LicenseRef-EnoaSoft-Source-Available
+// Copyright (c) 2026 EnoaSoft. All rights reserved.
 #include "shell.h"
 #include "arch/x86_64/acpi.h"
 #include "arch/x86_64/apic.h"

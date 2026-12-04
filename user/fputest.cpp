@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: LicenseRef-EnoaSoft-Source-Available
+// Copyright (c) 2026 EnoaSoft. All rights reserved.
 // fputest - two processes do floating point at the same time and verify their results.
 #include "lib/enoa.h"
 using namespace enoa;

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: LicenseRef-EnoaSoft-Source-Available
+// Copyright (c) 2026 EnoaSoft. All rights reserved.
 // primes - CPU-bound work; the scheduler must keep the shell responsive.
 #include "lib/enoa.h"
 using namespace enoa;

@@ -1,3 +1,5 @@
+; SPDX-License-Identifier: LicenseRef-EnoaSoft-Source-Available
+; Copyright (c) 2026 EnoaSoft. All rights reserved.
 ; Context switching and thread entry trampolines.
 bits 64
 section .text

@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: LicenseRef-EnoaSoft-Source-Available
+# Copyright (c) 2026 EnoaSoft. All rights reserved.
 """Rasterize DejaVu Sans Mono into an 8x16 bitmap font for the EnoaOS console.
 
 Usage: mkfont.py <font.ttf> <out.inc>

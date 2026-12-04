@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: LicenseRef-EnoaSoft-Source-Available
+// Copyright (c) 2026 EnoaSoft. All rights reserved.
 #include "timer.h"
 #include "sched.h"
 #include "../arch/x86_64/apic.h"

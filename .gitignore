@@ -1,1 +1,7 @@
 build/
+*.img
+*.img.gz
+.vscode/
+.idea/
+*.swp
+.DS_Store

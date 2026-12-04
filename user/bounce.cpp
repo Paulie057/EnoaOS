@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: LicenseRef-EnoaSoft-Source-Available
+// Copyright (c) 2026 EnoaSoft. All rights reserved.
 // bounce - bouncing square drawn through the FB_FILL syscall. Run it with: bg bounce
 #include "lib/enoa.h"
 using namespace enoa;

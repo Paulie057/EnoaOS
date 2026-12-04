@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: LicenseRef-EnoaSoft-Source-Available
+// Copyright (c) 2026 EnoaSoft. All rights reserved.
 // cat - print files using the OPEN/READ/CLOSE syscalls.  usage: run cat /readme.txt
 #include "lib/enoa.h"
 using namespace enoa;

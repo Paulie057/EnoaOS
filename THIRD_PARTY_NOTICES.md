@@ -1,0 +1,44 @@
+# Third-party notices
+
+EnoaOS is written from scratch. The following third-party material is used
+during the build or is embedded, in modified form, in the binaries.
+
+## DejaVu Sans Mono (console font)
+
+`tools/mkfont.py` rasterizes **DejaVu Sans Mono** into the 8×16 bitmap font
+compiled into the kernel (`build/gen/font8x16.inc`). The font itself is not
+part of this repository; it is read from the build machine.
+
+DejaVu fonts are based on Bitstream Vera fonts.
+
+- Bitstream Vera: Copyright (c) 2003 by Bitstream, Inc. All Rights Reserved.
+  Bitstream Vera is a trademark of Bitstream, Inc.
+- DejaVu changes are in the public domain.
+
+The Bitstream Vera license permits copying, modifying and distributing the
+font software, including derived glyphs, provided the copyright and
+trademark notices are retained and the modified font is not sold by itself.
+Full text: https://dejavu-fonts.github.io/License.html
+
+## Algorithms and specifications
+
+These are implemented independently from public specifications; no
+third-party code is copied:
+
+| Area | Reference |
+|---|---|
+| UEFI boot services, GOP, file protocol | UEFI Specification 2.10 |
+| ACPI tables (RSDP, XSDT, MADT, FADT), `_S5` lookup | ACPI Specification 6.5 |
+| AHCI SATA controller | Serial ATA AHCI 1.3.1 |
+| GPT partitions | UEFI Specification, chapter 5 |
+| FAT32 and long file names | Microsoft FAT32 File System Specification (1.03) |
+| SHA-256 | FIPS 180-4 |
+| Days-from-civil date conversion | Howard Hinnant, *chrono-Compatible Low-Level Date Algorithms* (public domain) |
+| x86-64 paging, APIC, SYSCALL | Intel® 64 and IA-32 Architectures SDM; AMD64 APM |
+
+## Build tools (not distributed)
+
+Clang/LLVM (Apache-2.0 WITH LLVM-exception), NASM (BSD-2-Clause),
+mtools (GPL-3.0), dosfstools (GPL-3.0), gdisk (GPL-2.0), QEMU (GPL-2.0)
+and OVMF/EDK II (BSD-2-Clause-Patent) are used only as tools and are not
+part of EnoaOS.

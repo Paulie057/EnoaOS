@@ -1,0 +1,117 @@
+EnoaSoft Source-Available License
+Version 1.0
+
+Copyright (c) 2026 EnoaSoft. All rights reserved.
+
+This license governs the source code, documentation, build scripts, tools and
+all other material in this repository (the "Software"), including all versions
+and commits, published by EnoaSoft (the "Licensor").
+
+1. NO TRANSFER OF OWNERSHIP
+
+   The Software is licensed, not sold. The Licensor retains all right, title
+   and interest in and to the Software, including all copyrights and other
+   intellectual property rights. All rights not expressly granted in this
+   license are reserved by the Licensor.
+
+2. WHAT YOU MAY DO
+
+   Subject to the conditions of this license, the Licensor grants you a
+   personal, non-exclusive, non-transferable, non-sublicensable, revocable,
+   royalty-free right to:
+
+   a) view, read and study the Software for the purposes of learning,
+      evaluation, security research and preparing contributions;
+
+   b) build the Software and run the resulting binaries on hardware or
+      emulators that you own or control, solely for private, non-commercial
+      evaluation; and
+
+   c) make modifications solely in order to prepare a contribution that you
+      submit to the Licensor under section 4 (for example, in a fork used
+      only to open a pull request).
+
+3. WHAT YOU MAY NOT DO
+
+   Without prior written permission from the Licensor you may not:
+
+   a) copy, publish, distribute, sublicense, sell, rent, lease or otherwise
+      make the Software, any part of it, or any binary built from it
+      available to any third party, except that GitHub's standard fork
+      feature may be used as permitted by GitHub's Terms of Service;
+
+   b) use the Software, or any part or derivative of it, for any commercial
+      purpose, in production, or to provide any product or service;
+
+   c) create, use or distribute derivative works, except as allowed in
+      section 2(c);
+
+   d) remove, disable, circumvent or tamper with any license check,
+      activation, watermark, edition restriction or other technical
+      protection in the Software, or help anyone else do so;
+
+   e) remove or alter any copyright, license or trademark notice; or
+
+   f) use any part of the Software to develop a competing operating system
+      or product.
+
+   Commercial and production use of EnoaOS requires a separate commercial
+   license (Personal, Business or EnoaSoft edition) from the Licensor.
+
+4. CONTRIBUTIONS
+
+   If you submit a contribution (code, documentation, issue content or any
+   other material) to the Licensor, for example as a pull request, you
+   represent that you have the right to do so, and you grant the Licensor a
+   perpetual, worldwide, non-exclusive, irrevocable, royalty-free, fully
+   paid-up license, with the right to sublicense, to use, reproduce, modify,
+   distribute, relicense and commercialize the contribution in any form and
+   under any terms. You are not entitled to any compensation for a
+   contribution.
+
+5. TRADEMARKS
+
+   "EnoaOS", "EnoaSoft", "EnoaBoot", "Enoa Engine", "EnoaCore" and related
+   names and logos are trademarks of the Licensor. This license grants no
+   right to use them, except to accurately describe the origin of the
+   Software.
+
+6. THIRD-PARTY MATERIAL
+
+   Some material in or used by the Software is provided by third parties
+   under their own licenses, listed in THIRD_PARTY_NOTICES.md. Those licenses
+   govern that material.
+
+7. TERMINATION
+
+   This license terminates automatically if you breach any of its terms.
+   The Licensor may also terminate it for any user by written notice. On
+   termination you must stop using the Software and delete all copies in
+   your possession, except where retention is required by law.
+
+8. NO WARRANTY
+
+   THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+   IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+   FITNESS FOR A PARTICULAR PURPOSE, TITLE AND NON-INFRINGEMENT. THE SOFTWARE
+   IS EXPERIMENTAL OPERATING SYSTEM CODE THAT RUNS WITH FULL HARDWARE
+   PRIVILEGES AND MAY CAUSE DATA LOSS OR DAMAGE.
+
+9. LIMITATION OF LIABILITY
+
+   TO THE MAXIMUM EXTENT PERMITTED BY LAW, IN NO EVENT SHALL THE LICENSOR BE
+   LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, CONSEQUENTIAL OR
+   EXEMPLARY DAMAGES, INCLUDING LOSS OF DATA, PROFITS OR HARDWARE, ARISING IN
+   ANY WAY OUT OF THE USE OF OR INABILITY TO USE THE SOFTWARE, EVEN IF
+   ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+10. GOVERNING LAW
+
+   This license is governed by the laws of the Czech Republic, excluding its
+   conflict-of-law rules. The courts of the Czech Republic have exclusive
+   jurisdiction over any dispute arising from it.
+
+11. CONTACT
+
+   For commercial licenses, permissions and other questions, contact
+   EnoaSoft through https://github.com/Paulie057.

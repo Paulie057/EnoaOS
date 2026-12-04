@@ -1,3 +1,5 @@
+; SPDX-License-Identifier: LicenseRef-EnoaSoft-Source-Available
+; Copyright (c) 2026 EnoaSoft. All rights reserved.
 ; SYSCALL entry. Single CPU for now: the kernel stack comes from a global that the
 ; scheduler updates on every switch (SMP will move this to per-CPU data via swapgs).
 bits 64

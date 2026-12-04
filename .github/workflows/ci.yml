@@ -1,0 +1,52 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-and-boot:
+    name: Build and boot test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            clang lld nasm python3-pil fonts-dejavu-core \
+            mtools dosfstools gdisk qemu-system-x86 ovmf
+
+      - name: Build
+        run: make -j"$(nproc)"
+
+      - name: Boot smoke test (QEMU + OVMF)
+        run: make test
+
+      - name: Upload disk image
+        uses: actions/upload-artifact@v4
+        with:
+          name: enoaos-${{ github.sha }}
+          path: |
+            build/enoaos.img
+            build/kernel.elf
+          retention-days: 14
+
+  checks:
+    name: Repository checks
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: License headers
+        run: scripts/check-headers.sh

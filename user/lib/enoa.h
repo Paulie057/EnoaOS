@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: LicenseRef-EnoaSoft-Source-Available
+// Copyright (c) 2026 EnoaSoft. All rights reserved.
 // libenoa - minimal userspace runtime for EnoaOS programs.
 #pragma once
 #include <stdint.h>

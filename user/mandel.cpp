@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: LicenseRef-EnoaSoft-Source-Available
+// Copyright (c) 2026 EnoaSoft. All rights reserved.
 // mandel - Mandelbrot set with doubles (SSE), drawn via FB_FILL. Proves FPU state survives preemption.
 #include "lib/enoa.h"
 using namespace enoa;

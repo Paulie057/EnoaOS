@@ -1,0 +1,52 @@
+name: Bug report
+description: Something does not work as expected
+labels: ["bug", "triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting! **Security problems must not be reported here** - see SECURITY.md.
+  - type: input
+    id: version
+    attributes:
+      label: Version or commit
+      placeholder: "0.4.0 or a1b2c3d"
+    validations:
+      required: true
+  - type: dropdown
+    id: environment
+    attributes:
+      label: Where did you run it?
+      options:
+        - QEMU (make run)
+        - QEMU (custom command line)
+        - Real hardware
+        - Other emulator / hypervisor
+    validations:
+      required: true
+  - type: input
+    id: hardware
+    attributes:
+      label: Machine, CPU or QEMU command line
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. make run
+        2. log in
+        3. run ...
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected vs. actual behaviour
+    validations:
+      required: true
+  - type: textarea
+    id: log
+    attributes:
+      label: Serial log or panic screen
+      description: The terminal running `make run` shows the full kernel log.
+      render: text

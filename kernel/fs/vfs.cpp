@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: LicenseRef-EnoaSoft-Source-Available
+// Copyright (c) 2026 EnoaSoft. All rights reserved.
 #include "vfs.h"
 #include "../lib/string.h"
 #include "../mm/heap.h"

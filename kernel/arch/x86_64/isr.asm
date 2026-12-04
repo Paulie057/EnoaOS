@@ -1,3 +1,5 @@
+; SPDX-License-Identifier: LicenseRef-EnoaSoft-Source-Available
+; Copyright (c) 2026 EnoaSoft. All rights reserved.
 ; Interrupt stubs for all 256 vectors (0-31 CPU exceptions, 32+ APIC interrupts).
 bits 64
 section .text

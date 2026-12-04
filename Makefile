@@ -1,7 +1,10 @@
+# SPDX-License-Identifier: LicenseRef-EnoaSoft-Source-Available
+# Copyright (c) 2026 EnoaSoft. All rights reserved.
 # EnoaOS build
 #   make          -> build/enoaos.img (FAT, bootable via UEFI)
 #   make run      -> boot in QEMU (OVMF), serial log in terminal
 #   make debug    -> QEMU paused, waiting for gdb on :1234
+#   make test     -> headless boot smoke test (used by CI)
 
 BUILD   := build
 CXX     := clang++
@@ -40,7 +43,7 @@ USER_ELFS     := $(USER_PROGS:%=$(BUILD)/user/%.elf)
 
 IMG := $(BUILD)/enoaos.img
 
-.PHONY: all run debug clean
+.PHONY: all run debug test clean help
 all: $(IMG)
 
 $(BOOT_EFI): $(BOOT_SRC) boot/efi.h common/bootinfo.h
@@ -105,8 +108,21 @@ run: $(IMG) $(BUILD)/OVMF_VARS.fd
 debug: QEMUFLAGS += -s -S
 debug: run
 
+test: $(IMG)
+	scripts/smoke-test.sh $(IMG) $(OVMF_CODE) $(OVMF_VARS)
+
 clean:
 	rm -rf $(BUILD)
+
+help:
+	@echo "EnoaOS build targets:"
+	@echo "  make          build $(IMG)"
+	@echo "  make run      boot in QEMU (serial log on stdout)"
+	@echo "  make debug    boot paused, gdb on :1234"
+	@echo "  make test     headless boot smoke test"
+	@echo "  make clean    remove $(BUILD)/ (resets the disk image)"
+	@echo "Variables: OVMF_CODE OVMF_VARS QEMU QEMUFLAGS FONT_TTF"
+
 
 -include $(KERNEL_OBJ:.o=.d)
 .SECONDARY:

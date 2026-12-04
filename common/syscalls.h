@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: LicenseRef-EnoaSoft-Source-Available
+// Copyright (c) 2026 EnoaSoft. All rights reserved.
 // EnoaOS system call ABI (shared by kernel and userspace).
 //   syscall: rax = number, args in rdi, rsi, rdx, r10, r8, r9; result in rax.
 //   Negative results are errors.

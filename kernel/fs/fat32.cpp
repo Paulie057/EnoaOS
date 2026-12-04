@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: LicenseRef-EnoaSoft-Source-Available
+// Copyright (c) 2026 EnoaSoft. All rights reserved.
 // FAT32 driver: read + write (files, directories, long file names, timestamps).
 #include "fat32.h"
 #include "../drivers/rtc.h"

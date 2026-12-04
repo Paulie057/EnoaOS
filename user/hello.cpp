@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: LicenseRef-EnoaSoft-Source-Available
+// Copyright (c) 2026 EnoaSoft. All rights reserved.
 // hello - first EnoaOS user program: syscalls + keyboard input.
 #include "lib/enoa.h"
 using namespace enoa;

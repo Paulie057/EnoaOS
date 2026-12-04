@@ -1,0 +1,136 @@
+# EnoaOS architecture
+
+This document describes how EnoaOS 0.4 is put together, from power-on to a
+running user program. File references point into the repository.
+
+## Boot flow
+
+```text
+UEFI firmware
+  └─ \EFI\BOOT\BOOTX64.EFI   (EnoaBoot, boot/main.cpp)
+       1. pick a GOP video mode (largest RGB/BGR mode ≤ 1280×800)
+       2. find the ACPI RSDP in the configuration table
+       3. load \EnoaOS\kernel.elf (ELF64) into EnoaOS-owned pages
+       4. build page tables: identity map, HHDM, kernel at -2 GiB
+       5. ExitBootServices, convert the memory map
+       6. load CR3, switch stack, jump to kernel_start(BootInfo*)
+  └─ kernel_start (kernel/arch/x86_64/entry.asm) → kmain (kernel/main.cpp)
+```
+
+### Boot protocol
+
+`common/bootinfo.h` defines the only contract between EnoaBoot and the
+kernel. It uses fixed-width fields because the bootloader is compiled for
+the Microsoft x64 ABI (PE32+) and the kernel for System V.
+
+| Field | Meaning |
+|---|---|
+| `magic` | `"ENOABOOT"`, checked before anything else |
+| `fb` | physical + HHDM address, resolution, pitch, pixel format |
+| `mem_regions` / `mem_count` | merged memory map: usable, reserved, ACPI, kernel |
+| `rsdp_phys` | ACPI root pointer |
+| `kernel_phys/virt/size` | where the kernel image lives |
+| `pml4_phys` | the bootloader's page tables (the kernel replaces them) |
+
+Memory allocated by EnoaBoot for the kernel image, stack, page tables and the
+boot info uses the OS-loader memory type `0x80000000` and is reported as
+`MEM_KERNEL`, so the kernel never hands it out.
+
+## Kernel initialisation order (`kmain`)
+
+1. serial port, framebuffer console
+2. GDT + TSS, IDT
+3. physical memory manager (bitmap over the memory map)
+4. virtual memory: new PML4 with only the upper half, W^X for kernel sections
+5. heap, then C++ global constructors
+6. ACPI tables → Local APIC → IOAPIC (PIC masked)
+7. FPU/SSE, scheduler, LAPIC timer (calibrated against PIT channel 2)
+8. keyboard (IOAPIC), `syscall`/`sysret` MSRs, interrupts on
+9. PCI → AHCI → partitions → mount FAT32 as `/`
+10. `statusd` kernel thread, shell (first-boot setup, login)
+
+## Virtual address space
+
+```text
+0x0000000000400000  user program image (static ELF)
+0x00007FFFFFFF0000  user stack (64 KiB, grows down), argument string at the top
+─────────────────── canonical hole ───────────────────
+0xFFFF800000000000  HHDM: all RAM, 2 MiB pages            (shared by every process)
+0xFFFF900000000000  kernel heap (grows on demand, ≤ 1 GiB)
+0xFFFFFFFF00000000  MMIO window, 4 KiB uncached pages (LAPIC, IOAPIC, AHCI)
+0xFFFFFFFF80000000  kernel image: .text R-X, .rodata R--, .data/.bss RW-
+```
+
+The upper half (PML4 entries 256–511) is created once at boot and copied
+into every process, so kernel mappings are identical everywhere. The lower
+half belongs to the process and is freed when the process is reaped.
+
+## Memory management (`kernel/mm/`)
+
+- **PMM** (`pmm.cpp`): one bit per 4 KiB frame. The low 1 MiB is reserved.
+  `alloc_pages(n)` returns zeroed, physically contiguous frames.
+- **VMM** (`vmm.cpp`): 4-level page walks through the HHDM, `map`/`unmap`,
+  `translate`, `is_user_range` for syscall pointer checks, `map_mmio`.
+- **Heap** (`heap.cpp`): first-fit free list with 32-byte headers, block
+  splitting, coalescing and magic values that catch double frees and
+  corruption. Backs `operator new` and `delete`.
+
+## Interrupts and time (`kernel/arch/x86_64/`)
+
+| Vector | Source |
+|---|---|
+| 0–31 | CPU exceptions; double fault runs on IST1 |
+| 32 | Local APIC timer, 100 Hz |
+| 33 | keyboard (ISA IRQ 1 through the IOAPIC, ACPI overrides applied) |
+| 0xFF | APIC spurious |
+
+`isr_dispatch` handles every vector: exceptions from ring 0 show the panic
+screen, exceptions from ring 3 kill only the faulting process, everything
+else gets a LAPIC EOI and then a possible reschedule (`preempt_point`).
+
+## Scheduling (`kernel/sched/`)
+
+- A `Thread` owns a 16 KiB kernel stack and a 512-byte FXSAVE area.
+- `switch_context` (switch.asm) saves callee-saved registers and swaps
+  stacks; the scheduler swaps FPU state, CR3, TSS.RSP0 and the syscall
+  stack around it.
+- Round-robin run queue with 50 ms slices; sleeping threads are woken from
+  the timer tick; `WaitQueue` blocks threads until an event; `Mutex` is
+  built on top. An idle thread halts the CPU and reaps dead threads.
+
+## Processes and system calls (`kernel/proc/`)
+
+- `process::spawn` loads an ELF from the VFS into a new address space, maps
+  a stack, copies the argument string and creates a ring-3 thread that enters
+  user mode through `iretq`.
+- System calls use `syscall`; the entry stub switches to the thread's kernel
+  stack, saves registers into a `SyscallFrame` and calls `syscall_dispatch`.
+  Every user pointer is validated against the page tables first.
+- File descriptors 0–2 are reserved for the console; `OPEN` returns 3+.
+- See [SYSCALLS.md](SYSCALLS.md) for the full ABI.
+
+## Storage (`kernel/drivers/`, `kernel/fs/`)
+
+```text
+AHCI port (DMA through a 128 KiB bounce buffer, polled completion)
+  └─ BlockDevice "sata0"
+       └─ GPT / MBR scan → BlockDevice "sata0p1" (offset view)
+            └─ FAT32 (fat32.cpp) → vfs::FileSystem → mounted at "/"
+```
+
+FAT32 writes go straight to disk (write-through), updating every FAT copy
+and the FSInfo free-cluster hint. New names that do not fit 8.3 get long
+file name entries with a `NAME~N` short alias.
+
+## Accounts (`kernel/sys/users.cpp`)
+
+`/etc/passwd` lines are `name:salt:hash:role:home`. The hash is SHA-256
+over salt + password, stretched 10 000 times, compared in constant time.
+The first boot runs a setup wizard; afterwards the shell requires a login.
+
+## Userspace (`user/`)
+
+Programs are static ELF64 executables linked at 4 MiB against `libenoa`
+(syscall wrappers, `printf`, `read_line`). `crt0` stores the argument
+pointer, calls `main` and exits with its return value. The build installs
+every program to `/bin` on the disk image.

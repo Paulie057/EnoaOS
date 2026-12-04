@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: LicenseRef-EnoaSoft-Source-Available
+// Copyright (c) 2026 EnoaSoft. All rights reserved.
 // ls - list a directory using READDIR.  usage: run ls /bin
 #include "lib/enoa.h"
 using namespace enoa;

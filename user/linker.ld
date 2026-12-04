@@ -1,3 +1,5 @@
+/* SPDX-License-Identifier: LicenseRef-EnoaSoft-Source-Available */
+/* Copyright (c) 2026 EnoaSoft. All rights reserved. */
 /* EnoaOS user programs: static ELF at 4 MiB */
 OUTPUT_FORMAT(elf64-x86-64)
 ENTRY(_start)

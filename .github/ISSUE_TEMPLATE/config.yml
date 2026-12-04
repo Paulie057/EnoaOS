@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Report a security vulnerability
+    url: https://github.com/Paulie057/EnoaOS/security/advisories/new
+    about: Please report security issues privately.
+  - name: Commercial licensing
+    url: https://github.com/Paulie057
+    about: Questions about Personal, Business or EnoaSoft licenses.

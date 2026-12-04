@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: LicenseRef-EnoaSoft-Source-Available
+// Copyright (c) 2026 EnoaSoft. All rights reserved.
 // spawner - process creation from userspace (SPAWN + WAIT).
 #include "lib/enoa.h"
 using namespace enoa;
