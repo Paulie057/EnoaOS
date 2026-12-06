@@ -1,11 +1,13 @@
 # Web EnoaOS
 
 Statický český web určený do https://enoasoft.cz/enoaos/. Zdroj je v této složce;
-žádný framework, databáze ani externí fonty nejsou nutné. Interaktivní ukázka na
-webu je označený vizuální koncept, nikoli screenshot nebo OS běžící v prohlížeči.
+žádný framework, databáze ani externí fonty nejsou nutné. Hero obrázek vzniká vykreslením skutečného kódu rozhraní kernelu na build hostu.
+Není označený jako screenshot běžící virtuálky. Interaktivní záložky dále na
+stránce jsou vizuální ukázka; OS v prohlížeči neběží.
 
 ## Sestavení a nasazení
 
+Balíčkování vyžaduje hostitelský clang++ a Python Pillow (stejně jako build OS).
 Po `make iso update` spusť:
 
 ```sh

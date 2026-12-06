@@ -2,7 +2,8 @@
 # SPDX-License-Identifier: LicenseRef-EnoaSoft-Source-Available
 # Copyright (c) 2026 EnoaSoft. All rights reserved.
 """Build an upload-ready /enoaos/ website with real release metadata."""
-import argparse, hashlib, json, pathlib, re, shutil, struct, subprocess, sys
+import argparse, hashlib, json, pathlib, re, shutil, subprocess, sys, os
+from PIL import Image
 from urllib.parse import urlparse
 
 def main():
@@ -31,6 +32,13 @@ def main():
         if source.is_file() and source.name!="README.md":
             target=out/source.relative_to("web")
             target.parent.mkdir(parents=True,exist_ok=True); shutil.copyfile(source,target)
+    renderer=pathlib.Path("build/render-preview")
+    subprocess.run([os.environ.get("CXX","clang++"),"-std=c++20","-O2","-Ibuild/gen",
+                    "tools/render-preview.cpp","kernel/drivers/console.cpp","-o",str(renderer)],check=True)
+    ppm=out/"assets/login.ppm"
+    subprocess.run([str(renderer.resolve()),str(ppm)],check=True)
+    with Image.open(ppm) as image: image.save(out/"assets/login.png")
+    ppm.unlink()
     releases=out/"releases"; releases.mkdir(exist_ok=True)
     def artifact(source,suffix):
         name="enoaos-"+version+suffix

@@ -28,5 +28,5 @@ for kind in ("iso","update"):
     a=release[kind]; data=(root/a["url"]).read_bytes()
     assert len(data)==a["size"] and hashlib.sha256(data).hexdigest()==a["sha256"]
 assert channel["sha256"]==release["update"]["sha256"]
-assert "Vizuální koncept" in (root/"index.html").read_text(encoding="utf-8")
+assert (root/"assets/login.png").is_file()
 print("PASS: web assets, accessible references, JS syntax, release hashes and channel")
