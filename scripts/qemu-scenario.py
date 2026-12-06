@@ -33,6 +33,9 @@ def mon(c):
     s.send((c + "\n").encode()); time.sleep(0.08); s.close()
 KEY = {' ': 'spc', '\n': 'ret', '-': 'minus', '.': 'dot', '/': 'slash', ',': 'comma', ';': 'semicolon', '=': 'equal',
        '>': 'shift-dot', '<': 'shift-comma', ':': 'shift-semicolon', '_': 'shift-minus', '!': 'shift-1', '?': 'shift-slash'}
+# Scancode injection below uses US key positions. Select US explicitly even
+# during first-boot setup, where the normal default is Czech QWERTZ.
+mon("sendkey ctrl-alt-u")
 for part in " ".join(a.script).split("{w:"):
     if part and part[0].isdigit() and "}" in part:
         sec, part = part.split("}", 1); time.sleep(float(sec))

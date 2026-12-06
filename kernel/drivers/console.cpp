@@ -3,17 +3,18 @@
 #include "console.h"
 #include "../lib/string.h"
 #include "../lib/print.h"
+#include "../../common/utf8.h"
 
 namespace {
 
-const uint8_t FONT[128][16] = {
+const uint8_t FONT[utf8::FONT_GLYPHS][16] = {
 #include "font8x16.inc"
 };
 
 constexpr uint32_t CW = 8, CH = 16;
 constexpr uint32_t MAX_COLS = 240, MAX_ROWS = 100;   // up to 1920x1600
 
-struct Cell { char c; uint32_t fg; };
+struct Cell { uint32_t c; uint32_t fg; };
 Cell grid[MAX_ROWS][MAX_COLS];
 
 uint8_t*  fb;
@@ -24,6 +25,7 @@ uint32_t  cx, cy = 1;        // cursor (row 0 = status bar)
 uint32_t  fg = color::WHITE;
 uint32_t  wall_top = color::BG, wall_bottom = color::BG;
 bool      ready = false;
+utf8::Decoder text_decoder;
 bool      desktop = false, visible = true;
 uint32_t  view_x, view_y;   // terminal text origin; row 0 is reserved
 uint32_t  win_x, win_y, win_w, win_h;
@@ -63,8 +65,7 @@ inline volatile uint32_t* line_ptr(uint32_t y) { return (volatile uint32_t*)(fb 
 void render_cell(uint32_t col, uint32_t row) {
     if (desktop && !visible) return;
     const Cell& cell = grid[row][col];
-    uint8_t ch = (uint8_t)cell.c < 128 ? (uint8_t)cell.c : '?';
-    const uint8_t* g = FONT[ch];
+    const uint8_t* g = FONT[utf8::glyph(cell.c)];
     uint32_t pf = px(cell.fg);
     for (uint32_t y = 0; y < CH; y++) {
         uint32_t py = view_y + row * CH + y;
@@ -263,6 +264,7 @@ void fill_rect(uint32_t x, uint32_t y, uint32_t w, uint32_t h, uint32_t rgb) {
 
 void clear() {
     if (!ready) return;
+    text_decoder.reset();
     for (uint32_t r = 0; r < MAX_ROWS; r++)
         for (uint32_t c = 0; c < MAX_COLS; c++) grid[r][c] = Cell{' ', fg};
     cx = 0; cy = 1;
@@ -335,13 +337,16 @@ void draw_cursor(bool on) {
     else draw_cell(cx, cy);
 }
 
-void putc(char c) {
+void putc(char byte) {
     if (!ready) return;
+    uint32_t c;
+    if (!text_decoder.feed((uint8_t)byte, c)) return;
     switch (c) {
     case '\n': newline(); return;
     case '\r': cx = 0; return;
     case '\t': do putc(' '); while (cx % 4); return;
     case '\b':
+        if (cx == 0 && cy > 1) { cy--; cx = ncols; }
         if (cx > 0) { cx--; grid[cy][cx] = Cell{' ', fg}; draw_cell(cx, cy); }
         return;
     }

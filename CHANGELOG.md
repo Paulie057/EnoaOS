@@ -7,6 +7,8 @@ All notable changes to EnoaOS are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- Czech QWERTZ keyboard by default, AltGr and dead accents; persistent `keymap
+  cz|us`, login-safe Ctrl+Alt+C/U, UTF-8 terminal input and Latin Extended-A font.
 - Initial keyboard-operated desktop with wallpaper, panel and Enoa Terminal;
   retained output when hidden, `desktop`, `terminal`, `console` and Ctrl+T/Ctrl+D.
 - Host-side desktop framebuffer tests in CI (`make test-desktop`).

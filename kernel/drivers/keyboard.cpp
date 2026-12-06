@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-EnoaSoft-Source-Available
 // Copyright (c) 2026 EnoaSoft. All rights reserved.
 #include "keyboard.h"
+#include "../../common/utf8.h"
 #include "../arch/x86_64/cpu.h"
 #include "../arch/x86_64/apic.h"
 #include "../arch/x86_64/idt.h"
@@ -10,53 +11,27 @@
 
 namespace {
 
-const char MAP[128] = {
-    0, 27, '1','2','3','4','5','6','7','8','9','0','-','=','\b',
-    '\t','q','w','e','r','t','y','u','i','o','p','[',']','\n',
-    0, 'a','s','d','f','g','h','j','k','l',';','\'','`',
-    0, '\\','z','x','c','v','b','n','m',',','.','/', 0,
-    '*', 0, ' ',
-};
-const char MAP_SHIFT[128] = {
-    0, 27, '!','@','#','$','%','^','&','*','(',')','_','+','\b',
-    '\t','Q','W','E','R','T','Y','U','I','O','P','{','}','\n',
-    0, 'A','S','D','F','G','H','J','K','L',':','"','~',
-    0, '|','Z','X','C','V','B','N','M','<','>','?', 0,
-    '*', 0, ' ',
-};
-
 constexpr int BUF = 256;
 volatile char buffer[BUF];
 volatile int head, tail;
-bool shift, ctrl, caps, extended;
+keyboard::Keymap keymap;
 WaitQueue readers;
 
-void push(char c) {
-    int next = (head + 1) % BUF;
-    if (next != tail) { buffer[head] = c; head = next; }
-}
-
 void on_irq(InterruptFrame*) {
-    uint8_t sc = cpu::inb(0x60);
-    if (sc == 0xE0) { extended = true; return; }
-    bool release = sc & 0x80;
-    uint8_t code = sc & 0x7F;
-    bool ext = extended; extended = false;
-
-    switch (code) {
-    case 0x2A: case 0x36: shift = !release; return;
-    case 0x1D:            ctrl  = !release; return;
-    case 0x3A:            if (!release) caps = !caps; return;
+    uint32_t codepoints[2];
+    unsigned n = keymap.feed(cpu::inb(0x60), codepoints);
+    char text[8]; unsigned len = 0;
+    for (unsigned i = 0; i < n; i++) {
+        if (codepoints[i] == 3 && process::foreground()) {
+            process::request_kill(process::foreground()); return;
+        }
+        len += utf8::encode(codepoints[i], text + len);
     }
-    if (release || ext) return;
-
-    char c = shift ? MAP_SHIFT[code] : MAP[code];
-    if (!c) return;
-    if (caps && ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z'))) c ^= 0x20;
-    if (ctrl && ((c | 0x20) >= 'a' && (c | 0x20) <= 'z')) c = (c | 0x20) - 'a' + 1;
-    if (c == 3 && process::foreground()) { process::request_kill(process::foreground()); return; }
-    push(c);
-    readers.wake_all();
+    // Queue an entire key atomically: a full buffer cannot split a UTF-8 character.
+    unsigned free = (tail - head - 1 + BUF) % BUF;
+    if (len > free) return;
+    for (unsigned i = 0; i < len; i++) { buffer[head] = text[i]; head = (head + 1) % BUF; }
+    if (len) readers.wake_all();
 }
 
 } // namespace
@@ -68,6 +43,9 @@ void init() {
     idt::set_handler(vector::KEYBOARD, on_irq);
     ioapic::route_isa_irq(1, vector::KEYBOARD);
 }
+
+void set_layout(Layout value) { IrqGuard g; keymap.set_layout(value); }
+Layout layout() { return keymap.layout(); }
 
 bool has_key() { return head != tail; }
 

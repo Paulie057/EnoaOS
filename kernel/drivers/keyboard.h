@@ -2,11 +2,15 @@
 // Copyright (c) 2026 EnoaSoft. All rights reserved.
 #pragma once
 #include <stdint.h>
+#include "keymap.h"
 
-// PS/2 keyboard via IOAPIC, scancode set 1, US layout.
+// PS/2 keyboard via IOAPIC, scancode set 1, Czech QWERTZ by default.
+// Character input is UTF-8. Layout changes keep already queued bytes intact.
 // Ctrl+C kills the foreground user process instead of being delivered.
 namespace keyboard {
 void init();
+void set_layout(Layout value);
+Layout layout();
 bool has_key();
 char getchar();                                       // blocks the calling thread
 int  getchar_interruptible(volatile bool* abort);     // -1 if *abort became true

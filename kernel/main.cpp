@@ -81,7 +81,8 @@ static void statusd(void*) {
         {
             IrqGuard g;
             char left[48];
-            ksnprintf(left, sizeof(left), "EnoaOS %s %s", ENOA_VERSION, license::edition_name(license::current().edition));
+            ksnprintf(left, sizeof(left), "EnoaOS %s %s | %s", ENOA_VERSION, license::edition_name(license::current().edition),
+                      keyboard::layout() == keyboard::Layout::CZ ? "CZ" : "US");
             console::set_status(left, right);
         }
         sched::sleep_ms(1000);

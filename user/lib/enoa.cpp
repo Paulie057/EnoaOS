@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-EnoaSoft-Source-Available
 // Copyright (c) 2026 EnoaSoft. All rights reserved.
 #include "enoa.h"
+#include "../../common/utf8.h"
 
 extern "C" {
 void* memset(void* d, int c, size_t n) { auto p = (uint8_t*)d; while (n--) *p++ = (uint8_t)c; return d; }
@@ -75,11 +76,24 @@ int printf(const char* f, ...) {
 
 int read_line(char* buf, int max) {
     int n = 0;
+    utf8::Decoder decoder;
     for (;;) {
         int c = read_char();
         if (c < 0) return -1;
+        if (c >= 0x80) {
+            uint32_t codepoint;
+            if (decoder.feed((uint8_t)c, codepoint)) {
+                char encoded[4]; unsigned bytes = utf8::encode(codepoint, encoded);
+                if (n + (int)bytes < max) {
+                    for (unsigned i = 0; i < bytes; i++) buf[n++] = encoded[i];
+                    write(encoded, bytes);
+                }
+            }
+            continue;
+        }
+        decoder.reset();
         if (c == '\n') { write("\n", 1); buf[n] = 0; return n; }
-        if (c == '\b') { if (n) { n--; write("\b", 1); } continue; }
+        if (c == '\b') { if (n) { n = (int)utf8::previous_start(buf, n); write("\b", 1); } continue; }
         if (c >= 32 && c < 127 && n < max - 1) { buf[n++] = (char)c; char ch = (char)c; write(&ch, 1); }
     }
 }

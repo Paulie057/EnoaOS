@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-EnoaSoft-Source-Available
 // Copyright (c) 2026 EnoaSoft. All rights reserved.
 #include "shell.h"
+#include "../common/utf8.h"
 #include "version.h"
 #include "arch/x86_64/acpi.h"
 #include "arch/x86_64/apic.h"
@@ -59,9 +60,10 @@ bool resolve(const char* arg, char* out) {
 
 int read_line(char* buf, int max, bool secret = false, bool desktop_controls = false) {
     int len = 0;
+    utf8::Decoder input_decoder;
     for (;;) {
         console::draw_cursor(true);
-        char c = keyboard::getchar();
+        uint8_t c = (uint8_t)keyboard::getchar();
         console::draw_cursor(false);
         if (desktop_controls && console::desktop_enabled()) {
             IrqGuard g;
@@ -73,8 +75,20 @@ int read_line(char* buf, int max, bool secret = false, bool desktop_controls = f
                 if (c == '\n') continue;
             }
         }
+        if (c >= 0x80) {
+            uint32_t codepoint;
+            if (input_decoder.feed(c, codepoint)) {
+                char encoded[5]; unsigned bytes = utf8::encode(codepoint, encoded);
+                if (len + (int)bytes < max) {
+                    memcpy(buf + len, encoded, bytes); len += bytes; encoded[bytes] = 0;
+                    kprintf("%s", secret ? "*" : encoded);
+                }
+            }
+            continue;
+        }
+        input_decoder.reset();
         if (c == '\n') { kprintf("\n"); buf[len] = 0; return len; }
-        if (c == '\b') { if (len) { len--; kprintf("\b"); } continue; }
+        if (c == '\b') { if (len) { len = (int)utf8::previous_start(buf, len); kprintf("\b"); } continue; }
         if (c == 3)  { kprintf("^C\n"); buf[0] = 0; return 0; }                              // Ctrl+C
         if (c == 12 && !secret) { console::clear(); prompt(); buf[len] = 0; kprintf("%s", buf); continue; } // Ctrl+L
         if (c == '\t' && len == 0 && history[0] && !secret) {                                            // Tab = last command
@@ -691,8 +705,22 @@ void cmd_update(const char* arg) {
 }
 
 struct Cmd { const char* name; void (*fn)(const char*); const char* desc; };
+void cmd_keymap(const char* arg) {
+    if (!*arg) {
+        kprintf("  klavesnice: %s (keymap cz|us, Ctrl+Alt+C / Ctrl+Alt+U)\n",
+                keyboard::layout() == keyboard::Layout::CZ ? "CZ QWERTZ" : "US QWERTY");
+        return;
+    }
+    if (strcmp(arg, "cz") && strcmp(arg, "us")) { kprintf("  pouziti: keymap [cz|us]\n"); return; }
+    keyboard::set_layout(!strcmp(arg, "cz") ? keyboard::Layout::CZ : keyboard::Layout::US);
+    vfs::mkdir("/etc");
+    int e = vfs::write_all("/etc/keymap", arg, 2);
+    if (e) err("  rozlozeni zmeneno, ulozeni selhalo: %s\n", vfs::strerror(e));
+    cmd_keymap("");
+}
 const Cmd CMDS[] = {
     {"help",     cmd_help,     "tento seznam"},
+    {"keymap",   cmd_keymap,   "rozlozeni klavesnice cz|us"},
     {"desktop",  [](const char*) { IrqGuard g; console::set_desktop(true); console::show_terminal(false); }, "plocha (Enter / Ctrl+T otevre terminal)"},
     {"terminal", [](const char*) { IrqGuard g; console::set_desktop(true); }, "Enoa Terminal v okne"},
     {"console",  [](const char*) { IrqGuard g; console::set_desktop(false); }, "konzole pres celou obrazovku"},
@@ -832,6 +860,12 @@ void session();
 
 void run(const enoa::BootInfo* bi) {
     boot = bi;
+    uint8_t* saved_layout; uint64_t saved_size;
+    if (vfs::read_all("/etc/keymap", &saved_layout, &saved_size)) {
+        if (saved_size >= 2 && saved_layout[0] == 'u' && saved_layout[1] == 's')
+            keyboard::set_layout(keyboard::Layout::US);
+        kfree(saved_layout);
+    }
     {
         IrqGuard g;
         console::set_desktop(true);

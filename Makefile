@@ -53,7 +53,7 @@ endif
 
 IMG := $(BUILD)/enoaos.img
 
-.PHONY: all run run-iso debug test test-crypto test-license test-install test-desktop iso vdi update clean help
+.PHONY: all run run-iso debug test test-crypto test-license test-install test-desktop test-keymap iso vdi update clean help
 all: $(IMG)
 
 $(BOOT_EFI): $(BOOT_SRC) boot/efi.h common/bootinfo.h
@@ -77,7 +77,7 @@ $(BUILD)/kernel/%.asm.o: kernel/%.asm
 	@mkdir -p $(dir $@)
 	$(NASM) -f elf64 -g $< -o $@
 
-$(BUILD)/user/lib/enoa.o: user/lib/enoa.cpp user/lib/enoa.h common/syscalls.h
+$(BUILD)/user/lib/enoa.o: user/lib/enoa.cpp user/lib/enoa.h common/syscalls.h common/utf8.h
 	@mkdir -p $(dir $@)
 	$(CXX) $(USER_CXXFLAGS) -c $< -o $@
 
@@ -204,6 +204,12 @@ test-desktop: $(FONT_INC)
 	$(CXX) -std=c++20 -O2 -Wall -Wextra -I$(BUILD)/gen tests/desktop_test.cpp kernel/drivers/console.cpp -o $(BUILD)/tests/desktop_test
 	$(BUILD)/tests/desktop_test
 
+# Host-side PS/2 layout and UTF-8 tests.
+test-keymap:
+	@mkdir -p $(BUILD)/tests
+	$(CXX) -std=c++20 -O2 -Wall -Wextra tests/keymap_test.cpp kernel/drivers/keymap.cpp -o $(BUILD)/tests/keymap_test
+	$(BUILD)/tests/keymap_test
+
 # license tool round trip with the development key
 test-license:
 	scripts/license-test.sh
@@ -225,6 +231,7 @@ help:
 	@echo "  make test-crypto   SHA-512/Ed25519 vectors (needs python3 cryptography)"
 	@echo "  make test-license  license tool round trip"
 	@echo "  make test-desktop  desktop framebuffer bounds, restore and scrolling"
+	@echo "  make test-keymap  CZ/US scancodes, modifiers, dead keys and UTF-8"
 	@echo "  make clean    remove $(BUILD)/ (resets the disk image)"
 	@echo "Variables: OVMF_CODE OVMF_VARS QEMU QEMUFLAGS FONT_TTF LICENSE_PUBKEY UPDATE_KEY"
 

@@ -35,6 +35,7 @@ programs.
 | `make test-crypto` | SHA-512/Ed25519 against RFC 8032 and pyca/cryptography |
 | `make test-license` | issue/verify round trip with the development key |
 | `make test-desktop` | host-side framebuffer tests for the desktop and terminal |
+| `make test-keymap` | Czech/US PS/2 mappings, dead keys, modifiers and UTF-8 |
 | `make clean` | remove `build/` (also resets accounts and files on the disk image) |
 | `make help` | list targets and variables |
 

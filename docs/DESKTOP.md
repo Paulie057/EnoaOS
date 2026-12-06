@@ -16,6 +16,19 @@ se otevře plocha. V live ISO zůstává terminál otevřený s pokyny k instala
 | `terminal` | Přepne do terminálu v okně |
 | `console` | Přepne do konzole přes celou obrazovku |
 | Ctrl+L nebo `clear` | Vyčistí terminál |
+| `keymap cz` / `keymap us` | Změní a uloží rozložení klávesnice |
+| Ctrl+Alt+C / Ctrl+Alt+U | Okamžitě vybere CZ / US, funguje i při přihlašování |
+
+Výchozí rozložení je české QWERTZ: `ěščřžýáíé` na horní řadě, číslice se
+Shiftem, diakritika v UTF-8, mrtvá čárka a háček. Pravý Alt (AltGr) zpřístupňuje
+například `@` (V), `\\` (Q), `|` (W), `[]` (F/G), `{}` (B/N) a `<>` (čárka/tečka).
+Stavový panel ukazuje CZ nebo US. `keymap` ukládá volbu do `/etc/keymap`;
+klávesové zkratky mění rozložení jen do restartu. Při přihlášení heslem vytvořeným
+na US rozložení lze nejprve stisknout Ctrl+Alt+U.
+
+Terminál i textový vstup v libenoa umí české znaky a mažou celý znak jedním
+Backspacem. Názvy uživatelských účtů a názvy souborů zůstávají v této verzi ASCII;
+obsah textových souborů může obsahovat UTF-8.
 
 Přepnutí mezi režimem okna a konzolí mění rozměry textové mřížky a vyčistí
 obrazovku. Skrytí a opětovné otevření okna text nemaže. Příkazy, lokální účty,

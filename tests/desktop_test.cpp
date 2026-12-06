@@ -34,6 +34,16 @@ static void check_mode(uint32_t w, uint32_t h, uint32_t format) {
         assert(pixels == hidden); // background output never paints over the desktop
     }
     console::show_terminal(true);
+    console::clear();
+    const auto empty = pixels;
+    console::write("\xC4\x8D\xC5\xAF\xE2\x82\xAC"); // c-caron, u-ring, euro
+    assert(pixels != empty); // the generated font must contain nonempty glyphs
+    console::write("\b\b\b");
+    assert(pixels == empty); // each Unicode character occupies exactly one cell
+    // Backspace across an automatic wrap removes the preceding cell too.
+    for (uint32_t i = 0; i < console::cols(); i++) console::putc('a');
+    for (uint32_t i = 0; i < console::cols(); i++) console::putc('\b');
+    assert(pixels == empty);
     const auto before_scroll = pixels;
     for (int i = 0; i < 180; i++) console::write("scroll test\n");
     if (desktop) {
