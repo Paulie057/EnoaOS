@@ -11,7 +11,7 @@ Balíčkování vyžaduje hostitelský clang++ a Python Pillow (stejně jako bui
 Po `make iso update` spusť:
 
 ```sh
-python3 tools/package-web.py --iso build/enoaos-0.6.0.iso --update build/enoaos-0.6.0.enu
+python3 tools/package-web.py --iso build/enoaos-$(cat VERSION).iso --update build/enoaos-$(cat VERSION).enu
 python3 tools/check-web.py
 ```
 
