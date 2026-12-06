@@ -27,6 +27,17 @@ static void check_mode(uint32_t w, uint32_t h, uint32_t format) {
     console::show_terminal(true);
     assert(pixels == visible); // restore must retain every glyph and colour
     if (desktop) {
+        console::show_login("paulie", 3, true, "Prihlaste se heslem");
+        const auto login = pixels;
+        console::draw_cursor(true);
+        console::set_status("Changed background status", "timer tick");
+        assert(pixels == login); // no terminal cursor or status bar over login
+        console::show_update("Overuji podpis aktualizace...");
+        assert(pixels != login);
+        const auto update = pixels;
+        console::set_status("EnoaOS Free", "RAM 64 MiB");
+        assert(pixels == update);
+        console::show_terminal(true); assert(pixels == visible);
         console::toggle_start();
         assert(console::overlay() == console::Overlay::Start);
         const auto start = pixels;

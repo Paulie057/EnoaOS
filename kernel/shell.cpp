@@ -884,14 +884,69 @@ void first_boot_setup() {
     kprintf("\n");
 }
 
+void login_field(char* output, int capacity, const char* username, bool secret, const char* message) {
+    if (!console::desktop_enabled()) {
+        kprintf("%s: ", secret ? "heslo" : "login");
+        read_line(output, capacity, secret);
+        return;
+    }
+    int length = 0; unsigned chars = 0;
+    output[0] = 0;
+    utf8::Decoder decoder;
+    for (;;) {
+        { IrqGuard g; console::show_login(secret ? username : output, chars, secret, message); }
+        uint8_t c = (uint8_t)keyboard::getchar();
+        if (c == '\n') { output[length] = 0; return; }
+        if (c == '\b') {
+            decoder.reset();
+            if (length) { length = (int)utf8::previous_start(output, length); chars--; output[length] = 0; }
+            continue;
+        }
+        uint32_t rune;
+        if (!decoder.feed(c, rune) || rune < 32 || rune == 127) continue;
+        if (!secret && rune >= 127) continue; // account names are ASCII
+        char bytes[4]; unsigned count = utf8::encode(rune, bytes);
+        if (length + (int)count >= capacity) continue;
+        memcpy(output + length, bytes, count); length += count; output[length] = 0; chars++;
+    }
+}
+
+// A future HTTPS transport will stage verified downloads at this path. The
+// existing kernel has no network stack, so only local staged packages run here.
+void prelogin_update() {
+    const char* path = "/system/update/pending.enu";
+    vfs::Inode pending;
+    if (!vfs::lookup(path, pending)) return;
+    auto splash = [](const char* message) { IrqGuard g; console::show_update(message); };
+    splash("Overuji podpis aktualizace...");
+    updater::Manifest manifest; const char* why = nullptr;
+    int e = updater::verify(path, &manifest, &why);
+    if (e) { splash("Aktualizace odmitnuta. Pokracuji k prihlaseni."); sched::sleep_ms(2000); return; }
+    char installed[16];
+    e = sys_info::installed_version("", installed, sizeof(installed));
+    if (e || sys_info::compare_versions(manifest.version, installed) <= 0) return;
+    splash("Instaluji overenou aktualizaci...");
+    e = updater::apply(path, false, &why);
+    if (e) { splash("Aktualizace selhala. Pokracuji k prihlaseni."); sched::sleep_ms(2000); return; }
+    vfs::unlink(path);
+    splash("Aktualizace dokoncena. Restartuji...");
+    sched::sleep_ms(1000);
+    acpi::reboot();
+}
+
 bool login_prompt() {
     char name[users::NAME_MAX + 1], pw[64];
-    kprintf("%s login: ", users::hostname());
-    if (read_line(name, sizeof(name)) <= 0) return false;
-    kprintf("heslo: ");
-    read_line(pw, sizeof(pw), true);
+    login_field(name, sizeof(name), "", false, "Zadejte jmeno sveho uctu");
+    if (!name[0]) return false;
+    login_field(pw, sizeof(pw), name, true, "Prihlaste se heslem");
     users::User u;
-    if (!users::verify(name, pw, &u)) { err("  prihlaseni selhalo\n\n"); sched::sleep_ms(1000); return false; }
+    bool valid = users::verify(name, pw, &u);
+    volatile char* clear = pw; for (unsigned i = 0; i < sizeof(pw); i++) clear[i] = 0;
+    if (!valid) {
+        { IrqGuard g; console::show_login(name, 0, true, "Nespravne jmeno nebo heslo"); }
+        sched::sleep_ms(1500); return false;
+    }
+    { IrqGuard g; console::show_terminal(true); console::clear(); }
     users::login(u);
     vfs::Inode h;
     if (!vfs::lookup(u.home, h)) vfs::mkdir(u.home);
@@ -937,7 +992,8 @@ void run(const enoa::BootInfo* bi) {
             users::logout();
         }
     }
-    if (!users::configured()) first_boot_setup();
+    prelogin_update();
+    if (!users::configured()) { { IrqGuard g; console::show_terminal(true); } first_boot_setup(); }
     for (;;) {
         if (!users::configured()) {                  // read-only disk: emergency session
             static users::User root{"root", true, "/"};

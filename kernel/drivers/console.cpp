@@ -30,6 +30,9 @@ bool      desktop = false, visible = true;
 console::Overlay active_overlay = console::Overlay::None;
 unsigned selection;
 char settings_layout[32], settings_wallpaper[32], settings_edition[32];
+char login_name[32], auth_message[128];
+unsigned password_chars;
+bool password_field;
 uint32_t  view_x, view_y;   // terminal text origin; row 0 is reserved
 uint32_t  win_x, win_y, win_w, win_h;
 char status_left[240], status_right[240];
@@ -248,11 +251,49 @@ void paint_settings() {
     text(x + 16, y + 204, "Sipky / Enter | Esc zpet", 0x8FA6C4, TERM_BG);
 }
 
+void paint_auth() {
+    uint32_t center = fb_w / 2;
+    uint32_t y = fb_h >= 600 ? fb_h / 2 - 128 : 40;
+    auto centered = [&](uint32_t yy, const char* label, uint32_t color) {
+        uint32_t len = (uint32_t)strlen(label) * CW;
+        text(center > len / 2 ? center - len / 2 : 0, yy, label, color, bg_at(yy));
+    };
+    if (active_overlay == console::Overlay::Update) {
+        centered(y + 64, "EnoaOS", 0xFFFFFF);
+        centered(y + 108, auth_message, 0xB8C9DE);
+        console::fill_rect(center - 100, y + 150, 200, 3, 0x20324A);
+        console::fill_rect(center - 100, y + 150, 64, 3, 0x7CCBFF);
+        centered(y + 188, "Nevypinejte pocitac.", 0x8FA6C4);
+        return;
+    }
+    // Circular user avatar, drawn without any external UI toolkit.
+    for (int dy = -36; dy <= 36; dy++)
+        for (int dx = -36; dx <= 36; dx++)
+            if (dx * dx + dy * dy <= 36 * 36)
+                console::fill_rect(center + dx, y + 36 + dy, 1, 1, 0x294D70);
+    text(center - 8, y + 28, ">_", 0xFFFFFF, 0x294D70);
+    centered(y + 92, login_name[0] ? login_name : "Prihlaseni do EnoaOS", 0xFFFFFF);
+    uint32_t x = center - 144;
+    console::fill_rect(x, y + 128, 288, 36, 0x20324A);
+    console::fill_rect(x, y + 162, 288, 2, 0x7CCBFF);
+    if (password_field) {
+        char mask[30]; unsigned n = password_chars < 28 ? password_chars : 28;
+        for (unsigned i = 0; i < n; i++) mask[i] = '*'; mask[n] = 0;
+        text(x + 12, y + 138, n ? mask : "Heslo", n ? 0xFFFFFF : 0x8FA6C4, 0x20324A);
+    } else text(x + 12, y + 138, login_name[0] ? login_name : "Uzivatelske jmeno", 0xFFFFFF, 0x20324A);
+    centered(y + 184, auth_message, 0xB8C9DE);
+    centered(y + 220, "Enter: pokracovat | Ctrl+Alt+C CZ / Ctrl+Alt+U US", 0x8FA6C4);
+}
+
 void paint_desktop() {
     for (uint32_t y = 0; y < fb_h; y++) {
         uint32_t p = px(bg_at(y));
         auto* line = line_ptr(y);
         for (uint32_t x = 0; x < fb_w; x++) line[x] = p;
+    }
+    if (active_overlay == console::Overlay::Login || active_overlay == console::Overlay::Update) {
+        paint_auth();
+        return;
     }
     // The launcher remains visible with the terminal minimized.
     console::fill_rect(32, 64, 48, 40, 0x20324A);
@@ -349,6 +390,20 @@ void show_terminal(bool show) {
 Overlay overlay() { return active_overlay; }
 unsigned selected_item() { return selection; }
 
+void show_login(const char* username, unsigned chars, bool secret, const char* message) {
+    unsigned i = 0; for (; username[i] && i < sizeof(login_name) - 1; i++) login_name[i] = username[i]; login_name[i] = 0;
+    i = 0; for (; message[i] && i < sizeof(auth_message) - 1; i++) auth_message[i] = message[i]; auth_message[i] = 0;
+    password_chars = chars; password_field = secret;
+    active_overlay = Overlay::Login;
+    repaint();
+}
+
+void show_update(const char* message) {
+    unsigned i = 0; for (; message[i] && i < sizeof(auth_message) - 1; i++) auth_message[i] = message[i]; auth_message[i] = 0;
+    active_overlay = Overlay::Update;
+    repaint();
+}
+
 void toggle_start() {
     if (!desktop) return;
     active_overlay = active_overlay == Overlay::Start ? Overlay::None : Overlay::Start;
@@ -400,6 +455,7 @@ void set_status(const char* left, const char* right) {
     i = 0;
     for (; right[i] && i + 1 < sizeof(status_right); i++) status_right[i] = right[i];
     status_right[i] = 0;
+    if (active_overlay == Overlay::Login || active_overlay == Overlay::Update) return;
     paint_status();
 }
 

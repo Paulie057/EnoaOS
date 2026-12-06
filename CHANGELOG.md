@@ -7,6 +7,8 @@ All notable changes to EnoaOS are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- Graphical sign-in screen and pre-login splash for locally staged, signed
+  updates; documented the planned EnoaSoft HTTPS channel contract.
 - Working Start menu (Win/F1) and system Settings (F2), keyboard navigation,
   terminal launch, logout/shutdown and saved keyboard/wallpaper settings.
 - Developer platform milestones for native tools, Enoa Engine and VS Code.
