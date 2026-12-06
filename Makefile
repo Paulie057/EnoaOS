@@ -7,6 +7,7 @@
 #   make test     -> headless boot smoke test (used by CI)
 
 BUILD   := build
+VERSION := $(shell cat VERSION)
 CXX     := clang++
 NASM    := nasm
 LD      := ld.lld
@@ -26,7 +27,7 @@ BOOT_SRC := boot/main.cpp
 BOOT_EFI := $(BUILD)/BOOTX64.EFI
 
 # ---- kernel: ELF64, higher half ----
-KERNEL_CXXFLAGS := $(COMMON_FLAGS) -target x86_64-unknown-none-elf -mcmodel=kernel -fno-pic -fno-pie \
+KERNEL_CXXFLAGS := $(COMMON_FLAGS) -DENOA_VERSION='"$(VERSION)"' -target x86_64-unknown-none-elf -mcmodel=kernel -fno-pic -fno-pie \
                    -mgeneral-regs-only -fno-omit-frame-pointer -Ikernel -I$(BUILD)/gen
 KERNEL_CPP := $(shell find kernel -name '*.cpp')
 KERNEL_ASM := $(shell find kernel -name '*.asm')
@@ -52,7 +53,7 @@ endif
 
 IMG := $(BUILD)/enoaos.img
 
-.PHONY: all run debug test test-crypto test-license clean help
+.PHONY: all run run-iso debug test test-crypto test-license test-install iso vdi update clean help
 all: $(IMG)
 
 $(BOOT_EFI): $(BOOT_SRC) boot/efi.h common/bootinfo.h
@@ -68,7 +69,7 @@ $(PUBKEY_INC): $(LICENSE_PUBKEY)
 	@mkdir -p $(dir $@)
 	python3 -c "import sys; d=open(sys.argv[1],'rb').read(); assert len(d)==32, 'public key must be 32 raw bytes'; print(','.join('0x%02x'%b for b in d))" $< > $@
 
-$(BUILD)/kernel/%.o: kernel/%.cpp $(FONT_INC) $(PUBKEY_INC)
+$(BUILD)/kernel/%.o: kernel/%.cpp $(FONT_INC) $(PUBKEY_INC) VERSION
 	@mkdir -p $(dir $@)
 	$(CXX) $(KERNEL_CXXFLAGS) -MMD -MP -c $< -o $@
 
@@ -94,21 +95,65 @@ $(BUILD)/user/%.elf: $(BUILD)/user/%.o $(USER_LIB_OBJ) user/linker.ld
 $(KERNEL_ELF): $(KERNEL_OBJ) kernel/linker.ld
 	$(LD) -T kernel/linker.ld -nostdlib -static -z max-page-size=4096 -o $@ $(KERNEL_OBJ)
 
+# ---- system tree: everything that ends up on a disk, in the live image and in updates
+STAGE := $(BUILD)/stage
+$(STAGE)/.done: $(BOOT_EFI) $(KERNEL_ELF) $(USER_ELFS) $(shell find rootfs -type f) VERSION
+	rm -rf $(STAGE) && mkdir -p $(STAGE)/EFI/BOOT $(STAGE)/EnoaOS $(STAGE)/bin $(STAGE)/etc
+	cp -r rootfs/. $(STAGE)/
+	cp $(BOOT_EFI) $(STAGE)/EFI/BOOT/BOOTX64.EFI
+	cp $(KERNEL_ELF) $(STAGE)/EnoaOS/kernel.elf
+	for p in $(USER_PROGS); do cp $(BUILD)/user/$$p.elf $(STAGE)/bin/$$p; done
+	cp $(BUILD)/user/enoa.elf $(STAGE)/system/bundles/enoasoft/enoa
+	printf 'NAME="EnoaOS"\nID=enoaos\nVERSION="%s"\nVERSION_CODENAME=Genesis\nPRETTY_NAME="EnoaOS %s"\nHOME_URL="https://github.com/Paulie057/EnoaOS"\n' $(VERSION) $(VERSION) > $(STAGE)/etc/os-release
+	touch $@
+
 # GPT disk, one EFI System Partition (FAT32) at 1 MiB holding the bootloader, kernel and /bin
 ESP_IMG := $(BUILD)/esp.img
-$(IMG): $(BOOT_EFI) $(KERNEL_ELF) $(USER_ELFS) $(shell find rootfs -type f)
+$(IMG): $(STAGE)/.done
 	rm -f $@ $(ESP_IMG)
 	mkfs.fat -C -F 32 -n ENOAOS $(ESP_IMG) 63488 >/dev/null
-	mmd   -i $(ESP_IMG) ::/EFI ::/EFI/BOOT ::/EnoaOS ::/bin
-	mcopy -i $(ESP_IMG) $(BOOT_EFI) ::/EFI/BOOT/BOOTX64.EFI
-	mcopy -i $(ESP_IMG) $(KERNEL_ELF) ::/EnoaOS/kernel.elf
-	for p in $(USER_PROGS); do mcopy -i $(ESP_IMG) $(BUILD)/user/$$p.elf ::/bin/$$p; done
-	mcopy -s -i $(ESP_IMG) rootfs/* ::/
-	mcopy -i $(ESP_IMG) $(BUILD)/user/enoa.elf ::/system/bundles/enoasoft/enoa
+	cd $(STAGE) && mcopy -s -i ../esp.img ./* ::/
 	dd if=/dev/zero of=$@ bs=1M count=64 status=none
 	sgdisk -o -n 1:2048:+62M -t 1:ef00 -c 1:EnoaOS $@ >/dev/null
 	dd if=$(ESP_IMG) of=$@ bs=512 seek=2048 conv=notrunc status=none
 	@echo "==> $@ hotovo"
+
+# ---- installer / live ISO (UEFI El Torito, also bootable from USB)
+#   live.img     FAT32 RAM disk with the whole system (becomes / in live mode)
+#   efiboot.img  El Torito EFI image: BOOTX64.EFI + kernel + live.img as initrd (< 32 MiB)
+ISO      := $(BUILD)/enoaos-$(VERSION).iso
+LIVE_IMG := $(BUILD)/live.img
+EFIBOOT  := $(BUILD)/efiboot.img
+iso: $(ISO)
+$(ISO): $(STAGE)/.done
+	rm -f $(LIVE_IMG) $(EFIBOOT) $@
+	mkfs.fat -C -F 32 -s 1 -n ENOALIVE $(LIVE_IMG) 20480 >/dev/null 2>&1
+	cd $(STAGE) && mcopy -s -i ../live.img ./* ::/
+	mmd -i $(LIVE_IMG) ::/mnt
+	mkfs.fat -C -n ENOAEFI $(EFIBOOT) 24576 >/dev/null
+	mmd   -i $(EFIBOOT) ::/EFI ::/EFI/BOOT ::/EnoaOS
+	mcopy -i $(EFIBOOT) $(BOOT_EFI) ::/EFI/BOOT/BOOTX64.EFI
+	mcopy -i $(EFIBOOT) $(KERNEL_ELF) ::/EnoaOS/kernel.elf
+	mcopy -i $(EFIBOOT) $(LIVE_IMG) ::/EnoaOS/initrd.img
+	rm -rf $(BUILD)/isoroot && mkdir -p $(BUILD)/isoroot
+	cp $(EFIBOOT) $(BUILD)/isoroot/efiboot.img
+	cp rootfs/readme.txt $(BUILD)/isoroot/README.TXT
+	xorriso -as mkisofs -quiet -o $@ -V ENOAOS_$(subst .,_,$(VERSION)) -J -R \
+	  -e efiboot.img -no-emul-boot -isohybrid-gpt-basdat $(BUILD)/isoroot
+	@echo "==> $@ hotovo ($$(du -h $@ | cut -f1))"
+
+# VirtualBox disk with EnoaOS preinstalled (alternative to installing from the ISO)
+vdi: $(BUILD)/enoaos-$(VERSION).vdi
+$(BUILD)/enoaos-$(VERSION).vdi: $(IMG)
+	qemu-img convert -O vdi $(IMG) $@
+	@echo "==> $@ hotovo"
+
+# ---- signed update package
+UPDATE_KEY ?= keys/dev/private.pem
+UPDATE     := $(BUILD)/enoaos-$(VERSION).enu
+update: $(UPDATE)
+$(UPDATE): $(STAGE)/.done tools/enoa-update.py
+	python3 tools/enoa-update.py build --key $(UPDATE_KEY) --version $(VERSION) --root $(STAGE) --out $@
 
 $(BUILD)/OVMF_VARS.fd:
 	cp $(OVMF_VARS) $@
@@ -119,11 +164,25 @@ run: $(IMG) $(BUILD)/OVMF_VARS.fd
 	  -drive if=pflash,format=raw,file=$(BUILD)/OVMF_VARS.fd \
 	  -drive format=raw,file=$(IMG)
 
+# boot the ISO like VirtualBox does: CD on the AHCI controller + an empty 2 GiB SATA disk
+TARGET_DISK := $(BUILD)/target-disk.img
+$(TARGET_DISK):
+	qemu-img create -f raw $@ 2G >/dev/null
+run-iso: $(ISO) $(TARGET_DISK) $(BUILD)/OVMF_VARS.fd
+	$(QEMU) $(QEMUFLAGS) -m 512M \
+	  -drive if=pflash,format=raw,readonly=on,file=$(OVMF_CODE) \
+	  -drive if=pflash,format=raw,file=$(BUILD)/OVMF_VARS.fd \
+	  -drive format=raw,file=$(TARGET_DISK) -cdrom $(ISO) -boot order=d
+
 debug: QEMUFLAGS += -s -S
 debug: run
 
 test: $(IMG)
 	scripts/smoke-test.sh $(IMG) $(OVMF_CODE) $(OVMF_VARS)
+
+# ISO -> install -> first boot -> update -> rollback, all headless
+test-install: $(ISO) $(UPDATE)
+	scripts/install-test.sh $(ISO) $(UPDATE) $(OVMF_CODE) $(OVMF_VARS)
 
 # SHA-512 + Ed25519 against independent implementations (needs: pip install cryptography)
 test-crypto: tests/crypto_test.cpp kernel/lib/ed25519.cpp kernel/lib/ed25519.h
@@ -144,11 +203,16 @@ help:
 	@echo "  make          build $(IMG)"
 	@echo "  make run      boot in QEMU (serial log on stdout)"
 	@echo "  make debug    boot paused, gdb on :1234"
+	@echo "  make iso      installer/live ISO for VirtualBox: $(BUILD)/enoaos-$(VERSION).iso"
+	@echo "  make run-iso  boot the ISO in QEMU with an empty target disk"
+	@echo "  make vdi      VirtualBox disk with EnoaOS preinstalled"
+	@echo "  make update   signed update package $(BUILD)/enoaos-$(VERSION).enu"
 	@echo "  make test     headless boot smoke test"
+	@echo "  make test-install  ISO install + update + rollback in QEMU"
 	@echo "  make test-crypto   SHA-512/Ed25519 vectors (needs python3 cryptography)"
 	@echo "  make test-license  license tool round trip"
 	@echo "  make clean    remove $(BUILD)/ (resets the disk image)"
-	@echo "Variables: OVMF_CODE OVMF_VARS QEMU QEMUFLAGS FONT_TTF"
+	@echo "Variables: OVMF_CODE OVMF_VARS QEMU QEMUFLAGS FONT_TTF LICENSE_PUBKEY UPDATE_KEY"
 
 
 -include $(KERNEL_OBJ:.o=.d)

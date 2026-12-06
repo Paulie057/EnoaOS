@@ -11,3 +11,6 @@ build/
 keys/prod*/
 *.pem
 !keys/dev/private.pem
+*.iso
+*.enu
+*.vdi

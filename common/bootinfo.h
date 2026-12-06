@@ -54,6 +54,8 @@ struct BootInfo {
     uint64_t    hhdm_base;
     uint64_t    pml4_phys;
     char        bootloader[32];
+    uint64_t    initrd_phys;   // RAM disk image loaded by the bootloader (live/installer boot), 0 if none
+    uint64_t    initrd_size;
 };
 
 } // namespace enoa

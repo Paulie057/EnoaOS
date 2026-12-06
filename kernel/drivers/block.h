@@ -20,6 +20,7 @@ namespace block {
 constexpr uint32_t SECTOR = 512;
 
 void         add(BlockDevice* dev);          // registers + scans partitions
+void         rescan(BlockDevice* disk);      // drop known partitions of disk, read the table again
 int          count();
 BlockDevice* get(int i);
 BlockDevice* find(const char* name);

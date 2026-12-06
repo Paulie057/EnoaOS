@@ -5,8 +5,33 @@
 #include "../mm/heap.h"
 
 namespace {
-vfs::FileSystem* root;
-char root_src[32];
+
+struct Mount { char path[64]; vfs::FileSystem* fs; char source[32]; bool used; };
+Mount mounts[8];
+
+const Mount* root_mount() {
+    for (auto& m : mounts) if (m.used && !strcmp(m.path, "/")) return &m;
+    return nullptr;
+}
+
+// longest mount point that is a prefix of path; *rest = remainder ("/..." or "")
+const Mount* resolve_mount(const char* path, const char** rest) {
+    const Mount* best = nullptr; size_t best_len = 0;
+    for (auto& m : mounts) {
+        if (!m.used) continue;
+        size_t n = strlen(m.path);
+        bool match = !strcmp(m.path, "/") ? true
+                   : (!strncmp(path, m.path, n) && (path[n] == 0 || path[n] == '/'));
+        if (match && (!best || n > best_len)) { best = &m; best_len = n; }
+    }
+    if (best && rest) *rest = !strcmp(best->path, "/") ? path : path + best_len;
+    return best;
+}
+
+void copy_str(char* dst, const char* src, size_t size) {
+    size_t n = strlen(src); if (n > size - 1) n = size - 1;
+    memcpy(dst, src, n); dst[n] = 0;
+}
 
 // "/a/b/c" -> parent "/a/b", name "c"
 bool split_parent(const char* path, char* parent, char* name) {
@@ -25,16 +50,33 @@ bool split_parent(const char* path, char* parent, char* name) {
 
 namespace vfs {
 
-bool mount_root(FileSystem* fs, const char* source) {
-    if (root) return false;
-    root = fs;
-    size_t n = strlen(source); if (n > sizeof(root_src) - 1) n = sizeof(root_src) - 1;
-    memcpy(root_src, source, n); root_src[n] = 0;
-    return true;
+bool mount(const char* path, FileSystem* fs, const char* source) {
+    for (auto& m : mounts) if (m.used && !strcmp(m.path, path)) return false;
+    for (auto& m : mounts) {
+        if (m.used) continue;
+        copy_str(m.path, path, sizeof(m.path));
+        copy_str(m.source, source, sizeof(m.source));
+        m.fs = fs; m.used = true;
+        return true;
+    }
+    return false;
 }
 
-FileSystem* root_fs() { return root; }
-const char* root_source() { return root_src; }
+FileSystem* unmount(const char* path) {
+    for (auto& m : mounts)
+        if (m.used && !strcmp(m.path, path) && strcmp(path, "/")) { m.used = false; return m.fs; }
+    return nullptr;
+}
+
+bool mount_root(FileSystem* fs, const char* source) { return mount("/", fs, source); }
+FileSystem* root_fs() { auto* m = root_mount(); return m ? m->fs : nullptr; }
+const char* root_source() { auto* m = root_mount(); return m ? m->source : ""; }
+
+int mounts_list(MountInfo* out, int max) {
+    int n = 0;
+    for (auto& m : mounts) if (m.used && n < max) out[n++] = MountInfo{m.path, m.source, m.fs};
+    return n;
+}
 
 bool normalize(const char* cwd, const char* path, char* out, int size) {
     char tmp[PATH_MAX * 2];
@@ -71,9 +113,12 @@ bool normalize(const char* cwd, const char* path, char* out, int size) {
 }
 
 bool lookup(const char* path, Inode& out) {
-    if (!root || path[0] != '/') return false;
-    Inode cur = root->root();
-    const char* p = path;
+    if (path[0] != '/') return false;
+    const char* p;
+    const Mount* m = resolve_mount(path, &p);
+    if (!m) return false;
+    FileSystem* fs = m->fs;
+    Inode cur = fs->root();
     char name[128];
     while (*p) {
         while (*p == '/') p++;
@@ -83,7 +128,7 @@ bool lookup(const char* path, Inode& out) {
         name[n] = 0;
         if (!cur.dir) return false;
         Inode next;
-        if (!root->find(cur, name, next)) return false;
+        if (!fs->find(cur, name, next)) return false;
         cur = next;
     }
     out = cur;
@@ -98,8 +143,9 @@ bool list(const char* path, ListFn fn, void* ctx) {
 
 File* open(const char* path, uint32_t flags, int* error) {
     auto fail = [&](int e) -> File* { if (error) *error = e; return nullptr; };
-    if (!root) return fail(E_NOENT);
-    if ((flags & (O_WRITE | O_CREATE | O_TRUNC | O_APPEND)) && !root->writable()) return fail(E_ROFS);
+    const Mount* m = resolve_mount(path, nullptr);
+    if (!m) return fail(E_NOENT);
+    if ((flags & (O_WRITE | O_CREATE | O_TRUNC | O_APPEND)) && !m->fs->writable()) return fail(E_ROFS);
     Inode n;
     if (!lookup(path, n)) {
         if (!(flags & O_CREATE)) return fail(E_NOENT);
@@ -107,7 +153,7 @@ File* open(const char* path, uint32_t flags, int* error) {
         Inode dir;
         if (!split_parent(path, parent, name) || !lookup(parent, dir)) return fail(E_NOENT);
         if (!dir.dir) return fail(E_NOTDIR);
-        int r = root->create(dir, name, false, n);
+        int r = dir.fs->create(dir, name, false, n);
         if (r) return fail(r);
     }
     if (n.dir) return fail(E_ISDIR);
@@ -135,22 +181,21 @@ int64_t write(File* f, const void* buf, uint64_t len) {
 void close(File* f) { delete f; }
 
 int mkdir(const char* path) {
-    if (!root) return E_NOENT;
     Inode n;
     if (lookup(path, n)) return E_EXIST;
     char parent[PATH_MAX], name[128];
     Inode dir;
     if (!split_parent(path, parent, name) || !lookup(parent, dir)) return E_NOENT;
     if (!dir.dir) return E_NOTDIR;
-    return root->create(dir, name, true, n);
+    return dir.fs->create(dir, name, true, n);
 }
 
 int unlink(const char* path) {
-    if (!root) return E_NOENT;
     char parent[PATH_MAX], name[128];
     Inode dir;
     if (!split_parent(path, parent, name) || !lookup(parent, dir)) return E_NOENT;
-    return root->remove(dir, name);
+    for (auto& m : mounts) if (m.used && !strcmp(m.path, path)) return E_INVAL;   // mount point
+    return dir.fs->remove(dir, name);
 }
 
 bool read_all(const char* path, uint8_t** data, uint64_t* size) {

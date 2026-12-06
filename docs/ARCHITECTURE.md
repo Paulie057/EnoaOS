@@ -1,6 +1,6 @@
 # EnoaOS architecture
 
-This document describes how EnoaOS 0.5 is put together, from power-on to a
+This document describes how EnoaOS 0.6 is put together, from power-on to a
 running user program. File references point into the repository.
 
 ## Boot flow
@@ -31,6 +31,7 @@ the Microsoft x64 ABI (PE32+) and the kernel for System V.
 | `rsdp_phys` | ACPI root pointer |
 | `kernel_phys/virt/size` | where the kernel image lives |
 | `pml4_phys` | the bootloader's page tables (the kernel replaces them) |
+| `initrd_phys/size` | RAM disk loaded from `\EnoaOS\initrd.img` (live/installer boot), 0 otherwise |
 
 Memory allocated by EnoaBoot for the kernel image, stack, page tables and the
 boot info uses the OS-loader memory type `0x80000000` and is reported as
@@ -146,3 +147,18 @@ programs through the `LICENSE_INFO` syscall. See [LICENSING.md](LICENSING.md).
 
 The console keeps a grid of characters and colours so it can repaint the
 screen for gradient wallpapers and re-blend the watermark after scrolling.
+
+## Live boot, installer and updater (`kernel/sys/installer.cpp`, `updater.cpp`)
+
+The ISO carries an El Torito EFI image with EnoaBoot, the kernel and
+`initrd.img`, a FAT32 image of the whole system. When the boot info has an
+initrd, the kernel registers it as block device `ram0`, mounts it as `/` and
+runs in live mode. `install` writes a GPT (protective MBR, primary and backup
+header, CRC32), formats the partition with the kernel's FAT32 formatter,
+mounts it at `/mnt` (VFS mount table) and copies the system tree. An upgrade
+copies only system paths and keeps `/etc`, `/home` and `/apps`.
+
+`update` verifies `.enu` packages (Ed25519 over a SHA-512 digest), backs up
+every file it will replace into `/system/backup/<version>/` with a manifest,
+writes the new files and `/etc/os-release`. `update rollback` replays the
+manifest. See [UPDATES.md](UPDATES.md).

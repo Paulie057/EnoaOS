@@ -13,36 +13,35 @@ licensing and tooling. Milestones are ordered by dependency.
 | 0.3 | FPU/SSE state, PCI, AHCI, GPT, FAT32 (read), VFS, programs loaded from disk |
 | 0.4 | FAT32 write, real-time clock, SHA-256, user accounts, first-boot setup, login |
 | 0.5 | Ed25519 license keys, editions, watermark, wallpapers, app bundles, key tool |
+| 0.6 | Installer/live ISO (VirtualBox), GPT + FAT32 formatting, in-place upgrade, signed updates with rollback |
 
 ## Next
 
-### 0.6 Hardware
-- SMP: AP start-up, per-CPU data with `swapgs`, spinlocks, scheduler per CPU.
-- NVMe driver, USB: xHCI, HID keyboard and mouse, mass storage.
-- SMAP/SMEP, guard pages, stack canaries in userspace.
-
 ### 0.7 Networking
-- virtio-net and Intel e1000; Ethernet, ARP, IPv4, ICMP, UDP, TCP, DHCP, DNS.
-- TLS 1.3 client.
-- Online activation server protocol (seat counting for Business and EnoaSoft editions),
-  shorter activation codes that the server exchanges for a full signed key.
+- NIC drivers for the common virtual machines: Intel e1000 (QEMU, VirtualBox
+  "Intel PRO/1000"), AMD PCnet (VirtualBox default), virtio-net.
+- Ethernet, ARP, IPv4, ICMP (`ping`), UDP, DHCP client, DNS resolver, TCP.
+- `net`, `ping`, `ifconfig`-like commands; socket syscalls for programs.
 
-### 0.8 POSIX-like userspace
+### 0.8 Desktop, first steps
+- PS/2 and USB-tablet mouse, double-buffered compositor on the framebuffer.
+- Windows with title bars, focus and dragging; desktop with wallpaper and the
+  license watermark; a panel with clock and edition.
+- **EnoaOS Terminal**: a windowed terminal for the shell, with scrollback,
+  colours and copy/paste; the console shell remains as a fallback.
+
+### 0.9 Online services and POSIX-like userspace
+- TLS 1.3 client; online license activation with seat counting; online
+  update channel for `.enu` packages.
 - libc port, `fork`/`exec`/`wait`, pipes, signals, environment variables.
-- Terminal emulator and a userspace shell replacing the built-in one.
-- File permissions and ownership (own file system, *EnoaFS*, with journaling).
 
-### 0.9 Desktop and installer
-- Compositor and window manager on the framebuffer; GPU drivers later (virtio-gpu first).
-- Desktop with wallpaper (locked in the Free edition) and the license watermark.
-- Graphical installer: disk partitioning, account creation, license key entry,
-  optional components (Enoa Engine and bundled apps for the EnoaSoft edition).
+### 0.10 Hardware and installer
+- SMP, NVMe, USB (xHCI, HID, mass storage), SMAP/SMEP.
+- Graphical installer; own journaling file system (EnoaFS) with permissions.
 
 ### 1.0 Developer platform
-- Ports: LLVM/clang, git, a code editor, Python.
-- Runtimes for web development (JavaScript engine, then Node-compatible APIs).
-- Enoa Engine and EnoaCore as native applications.
-- Package manager and update service.
+- Ports: LLVM/clang, git, a code editor, Python; web runtimes.
+- Enoa Engine and EnoaCore as native applications; package manager.
 
 ## Long term
 - Android SDK and emulator support for mobile development.

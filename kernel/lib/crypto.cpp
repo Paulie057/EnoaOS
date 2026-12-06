@@ -106,4 +106,14 @@ void random_bytes(void* out, size_t n) {
     }
 }
 
+uint32_t crc32(const void* data, size_t n, uint32_t crc) {
+    auto* p = (const uint8_t*)data;
+    crc = ~crc;
+    while (n--) {
+        crc ^= *p++;
+        for (int k = 0; k < 8; k++) crc = (crc >> 1) ^ (0xEDB88320u & (0u - (crc & 1)));
+    }
+    return ~crc;
+}
+
 }

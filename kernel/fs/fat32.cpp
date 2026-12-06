@@ -6,6 +6,7 @@
 #include "../lib/mutex.h"
 #include "../lib/string.h"
 #include "../mm/heap.h"
+#include "../lib/crypto.h"
 
 namespace {
 
@@ -84,6 +85,7 @@ inline uint64_t make_loc(uint32_t dir_cluster, uint32_t index) { return ((uint64
 class Fat32 final : public vfs::FileSystem {
 public:
     explicit Fat32(BlockDevice* dev) : dev_(dev) {}
+    ~Fat32() override { kfree(cbuf_); kfree(sbuf_); }
 
     bool init() {
         uint8_t sec[512];
@@ -588,6 +590,78 @@ vfs::FileSystem* mount(BlockDevice* dev) {
     auto* fs = new Fat32(dev);
     if (!fs->init()) { delete fs; return nullptr; }
     return fs;
+}
+
+int format(BlockDevice* dev, const char* label, uint64_t hidden) {
+    uint64_t total = dev->sectors;
+    if (total < 66600) return vfs::E_NOSPC;                         // ~33 MiB minimum for FAT32
+    if (total > 0xFFFFFFFFULL) total = 0xFFFFFFFFULL;
+    uint8_t spc = total <= 532480 ? 1 : total <= 16777216 ? 8 : total <= 33554432 ? 16 : total <= 67108864 ? 32 : 64;
+    const uint16_t reserved = 32;
+    const uint8_t nfats = 2;
+    // Microsoft FAT32 spec, FAT size computation
+    uint64_t tmp1 = total - reserved;
+    uint64_t tmp2 = (256ULL * spc + nfats) / 2;
+    uint32_t fat_size = (uint32_t)((tmp1 + tmp2 - 1) / tmp2);
+
+    auto* sec = (uint8_t*)kcalloc(1, 512);
+    // ---- boot sector
+    uint8_t* b = sec;
+    b[0] = 0xEB; b[1] = 0x58; b[2] = 0x90;
+    memcpy(b + 3, "ENOAOS  ", 8);
+    *(uint16_t*)(b + 11) = 512;
+    b[13] = spc;
+    *(uint16_t*)(b + 14) = reserved;
+    b[16] = nfats;
+    b[21] = 0xF8;
+    *(uint16_t*)(b + 24) = 63;
+    *(uint16_t*)(b + 26) = 255;
+    *(uint32_t*)(b + 28) = (uint32_t)hidden;
+    *(uint32_t*)(b + 32) = (uint32_t)total;
+    *(uint32_t*)(b + 36) = fat_size;
+    *(uint32_t*)(b + 44) = 2;            // root cluster
+    *(uint16_t*)(b + 48) = 1;            // FSInfo
+    *(uint16_t*)(b + 50) = 6;            // backup boot sector
+    b[64] = 0x80; b[66] = 0x29;
+    uint32_t serial; crypto::random_bytes(&serial, 4);
+    *(uint32_t*)(b + 67) = serial;
+    memset(b + 71, ' ', 11);
+    for (int i = 0; i < 11 && label[i]; i++) b[71 + i] = (uint8_t)upper(label[i]);
+    memcpy(b + 82, "FAT32   ", 8);
+    b[510] = 0x55; b[511] = 0xAA;
+    bool ok = block::write(dev, 0, 1, sec) && block::write(dev, 6, 1, sec);
+
+    // ---- FSInfo
+    uint32_t clusters = (uint32_t)((total - reserved - (uint64_t)nfats * fat_size) / spc);
+    memset(sec, 0, 512);
+    *(uint32_t*)(sec + 0)   = 0x41615252;
+    *(uint32_t*)(sec + 484) = 0x61417272;
+    *(uint32_t*)(sec + 488) = clusters - 1;   // root uses one
+    *(uint32_t*)(sec + 492) = 3;
+    *(uint32_t*)(sec + 508) = 0xAA550000;
+    ok = ok && block::write(dev, 1, 1, sec) && block::write(dev, 7, 1, sec);
+
+    // ---- FATs (zeroed, then media/EOC/root entries)
+    constexpr uint32_t CHUNK = 128;           // sectors per write
+    auto* zero = (uint8_t*)kcalloc(CHUNK, 512);
+    for (uint32_t f = 0; f < nfats && ok; f++) {
+        uint64_t start = reserved + (uint64_t)f * fat_size;
+        for (uint32_t s = 0; s < fat_size && ok; s += CHUNK) {
+            uint32_t n = fat_size - s < CHUNK ? fat_size - s : CHUNK;
+            ok = block::write(dev, start + s, n, zero);
+        }
+        memset(sec, 0, 512);
+        ((uint32_t*)sec)[0] = 0x0FFFFFF8;
+        ((uint32_t*)sec)[1] = 0x0FFFFFFF;
+        ((uint32_t*)sec)[2] = 0x0FFFFFFF;    // root directory, one cluster
+        ok = ok && block::write(dev, start, 1, sec);
+    }
+    // ---- empty root directory cluster
+    uint64_t data = reserved + (uint64_t)nfats * fat_size;
+    ok = ok && block::write(dev, data, spc, zero);
+    kfree(zero);
+    kfree(sec);
+    return ok ? vfs::OK : vfs::E_IO;
 }
 
 }

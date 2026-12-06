@@ -56,6 +56,8 @@ bool dev_key() {
 #endif
 }
 
+const uint8_t* signing_key() { return PUBLIC_KEY; }
+
 const char* edition_name(Edition e) {
     switch (e) {
     case FREE:     return "Free";

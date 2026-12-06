@@ -12,6 +12,8 @@
 #include "drivers/block.h"
 #include "drivers/console.h"
 #include "drivers/pci.h"
+#include "drivers/ramdisk.h"
+#include "sys/system.h"
 #include "fs/fat32.h"
 #include "fs/vfs.h"
 #include "drivers/keyboard.h"
@@ -26,6 +28,7 @@
 #include "sched/sched.h"
 #include "sched/timer.h"
 #include "shell.h"
+#include "version.h"
 #include "sys/appearance.h"
 #include "sys/license.h"
 
@@ -57,7 +60,7 @@ static void logo() {
     kprintf("\n");
     for (int i = 0; i < 6; i++) { kset_color(grad[i]); kprintf("  %s\n", art[i]); }
     kset_color(color::GREY);
-    kprintf("  v0.5 \"Genesis\"  -  x86_64  -  (c) EnoaSoft\n\n");
+    kprintf("  v%s \"%s\"  -  x86_64  -  (c) EnoaSoft\n\n", ENOA_VERSION, ENOA_CODENAME);
     kreset_color();
 }
 
@@ -78,7 +81,7 @@ static void statusd(void*) {
         {
             IrqGuard g;
             char left[48];
-            ksnprintf(left, sizeof(left), "EnoaOS 0.5 %s", license::edition_name(license::current().edition));
+            ksnprintf(left, sizeof(left), "EnoaOS %s %s", ENOA_VERSION, license::edition_name(license::current().edition));
             console::set_status(left, right);
         }
         sched::sleep_ms(1000);
@@ -91,7 +94,7 @@ extern "C" [[noreturn]] void kmain(enoa::BootInfo* bi) {
     if (bi->magic != enoa::BOOTINFO_MAGIC) cpu::halt_forever();
 
     console::init(bi->fb);
-    console::set_status("EnoaOS 0.5", "boot...");
+    console::set_status("EnoaOS " ENOA_VERSION, "boot...");
     logo();
 
     gdt::init();                ok("GDT + TSS");
@@ -128,6 +131,14 @@ extern "C" [[noreturn]] void kmain(enoa::BootInfo* bi) {
     ok("PCI: %d zarizeni", pci::count());
     int disks = ahci::init();
     ok("AHCI: %d SATA disk(y), %d blokovych zarizeni", disks, block::count());
+    if (bi->initrd_size) {                      // booted from the ISO: live system in RAM
+        BlockDevice* rd = ramdisk::create(bi->initrd_phys, bi->initrd_size);
+        if (auto* fs = fat32::probe(rd) ? fat32::mount(rd) : nullptr) {
+            vfs::mount_root(fs, rd->name);
+            sys_info::set_live(true);
+            ok("VFS: / = ram0 (live system, %lu MiB v RAM)", bi->initrd_size >> 20);
+        }
+    }
     for (int i = 0; i < block::count() && !vfs::root_fs(); i++) {
         BlockDevice* d = block::get(i);
         if (!fat32::probe(d)) continue;

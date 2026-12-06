@@ -26,13 +26,18 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             clang lld nasm python3-pil fonts-dejavu-core \
-            mtools dosfstools gdisk qemu-system-x86 ovmf
+            mtools dosfstools gdisk qemu-system-x86 qemu-utils ovmf xorriso python3-cryptography
 
-      - name: Build
-        run: make -j"$(nproc)"
+      - name: Build disk image, ISO and update package
+        run: |
+          make -j"$(nproc)"
+          make iso update
 
       - name: Boot smoke test (QEMU + OVMF)
         run: make test
+
+      - name: Install from ISO, update, rollback (QEMU, like VirtualBox)
+        run: make test-install
 
       - name: Upload disk image
         uses: actions/upload-artifact@v4
@@ -40,6 +45,8 @@ jobs:
           name: enoaos-${{ github.sha }}
           path: |
             build/enoaos.img
+            build/enoaos-*.iso
+            build/enoaos-*.enu
             build/kernel.elf
           retention-days: 14
 

@@ -7,12 +7,12 @@ Own UEFI bootloader · own x86-64 kernel in C++20 · own drivers · own userspac
 
 [![CI](https://github.com/Paulie057/EnoaOS/actions/workflows/ci.yml/badge.svg)](https://github.com/Paulie057/EnoaOS/actions/workflows/ci.yml)
 [![License: Source-Available](https://img.shields.io/badge/license-source--available-orange)](LICENSE)
-![Version](https://img.shields.io/badge/version-0.5%20%22Genesis%22-blue)
+![Version](https://img.shields.io/badge/version-0.6%20%22Genesis%22-blue)
 ![Arch](https://img.shields.io/badge/arch-x86__64-lightgrey)
 ![Firmware](https://img.shields.io/badge/boot-UEFI-lightgrey)
 ![Language](https://img.shields.io/badge/C%2B%2B-20-informational)
 
-[Česky](README.cs.md) · [Architecture](docs/ARCHITECTURE.md) · [Building](docs/BUILDING.md) · [Syscalls](docs/SYSCALLS.md) · [Roadmap](docs/ROADMAP.md) · [Changelog](CHANGELOG.md)
+[Česky](README.cs.md) · [VirtualBox](docs/VIRTUALBOX.md) · [Updates](docs/UPDATES.md) · [Architecture](docs/ARCHITECTURE.md) · [Building](docs/BUILDING.md) · [Syscalls](docs/SYSCALLS.md) · [Roadmap](docs/ROADMAP.md) · [Changelog](CHANGELOG.md)
 
 <img src="docs/images/personal-edition-0.5.png" alt="EnoaOS 0.5: first-boot setup, license activation and the aurora wallpaper of the Personal edition" width="860">
 
@@ -65,11 +65,21 @@ user programs and has local user accounts.
 | **Userspace** | Ring 3 processes · `syscall`/`sysret` · ELF loader · arguments + working directory · file descriptors · a crashing process never takes the kernel down · Ctrl+C / `kill` |
 | **Storage** | PCI enumeration · AHCI SATA driver (DMA) · GPT and MBR partitions · FAT32 **read and write** with long file names and timestamps · VFS |
 | **System** | CMOS real-time clock · SHA-256/SHA-512 · RDRAND entropy · local user accounts (`/etc/passwd`, salted and stretched hashes) · first-boot setup · login |
+| **Install & update** | Installer/live ISO for VirtualBox and USB · live system from a RAM disk · GPT + FAT32 formatting · clean install or in-place upgrade keeping user data · signed `.enu` update packages with backup and rollback |
 | **Licensing** | Ed25519-signed license keys verified offline · Free / Personal / Business / EnoaSoft editions · "Activate EnoaOS" watermark · edition-gated wallpapers and app bundles · key issuing tool |
 | **Shell** | `ls cd pwd cat mkdir rm touch cp echo >` · `run bg ps kill` · `disks lspci acpi cpu mem` · `whoami users useradd passwd logout` · `license wallpaper bundles` · `date uptime reboot shutdown` |
 | **Programs** | `hello`, `note`, `cat`, `ls`, `mandel`, `bounce`, `primes`, `fputest`, `spawner`, `crash`, plus `enoa` (EnoaSoft bundle), built against `libenoa` |
 
 ## Quick start
+
+### VirtualBox (no build tools needed)
+
+1. Download `enoaos-X.Y.Z.iso` from the [releases](https://github.com/Paulie057/EnoaOS/releases)
+   or the latest CI run, or build it with `make iso`.
+2. New VM: type *Other (64-bit)*, **Enable EFI**, 1 GB RAM, 8 GB disk on the **SATA** controller, ISO in the optical drive.
+3. Boot, type `install`, pick disk 1, confirm with `ANO`, remove the ISO, `reboot`.
+
+Step-by-step guide and a VM creation script: [docs/VIRTUALBOX.md](docs/VIRTUALBOX.md).
 
 ### Requirements
 
@@ -77,7 +87,8 @@ Ubuntu 24.04 / Debian 12 (other Linux distributions work with equivalent package
 
 ```sh
 sudo apt install clang lld nasm python3-pil fonts-dejavu-core \
-                 mtools dosfstools gdisk qemu-system-x86 ovmf
+                 mtools dosfstools gdisk qemu-system-x86 qemu-utils ovmf \
+                 xorriso python3-cryptography
 ```
 
 ### Build and run
@@ -87,7 +98,11 @@ git clone https://github.com/Paulie057/EnoaOS.git
 cd EnoaOS
 make            # builds build/enoaos.img (64 MiB GPT disk image)
 make run        # boots it in QEMU with OVMF; the serial log goes to your terminal
+make iso        # installer/live ISO: build/enoaos-X.Y.Z.iso
+make run-iso    # boot the ISO in QEMU with an empty disk, like VirtualBox
+make update     # signed update package: build/enoaos-X.Y.Z.enu
 make test       # headless boot smoke test (the same one CI runs)
+make test-install               # ISO -> install -> first boot -> update -> rollback
 make test-crypto test-license   # crypto vectors and license tool (needs: pip install cryptography)
 ```
 
@@ -123,6 +138,7 @@ paulie@devbox /home/paulie > echo text > file.txt     # write files from the she
 paulie@devbox /home/paulie > run fputest              # three processes doing SSE math at once
 paulie@devbox /home/paulie > ps                       # threads and processes
 paulie@devbox /home/paulie > disks                    # disks, partitions, file system
+paulie@devbox /home/paulie > update                   # version, update apply FILE.enu, update rollback
 ```
 
 Writing your own program takes one C++ file in `user/` and one line in the
@@ -149,8 +165,8 @@ user/                libenoa runtime + programs installed to /bin
 rootfs/              files copied into the root of the disk image (incl. /system/bundles)
 keys/dev/            public DEVELOPMENT license signing key pair (tests only)
 tests/               host-side crypto tests
-tools/               font generator, license key tool (enoa-license.py)
-scripts/             smoke test, license test, header check
+tools/               font generator, license key tool, update package tool
+scripts/             smoke/install/license tests, QEMU scenario runner, VirtualBox VM script
 docs/                architecture, build guide, syscall reference, roadmap
 ```
 
@@ -198,10 +214,11 @@ across machines needs online activation (planned for 0.7). Full design:
 - [x] **0.3** FPU/SSE, PCI, AHCI, GPT, FAT32, VFS, programs loaded from disk
 - [x] **0.4** FAT32 write, real-time clock, user accounts, first-boot setup, login
 - [x] **0.5** Licensing: Ed25519 keys, editions, watermark, wallpapers, app bundles
-- [ ] **0.6** SMP, NVMe, USB (xHCI, HID, mass storage)
-- [ ] **0.7** Networking: virtio-net/e1000, TCP/IP, DNS, TLS, online activation
-- [ ] **0.8** libc port, terminal, pipes, `fork`/`exec`
-- [ ] **0.9** Graphical desktop, window manager, installer
+- [x] **0.6** Installer/live ISO for VirtualBox, in-place upgrade, signed updates with rollback
+- [ ] **0.7** Networking: e1000/PCnet/virtio-net, ARP, IPv4, ICMP, UDP, DHCP, DNS, TCP
+- [ ] **0.8** Desktop (first steps): mouse, compositor, windows, EnoaOS Terminal
+- [ ] **0.9** TLS, online activation and online updates; libc, pipes, `fork`/`exec`
+- [ ] **0.10** SMP, NVMe, USB (xHCI, HID, mass storage), graphical installer
 - [ ] **1.0** Developer toolchain on EnoaOS: compiler, git, editor, Enoa Engine
 
 The full plan is in [docs/ROADMAP.md](docs/ROADMAP.md).

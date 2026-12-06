@@ -6,6 +6,29 @@ All notable changes to EnoaOS are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-06
+
+### Added
+- Installer / live ISO (`make iso`): UEFI El Torito image, bootable in
+  VirtualBox, QEMU and from USB (isohybrid GPT).
+- EnoaBoot 0.2 loads an optional RAM disk (`\EnoaOS\initrd.img`); the kernel
+  runs the live system from it (`ram0`).
+- `install`: GPT partitioning (protective MBR, primary + backup headers,
+  CRC32), FAT32 formatting in the kernel, copying the system; or an in-place
+  upgrade that keeps `/etc`, `/home` and `/apps`.
+- Signed system updates: `.enu` package format, `tools/enoa-update.py`,
+  `make update`, shell `update` (status, check, apply, rollback) with backups
+  in `/system/backup`.
+- `/etc/os-release`, build version from the `VERSION` file.
+- VFS mount table (more than one file system, `/mnt`).
+- `make run-iso`, `make vdi`, `make test-install`; CI runs the full
+  ISO → install → first boot → update → rollback scenario.
+- `scripts/virtualbox-create-vm.sh`, `scripts/qemu-scenario.py`,
+  `docs/VIRTUALBOX.md`, `docs/UPDATES.md`.
+
+### Fixed
+- Kernel objects are rebuilt when `VERSION` changes.
+
 ## [0.5.0] - 2026-12-06
 
 ### Added
@@ -83,7 +106,8 @@ All notable changes to EnoaOS are documented here. The format follows
 - Kernel: framebuffer console, serial log, GDT/TSS, IDT with panic screen,
   bitmap physical memory manager, PIC, PIT, PS/2 keyboard, interactive shell.
 
-[Unreleased]: https://github.com/Paulie057/EnoaOS/compare/v0.5.0...HEAD
+[Unreleased]: https://github.com/Paulie057/EnoaOS/compare/v0.6.0...HEAD
+[0.6.0]: https://github.com/Paulie057/EnoaOS/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/Paulie057/EnoaOS/compare/v0.4.1...v0.5.0
 [0.4.1]: https://github.com/Paulie057/EnoaOS/compare/v0.4.0...v0.4.1
 [0.4.0]: https://github.com/Paulie057/EnoaOS/compare/v0.3.0...v0.4.0

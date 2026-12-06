@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-EnoaSoft-Source-Available
 // Copyright (c) 2026 EnoaSoft. All rights reserved.
 #include "shell.h"
+#include "version.h"
 #include "arch/x86_64/acpi.h"
 #include "arch/x86_64/apic.h"
 #include "arch/x86_64/cpu.h"
@@ -12,6 +13,9 @@
 #include "sys/users.h"
 #include "sys/license.h"
 #include "sys/appearance.h"
+#include "sys/installer.h"
+#include "sys/system.h"
+#include "sys/updater.h"
 #include "drivers/keyboard.h"
 #include "lib/print.h"
 #include "lib/string.h"
@@ -98,7 +102,7 @@ void err(const char* fmt, const char* a = "") { kset_color(color::RED); kprintf(
 void cmd_help(const char*);
 
 void cmd_about(const char*) {
-    kset_color(color::ORANGE); kprintf("EnoaOS 0.5 \"Genesis\""); kreset_color();
+    kset_color(color::ORANGE); kprintf("EnoaOS %s \"%s\"", ENOA_VERSION, ENOA_CODENAME); kreset_color();
     kprintf(" - vyvojarsky OS od nuly, (c) EnoaSoft\n");
     kprintf("  bootloader : %s\n", boot->bootloader);
     kprintf("  kernel     : %lu KiB @ 0x%lx (phys 0x%lx)\n", boot->kernel_size / 1024, boot->kernel_virt, boot->kernel_phys);
@@ -581,6 +585,101 @@ void cmd_bundles(const char* arg) {
     kreset_color();
 }
 
+// ---------------------------------------------------------------- installer
+void cmd_install(const char*) {
+    if (!sys_info::live()) { err("  install funguje jen po spusteni z instalacniho ISO (pro aktualizaci: update)\n"); return; }
+    installer::Target t[8];
+    int n = installer::find_targets(t, 8);
+    if (!n) { err("  nenalezen zadny SATA disk - ve VirtualBoxu pridej pevny disk na radic SATA\n"); return; }
+    kset_color(color::ORANGE); kprintf("\n  Instalace EnoaOS %s\n\n", sys_info::version()); kreset_color();
+    for (int i = 0; i < n; i++) {
+        kprintf("  %d) %-8s %8lu MiB  %s", i + 1, t[i].disk->name, t[i].disk->sectors >> 11, t[i].disk->model);
+        if (t[i].has_enoaos) { kset_color(color::CYAN); kprintf("   [EnoaOS %s]", t[i].version); kreset_color(); }
+        kprintf("\n");
+    }
+    char in[16];
+    kprintf("\n  Cilovy disk (1-%d, Enter = zrusit): ", n);
+    read_line(in, sizeof(in));
+    int idx = in[0] - '1';
+    if (idx < 0 || idx >= n || in[1]) { kprintf("  zruseno\n"); return; }
+    installer::Target& tg = t[idx];
+
+    bool clean = true;
+    if (tg.has_enoaos) {
+        bool older = sys_info::compare_versions(sys_info::version(), tg.version) < 0;
+        kprintf("  Na disku je EnoaOS %s.\n  [a] %s na %s (zachova ucty, licenci a data)\n  [c] cista instalace (smaze vse)\n",
+                tg.version, older ? "PRECHOD NA STARSI VERZI" : "aktualizovat", sys_info::version());
+        if (older) { kset_color(color::ORANGE); kprintf("  Pozor: toto ISO je starsi nez nainstalovany system.\n"); kreset_color(); }
+        kprintf("  volba [a/c/n]: ");
+        read_line(in, sizeof(in));
+        if (in[0] == 'a' || in[0] == 'A' || !in[0]) clean = false;
+        else if (in[0] != 'c' && in[0] != 'C') { kprintf("  zruseno\n"); return; }
+    }
+    if (clean) {
+        kset_color(color::RED);
+        kprintf("  VAROVANI: vsechna data na %s (%lu MiB) budou smazana.\n", tg.disk->name, tg.disk->sectors >> 11);
+        kreset_color();
+        kprintf("  Pro pokracovani napis ANO: ");
+        read_line(in, sizeof(in));
+        if (strcmp(in, "ANO")) { kprintf("  zruseno\n"); return; }
+    }
+    uint64_t t0 = timer::uptime_ms();
+    int e = clean ? installer::install_clean(tg.disk) : installer::upgrade(tg.disk);
+    if (e) { report(e, clean ? "instalace" : "aktualizace", tg.disk->name); return; }
+    kset_color(color::GREEN);
+    kprintf("\n  Hotovo za %lu s. Vyjmi ISO z virtualni mechaniky a restartuj prikazem reboot.\n", (timer::uptime_ms() - t0) / 1000);
+    if (clean) kprintf("  Pri prvnim startu z disku se vytvori ucet a zada licencni klic.\n");
+    kreset_color();
+}
+
+// ---------------------------------------------------------------- updater
+void cmd_update(const char* arg) {
+    if (sys_info::live()) { err("  v live rezimu se aktualizuje pres install\n"); return; }
+    char sub[16]; int i = 0;
+    while (arg[i] && arg[i] != ' ' && i < 15) { sub[i] = arg[i]; i++; }
+    sub[i] = 0;
+    const char* rest = arg + i; while (*rest == ' ') rest++;
+
+    if (!sub[0] || !strcmp(sub, "status")) {
+        char v[16] = "?";
+        sys_info::installed_version("/", v, sizeof(v));
+        kprintf("  nainstalovana verze : %s\n  bezici jadro        : %s\n", v, sys_info::version());
+        char prev[16];
+        if (updater::last_backup(prev, sizeof(prev)) == vfs::OK) kprintf("  zaloha pro navrat   : %s   (update rollback)\n", prev);
+        else kprintf("  zaloha pro navrat   : zadna\n");
+        kprintf("  aktualizace         : update apply /cesta/enoaos-X.Y.Z.enu\n");
+        return;
+    }
+    if (!users::current()->admin) { err("  aktualizovat muze jen administrator\n"); return; }
+    if (!strcmp(sub, "apply") || !strcmp(sub, "check")) {
+        bool force = false;
+        if (!strncmp(rest, "--force ", 8)) { force = true; rest += 8; while (*rest == ' ') rest++; }
+        if (!*rest) { kprintf("  pouziti: update %s [--force] SOUBOR.enu\n", sub); return; }
+        char path[vfs::PATH_MAX];
+        if (!resolve(rest, path)) return;
+        updater::Manifest m;
+        const char* why = nullptr;
+        int e = updater::verify(path, &m, &why);
+        if (e) { err("  balik odmitnut: %s\n", why ? why : vfs::strerror(e)); return; }
+        kprintf("  balik EnoaOS %s, %u souboru, %lu KiB, podpis EnoaSoft OK%s\n", m.version, m.files, m.payload >> 10,
+                license::dev_key() ? " (DEV KEY)" : "");
+        if (!strcmp(sub, "check")) return;
+        e = updater::apply(path, force, &why);
+        if (e) { err("  aktualizace selhala: %s\n", why ? why : vfs::strerror(e)); return; }
+        kset_color(color::GREEN); kprintf("  Aktualizovano na %s. Restartuj (reboot). Navrat: update rollback\n", m.version); kreset_color();
+        return;
+    }
+    if (!strcmp(sub, "rollback")) {
+        char ver[16];
+        const char* why = nullptr;
+        int e = updater::rollback(ver, sizeof(ver), &why);
+        if (e) { err("  navrat selhal: %s\n", why ? why : vfs::strerror(e)); return; }
+        kset_color(color::GREEN); kprintf("  Obnovena verze %s. Restartuj (reboot).\n", ver); kreset_color();
+        return;
+    }
+    kprintf("  pouziti: update [status | check SOUBOR | apply [--force] SOUBOR | rollback]\n");
+}
+
 struct Cmd { const char* name; void (*fn)(const char*); const char* desc; };
 const Cmd CMDS[] = {
     {"help",     cmd_help,     "tento seznam"},
@@ -602,6 +701,8 @@ const Cmd CMDS[] = {
     {"license",  cmd_license,  "licence EnoaOS (activate, remove, editions)"},
     {"wallpaper",cmd_wallpaper,"tapeta plochy (od edice Personal)"},
     {"bundles",  cmd_bundles,  "baliky aplikaci (bundles install JMENO)"},
+    {"install",  cmd_install,  "instalace z ISO na disk (live rezim)"},
+    {"update",   cmd_update,   "aktualizace systemu (status, apply, rollback)"},
     {"disks",    cmd_disks,    "disky, oddily, souborovy system"},
     {"lspci",    cmd_lspci,    "zarizeni na PCI"},
     {"run",      [](const char* a) { run_program(a, false); }, "spust program z /bin (Ctrl+C ukonci)"},
@@ -717,6 +818,20 @@ void session();
 
 void run(const enoa::BootInfo* bi) {
     boot = bi;
+    if (sys_info::live()) {
+        static users::User live{"live", true, "/"};
+        for (;;) {
+            kset_color(color::ORANGE);
+            kprintf("\n  EnoaOS %s - instalacni a live system (bezi z RAM, zmeny se neukladaji)\n", sys_info::version());
+            kreset_color();
+            kprintf("  Napis ");
+            kset_color(color::CYAN); kprintf("install"); kreset_color();
+            kprintf(" pro instalaci na disk nebo aktualizaci existujici instalace.\n");
+            users::login(live);
+            session();
+            users::logout();
+        }
+    }
     if (!users::configured()) first_boot_setup();
     for (;;) {
         if (!users::configured()) {                  // read-only disk: emergency session

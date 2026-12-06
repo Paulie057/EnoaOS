@@ -30,6 +30,7 @@ int  deactivate();
 
 const char* edition_name(Edition e);
 bool dev_key();                                   // built with the public development key
+const uint8_t* signing_key();                     // EnoaSoft Ed25519 public key (licenses + updates)
 
 // edition features
 inline bool watermark()       { return current().edition == FREE; }

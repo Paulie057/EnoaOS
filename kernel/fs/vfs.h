@@ -64,9 +64,13 @@ struct File {
 
 constexpr int PATH_MAX = 256;
 
+bool  mount(const char* path, FileSystem* fs, const char* source);   // path must exist as a directory (except "/")
+FileSystem* unmount(const char* path);                              // returns the fs (caller deletes it)
 bool  mount_root(FileSystem* fs, const char* source);
 FileSystem* root_fs();
 const char* root_source();
+struct MountInfo { const char* path; const char* source; FileSystem* fs; };
+int   mounts_list(MountInfo* out, int max);
 
 // Paths are absolute ("/bin/hello"); normalize() resolves ".", ".." and relative paths.
 bool normalize(const char* cwd, const char* path, char* out, int out_size);

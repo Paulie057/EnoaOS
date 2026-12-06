@@ -6,7 +6,7 @@ EnoaOS is pre-alpha. Only the latest commit on `main` receives fixes.
 
 | Version | Supported |
 |---|---|
-| `main` (0.5.x) | ✓ |
+| `main` (0.6.x) | ✓ |
 | older tags | – |
 
 ## Reporting a vulnerability
@@ -33,12 +33,13 @@ disclose it publicly.
 In scope: privilege escalation from ring 3, kernel memory disclosure,
 syscall argument validation bugs, isolation between processes, file system
 corruption from crafted images, weaknesses in account password storage and
-in license verification (forged or modified keys accepted by an official build).
+in license and update verification (forged or modified keys or `.enu`
+packages accepted by an official build, path traversal in update packages).
 
 Out of scope: denial of service by a local administrator, physical attacks,
 and findings that require modifying the kernel image.
 
-## Current security model (0.5)
+## Current security model (0.6)
 
 Known limitations, so you do not have to report them:
 

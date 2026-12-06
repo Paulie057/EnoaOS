@@ -1,0 +1,60 @@
+# System updates
+
+EnoaOS updates are **signed packages** (`.enu`) applied by the `update`
+command, with an automatic backup and one-step rollback. The same package
+format will be downloaded by the online updater once networking is available.
+
+## For users
+
+```text
+update                          installed version, running kernel, available rollback
+update check /path/x.enu        verify signature and contents only
+update apply /path/x.enu        back up, install, write /etc/os-release
+update apply --force /path/x    allow the same or an older version
+update rollback                 restore the files of the previous version
+reboot                          start the new kernel
+```
+
+An update only touches system locations: `/EFI/`, `/EnoaOS/`, `/bin/`,
+`/system/` and `/readme.txt`. Accounts (`/etc`), the license, `/home` and
+installed bundles in `/apps` are never changed. Backups live in
+`/system/backup/<previous version>/` together with a manifest of replaced and
+added files.
+
+Alternatively, booting a newer installer ISO and choosing **[a] aktualizovat**
+in `install` replaces the system files in the same way.
+
+## For EnoaSoft: building a package
+
+```sh
+make update                                     # build/enoaos-$(VERSION).enu, signed with the DEV key
+make update UPDATE_KEY=~/enoasoft-keys/prod/private.pem    # release
+python3 tools/enoa-update.py verify --pub keys/dev/public.key build/enoaos-0.6.0.enu
+```
+
+The package contains everything in the build's system tree (`build/stage`):
+bootloader, kernel, programs and bundles. `--min-version` can require a
+minimum installed version for upgrades that depend on earlier ones.
+
+## Format
+
+```text
+header   128 B  "ENUPD001" | u32 format=1 | u32 file_count | char[16] version
+                | char[16] min_version | u64 payload_size | 72 B reserved
+entries  128 B  char[112] absolute path | u64 size | u32 flags | u32 pad
+data            file contents, in entry order
+signature 64 B  Ed25519( "ENOA-UPDATE-v1" || SHA-512(header || entries || data) )
+```
+
+The kernel checks, in this order: magic and format, sizes, the signature
+against the EnoaSoft public key compiled in (the same key as for licenses,
+domain-separated by the `ENOA-UPDATE-v1` prefix), that every path is an
+allowed system path without `..`, and the version rules. Nothing is written
+before all checks pass.
+
+## Planned
+
+- Online channel (0.7): `update check` downloads a signed index from an
+  EnoaSoft update server over TLS, then the matching `.enu`.
+- A/B kernel slots with automatic fallback when a new kernel fails to boot.
+- Delta packages.

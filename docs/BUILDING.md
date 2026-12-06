@@ -10,6 +10,9 @@
 | Python 3 + Pillow | font generator | `python3-pil` |
 | DejaVu Sans Mono | console font source | `fonts-dejavu-core` |
 | mtools, dosfstools, gdisk | disk image | `mtools dosfstools gdisk` |
+| xorriso | installer ISO | `xorriso` |
+| qemu-img | target disk for `run-iso`, `make vdi` | `qemu-utils` |
+| Python `cryptography` | license/update tools, tests | `python3-cryptography` |
 | QEMU + OVMF | running and testing | `qemu-system-x86 ovmf` |
 
 No cross-compiler build is needed: clang targets `x86_64-unknown-windows`
@@ -23,6 +26,11 @@ programs.
 | `make` | build `build/enoaos.img` |
 | `make run` | boot the image in QEMU (q35, 256 MiB, OVMF), serial log on stdout |
 | `make debug` | like `run`, but QEMU waits for GDB on port 1234 |
+| `make iso` | installer/live ISO `build/enoaos-$(VERSION).iso` |
+| `make run-iso` | boot the ISO with an empty 2 GiB SATA disk (like VirtualBox) |
+| `make vdi` | VirtualBox disk with EnoaOS preinstalled |
+| `make update` | signed update package `build/enoaos-$(VERSION).enu` (`UPDATE_KEY=…`) |
+| `make test-install` | ISO install, first boot, update and rollback, headless |
 | `make test` | headless smoke test: boots and checks the serial log |
 | `make test-crypto` | SHA-512/Ed25519 against RFC 8032 and pyca/cryptography |
 | `make test-license` | issue/verify round trip with the development key |
@@ -49,7 +57,14 @@ build/kernel.elf       kernel with debug symbols
 build/user/*.elf       user programs
 build/esp.img          FAT32 EFI System Partition
 build/enoaos.img       64 MiB GPT disk with the ESP at 1 MiB
+build/stage/           the system tree shared by the disk image, ISO and updates
+build/live.img         RAM disk of the live system (FAT32)
+build/efiboot.img      El Torito EFI image: bootloader, kernel, live.img as initrd
+build/enoaos-X.Y.Z.iso installer / live ISO
+build/enoaos-X.Y.Z.enu signed update package
 ```
+
+The version comes from the `VERSION` file.
 
 ## Debugging
 

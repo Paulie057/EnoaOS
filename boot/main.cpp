@@ -143,6 +143,38 @@ static uint64_t find_rsdp() {
     return v1;
 }
 
+static EFI_FILE_PROTOCOL* open_root() {
+    EFI_LOADED_IMAGE_PROTOCOL* li;
+    EFI_STATUS st = BS->HandleProtocol(IMAGE, &LOADED_IMAGE_GUID, (void**)&li);
+    if (EFI_ERROR(st)) fail(L"LoadedImage", st);
+    EFI_SIMPLE_FILE_SYSTEM_PROTOCOL* fs;
+    st = BS->HandleProtocol(li->DeviceHandle, &SIMPLE_FS_GUID, (void**)&fs);
+    if (EFI_ERROR(st)) fail(L"SimpleFileSystem", st);
+    EFI_FILE_PROTOCOL* root;
+    st = fs->OpenVolume(fs, &root);
+    if (EFI_ERROR(st)) fail(L"OpenVolume", st);
+    return root;
+}
+
+// Optional RAM disk (live / installer boot): read straight into kernel-owned pages.
+static bool load_initrd(BootInfo* bi) {
+    EFI_FILE_PROTOCOL* root = open_root();
+    EFI_FILE_PROTOCOL* file;
+    if (EFI_ERROR(root->Open(root, &file, L"\\EnoaOS\\initrd.img", EFI_FILE_MODE_READ, 0))) { root->Close(root); return false; }
+    uint64_t size = 0;
+    file->SetPosition(file, 0xFFFFFFFFFFFFFFFFULL);
+    file->GetPosition(file, &size);
+    file->SetPosition(file, 0);
+    uint64_t phys = alloc_pages((size + 4095) / 4096);
+    UINTN n = size;
+    EFI_STATUS st = file->Read(file, &n, (void*)phys);
+    if (EFI_ERROR(st) || n != size) fail(L"cteni initrd.img", st);
+    file->Close(file); root->Close(root);
+    bi->initrd_phys = phys;
+    bi->initrd_size = size;
+    return true;
+}
+
 static void* read_file(const CHAR16* path, UINTN* out_size) {
     EFI_LOADED_IMAGE_PROTOCOL* li;
     EFI_STATUS st = BS->HandleProtocol(IMAGE, &LOADED_IMAGE_GUID, (void**)&li);
@@ -190,14 +222,14 @@ extern "C" EFI_STATUS EFIAPI efi_main(EFI_HANDLE image, EFI_SYSTEM_TABLE* st) {
     BS->SetWatchdogTimer(0, 0, 0, nullptr);
     ST->ConOut->ClearScreen(ST->ConOut);
     ST->ConOut->SetAttribute(ST->ConOut, 0x0E);
-    print(L"EnoaBoot 0.1 - EnoaSoft\r\n\r\n");
+    print(L"EnoaBoot 0.2 - EnoaSoft\r\n\r\n");
 
     // Boot info lives in kernel-owned memory so it survives ExitBootServices.
     uint64_t bi_phys = alloc_pages(1);
     auto* bi = (BootInfo*)bi_phys;
     bi->magic = BOOTINFO_MAGIC;
     bi->hhdm_base = HHDM_BASE;
-    const char name[] = "EnoaBoot 0.1";
+    const char name[] = "EnoaBoot 0.2";
     memcpy(bi->bootloader, name, sizeof(name));
 
     setup_gop(bi);
@@ -228,6 +260,11 @@ extern "C" EFI_STATUS EFIAPI efi_main(EFI_HANDLE image, EFI_SYSTEM_TABLE* st) {
     uint64_t kentry = eh->e_entry;
     bi->kernel_phys = kphys; bi->kernel_virt = vmin; bi->kernel_size = vmax - vmin;
     step(L"Kernel nacten"); print(L"      "); print_dec((vmax - vmin) / 1024); print(L" KiB @ "); print_hex(vmin); print(L"\r\n");
+
+    if (load_initrd(bi)) {
+        step(L"RAM disk nacten (live / instalace)");
+        print(L"      "); print_dec(bi->initrd_size / 1024); print(L" KiB\r\n");
+    }
 
     // ---- stack (64 KiB) + memory map output buffer ----
     constexpr uint64_t STACK_PAGES = 16;

@@ -7,7 +7,7 @@ Vlastní UEFI bootloader · vlastní x86-64 kernel v C++20 · vlastní ovladače
 
 [![CI](https://github.com/Paulie057/EnoaOS/actions/workflows/ci.yml/badge.svg)](https://github.com/Paulie057/EnoaOS/actions/workflows/ci.yml)
 [![Licence](https://img.shields.io/badge/licence-source--available-orange)](LICENSE)
-![Verze](https://img.shields.io/badge/verze-0.5%20%22Genesis%22-blue)
+![Verze](https://img.shields.io/badge/verze-0.6%20%22Genesis%22-blue)
 
 [English](README.md) · [Architektura](docs/ARCHITECTURE.md) · [Sestavení](docs/BUILDING.md) · [Syscally](docs/SYSCALLS.md) · [Roadmapa](docs/ROADMAP.md) · [Změny](CHANGELOG.md)
 
@@ -48,13 +48,27 @@ programy a má lokální uživatelské účty.
 | **Userspace** | procesy v ring 3, `syscall`/`sysret`, ELF loader, argumenty, pracovní adresář, soubory; pád programu nezabije kernel |
 | **Úložiště** | PCI, AHCI SATA, GPT/MBR, FAT32 **čtení i zápis** s dlouhými názvy, VFS |
 | **Systém** | hodiny reálného času, SHA-256/512, účty v `/etc/passwd` (solené hashe), průvodce prvním spuštěním, přihlášení |
+| **Instalace a aktualizace** | instalační/live ISO, systém z RAM disku, GPT + FAT32, čistá instalace nebo upgrade se zachováním dat, podepsané balíky `.enu` se zálohou a návratem |
 | **Licence** | klíče podepsané Ed25519 ověřované offline, edice Free / Personal / Business / EnoaSoft, vodoznak, tapety a balíky podle edice, nástroj na vydávání klíčů |
 
-## Rychlý start
+## VirtualBox
+
+1. Stáhni `enoaos-X.Y.Z.iso` (Releases / CI) nebo ho sestav: `make iso`.
+2. Nový virtuál: typ *Other (64-bit)*, **zapnout EFI**, 1 GB RAM, disk 8 GB na řadiči **SATA**, ISO v mechanice.
+3. Spusť, napiš `install`, vyber disk 1, potvrď `ANO`, vyjmi ISO a dej `reboot`.
+
+Podrobný návod a skript, který virtuál vytvoří: [docs/VIRTUALBOX.md](docs/VIRTUALBOX.md).
+
+**Aktualizace:** `update apply /cesta/enoaos-X.Y.Z.enu` (podepsaný balík, automatická záloha),
+`update rollback` vrátí předchozí verzi. Nebo spusť novější ISO a v `install` zvol **[a] aktualizovat** –
+účty, licence a data zůstanou. Viz [docs/UPDATES.md](docs/UPDATES.md).
+
+## Rychlý start (sestavení ze zdrojáků)
 
 ```sh
 sudo apt install clang lld nasm python3-pil fonts-dejavu-core \
-                 mtools dosfstools gdisk qemu-system-x86 ovmf
+                 mtools dosfstools gdisk qemu-system-x86 qemu-utils ovmf \
+                 xorriso python3-cryptography
 git clone https://github.com/Paulie057/EnoaOS.git && cd EnoaOS
 make run
 ```

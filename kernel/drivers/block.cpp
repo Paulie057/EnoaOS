@@ -101,6 +101,13 @@ void add(BlockDevice* dev) {
     scan(dev);
 }
 
+void rescan(BlockDevice* disk) {
+    int w = 0;
+    for (int i = 0; i < n; i++) if (devs[i]->parent != disk) devs[w++] = devs[i];
+    n = w;                              // old partition objects are leaked on purpose: mounts may still point at them
+    scan(disk);
+}
+
 int count() { return n; }
 BlockDevice* get(int i) { return i < n ? devs[i] : nullptr; }
 
