@@ -124,8 +124,13 @@ $(IMG): $(STAGE)/.done
 ISO      := $(BUILD)/enoaos-$(VERSION).iso
 LIVE_IMG := $(BUILD)/live.img
 EFIBOOT  := $(BUILD)/efiboot.img
+BIOS_MSG := $(BUILD)/nouefi.bin
+$(BIOS_MSG): boot/bios/nouefi.asm
+	@mkdir -p $(dir $@)
+	$(NASM) -f bin $< -o $@
+
 iso: $(ISO)
-$(ISO): $(STAGE)/.done
+$(ISO): $(STAGE)/.done $(BIOS_MSG)
 	rm -f $(LIVE_IMG) $(EFIBOOT) $@
 	mkfs.fat -C -F 32 -s 1 -n ENOALIVE $(LIVE_IMG) 20480 >/dev/null 2>&1
 	cd $(STAGE) && mcopy -s -i ../live.img ./* ::/
@@ -137,9 +142,11 @@ $(ISO): $(STAGE)/.done
 	mcopy -i $(EFIBOOT) $(LIVE_IMG) ::/EnoaOS/initrd.img
 	rm -rf $(BUILD)/isoroot && mkdir -p $(BUILD)/isoroot
 	cp $(EFIBOOT) $(BUILD)/isoroot/efiboot.img
+	cp $(BIOS_MSG) $(BUILD)/isoroot/nouefi.bin
 	cp rootfs/readme.txt $(BUILD)/isoroot/README.TXT
 	xorriso -as mkisofs -quiet -o $@ -V ENOAOS_$(subst .,_,$(VERSION)) -J -R \
-	  -e efiboot.img -no-emul-boot -isohybrid-gpt-basdat $(BUILD)/isoroot
+	  -b nouefi.bin -no-emul-boot -boot-load-size 4 \
+	  -eltorito-alt-boot -e efiboot.img -no-emul-boot -isohybrid-gpt-basdat $(BUILD)/isoroot
 	@echo "==> $@ hotovo ($$(du -h $@ | cut -f1))"
 
 # VirtualBox disk with EnoaOS preinstalled (alternative to installing from the ISO)
