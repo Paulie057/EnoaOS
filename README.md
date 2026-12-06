@@ -47,7 +47,7 @@ Own UEFI bootloader · own x86-64 kernel in C++20 · own drivers · own userspac
 EnoaOS is meant to become EnoaSoft's operating system for developers of web
 applications, games and mobile apps: a fast, focused system with its own
 kernel, user accounts set up during installation, a licensing model with
-Free, Personal, Business and EnoaSoft editions, and first-class integration
+Free, Personal (Osobni) and EnoaSoft editions, and first-class integration
 of EnoaSoft tools such as **Enoa Engine**.
 
 Today it is an early but real operating system: it boots on UEFI machines,
@@ -66,7 +66,7 @@ user programs and has local user accounts.
 | **Storage** | PCI enumeration · AHCI SATA driver (DMA) · GPT and MBR partitions · FAT32 **read and write** with long file names and timestamps · VFS |
 | **System** | CMOS real-time clock · SHA-256/SHA-512 · RDRAND entropy · local user accounts (`/etc/passwd`, salted and stretched hashes) · first-boot setup · login |
 | **Install & update** | Installer/live ISO for VirtualBox and USB · live system from a RAM disk · GPT + FAT32 formatting · clean install or in-place upgrade keeping user data · signed `.enu` update packages with backup and rollback |
-| **Licensing** | Ed25519-signed license keys verified offline · Free / Personal / Business / EnoaSoft editions · "Activate EnoaOS" watermark · edition-gated wallpapers and app bundles · key issuing tool |
+| **Licensing** | Ed25519-signed license keys verified offline · Free / Osobni / EnoaSoft editions · "Activate EnoaOS" watermark · edition-gated wallpapers and app bundles · key issuing tool |
 | **Shell** | `ls cd pwd cat mkdir rm touch cp echo >` · `run bg ps kill` · `disks lspci acpi cpu mem` · `whoami users useradd passwd logout` · `license wallpaper bundles` · `date uptime reboot shutdown` |
 | **Programs** | `hello`, `note`, `cat`, `ls`, `mandel`, `bounce`, `primes`, `fputest`, `spawner`, `crash`, plus `enoa` (EnoaSoft bundle), built against `libenoa` |
 
@@ -128,6 +128,10 @@ More options (debugging with GDB, custom OVMF paths, toolchain notes) are in
 
 ## Using the system
 
+The initial desktop includes a keyboard-operated **Enoa Terminal** window.
+Use Enter / Ctrl+T to open it and Ctrl+D / Esc at the shell prompt to hide it.
+`desktop`, `terminal` and `console` switch views. See [desktop controls and limits](docs/DESKTOP.md).
+
 ```text
 paulie@devbox /home/paulie > help                     # all commands
 paulie@devbox /home/paulie > ls /bin                  # installed programs
@@ -172,14 +176,14 @@ docs/                architecture, build guide, syscall reference, roadmap
 
 ## Editions and licensing
 
-| | Free | Personal | Business | EnoaSoft |
-|---|:---:|:---:|:---:|:---:|
-| Full operating system | ✓ | ✓ | ✓ | ✓ |
-| "Activate EnoaOS" watermark and upgrade reminder | ✓ | – | – | – |
-| Wallpapers (`wallpaper`) | default only | ✓ | ✓ | ✓ |
-| Commercial use | – | – | ✓ | ✓ |
-| Seats | 1 | 1 | per license | per license (e.g. 10) |
-| EnoaSoft bundle offered by the installer (`bundles`) | – | – | – | ✓ |
+| | Free | Osobni | EnoaSoft |
+|---|:---:|:---:|:---:|
+| Full operating system | ✓ | ✓ | ✓ |
+| "Activate EnoaOS" watermark and upgrade reminder | ✓ | – | – |
+| Wallpapers (`wallpaper`) | default only | ✓ | ✓ |
+| Commercial use | – | – | ✓ |
+| Seats | 1 | 1 | per license (e.g. 10) |
+| EnoaSoft bundle offered by the installer (`bundles`) | – | – | ✓ |
 
 <p align="center">
 <img src="docs/images/free-edition-0.5.png" alt="Free edition with the Activate EnoaOS watermark" width="420">
@@ -199,7 +203,7 @@ make LICENSE_PUBKEY=~/enoasoft-keys/prod/public.key        # official builds
 
 # issuing a key for a customer:
 python3 tools/enoa-license.py issue --key ~/enoasoft-keys/prod/private.pem \
-    --edition business --licensee "ACME s.r.o." --seats 10 --expires 2027-12-31 --out acme.lic
+    --edition personal --licensee "Paulie" --seats 1 --expires 2027-12-31 --out personal.lic
 ```
 
 Builds made without `LICENSE_PUBKEY` use the public **development** key in

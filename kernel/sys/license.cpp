@@ -61,8 +61,7 @@ const uint8_t* signing_key() { return PUBLIC_KEY; }
 const char* edition_name(Edition e) {
     switch (e) {
     case FREE:     return "Free";
-    case PERSONAL: return "Personal";
-    case BUSINESS: return "Business";
+    case PERSONAL: return "Osobni";
     case ENOASOFT: return "EnoaSoft";
     }
     return "?";
@@ -79,7 +78,7 @@ bool parse(const char* text, Info& out) {
         return false;
     }
     uint8_t ed = blob[5];
-    if (ed < PERSONAL || ed > ENOASOFT) { out.problem = "neznama edice"; return false; }
+    if (ed != PERSONAL && ed != ENOASOFT) { out.problem = "neznama edice"; return false; }
     out.seats = (uint16_t)(blob[6] | blob[7] << 8);
     out.issued = rd32(blob + 8);
     out.expires = rd32(blob + 12);

@@ -53,7 +53,7 @@ endif
 
 IMG := $(BUILD)/enoaos.img
 
-.PHONY: all run run-iso debug test test-crypto test-license test-install iso vdi update clean help
+.PHONY: all run run-iso debug test test-crypto test-license test-install test-desktop iso vdi update clean help
 all: $(IMG)
 
 $(BOOT_EFI): $(BOOT_SRC) boot/efi.h common/bootinfo.h
@@ -198,6 +198,12 @@ test-crypto: tests/crypto_test.cpp kernel/lib/ed25519.cpp kernel/lib/ed25519.h
 	clang++ -std=c++20 -O2 -Wall -Wextra -o $(BUILD)/tests/crypto_test tests/crypto_test.cpp kernel/lib/ed25519.cpp
 	$(BUILD)/tests/crypto_test $(BUILD)/tests/vectors.txt
 
+# Host-side desktop rendering tests (no QEMU needed).
+test-desktop: $(FONT_INC)
+	@mkdir -p $(BUILD)/tests
+	$(CXX) -std=c++20 -O2 -Wall -Wextra -I$(BUILD)/gen tests/desktop_test.cpp kernel/drivers/console.cpp -o $(BUILD)/tests/desktop_test
+	$(BUILD)/tests/desktop_test
+
 # license tool round trip with the development key
 test-license:
 	scripts/license-test.sh
@@ -218,6 +224,7 @@ help:
 	@echo "  make test-install  ISO install + update + rollback in QEMU"
 	@echo "  make test-crypto   SHA-512/Ed25519 vectors (needs python3 cryptography)"
 	@echo "  make test-license  license tool round trip"
+	@echo "  make test-desktop  desktop framebuffer bounds, restore and scrolling"
 	@echo "  make clean    remove $(BUILD)/ (resets the disk image)"
 	@echo "Variables: OVMF_CODE OVMF_VARS QEMU QEMUFLAGS FONT_TTF LICENSE_PUBKEY UPDATE_KEY"
 

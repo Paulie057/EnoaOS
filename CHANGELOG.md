@@ -6,6 +6,22 @@ All notable changes to EnoaOS are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+- Initial keyboard-operated desktop with wallpaper, panel and Enoa Terminal;
+  retained output when hidden, `desktop`, `terminal`, `console` and Ctrl+T/Ctrl+D.
+- Host-side desktop framebuffer tests in CI (`make test-desktop`).
+- Czech `licence` alias for `license`.
+
+### Changed
+- Product editions are Free, Osobni and EnoaSoft. Retired ID 2 is rejected;
+  EnoaSoft stays at ID 3 to preserve existing signed licenses.
+
+### Fixed
+- Standard UEFI loader-data allocations avoid firmware bugs handling private
+  memory types during ExitBootServices; loader data remains reserved in PMM.
+- ISO installation test accepts its interleaved command-line arguments.
+- Documented 64-bit EFI and SATA requirements for VirtualBox.
+
 ## [0.6.0] - 2026-12-06
 
 ### Added

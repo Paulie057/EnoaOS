@@ -57,7 +57,10 @@ static void step(const CHAR16* msg) {
 
 static uint64_t alloc_pages(UINTN n) {
     EFI_PHYSICAL_ADDRESS addr = 0;
-    EFI_STATUS st = BS->AllocatePages(AllocateAnyPages, EfiEnoaKernel, n, &addr);
+    // Some EDK2-based firmware indexes private memory types incorrectly during
+    // ExitBootServices. Use the standard loader type and reserve it explicitly
+    // in convert_type so PMM cannot recycle the kernel, stack, tables or initrd.
+    EFI_STATUS st = BS->AllocatePages(AllocateAnyPages, EfiLoaderData, n, &addr);
     if (EFI_ERROR(st)) fail(L"AllocatePages", st);
     memset((void*)addr, 0, n * 4096);
     return addr;
@@ -206,12 +209,12 @@ static void* read_file(const CHAR16* path, UINTN* out_size) {
 
 static uint32_t convert_type(uint32_t t) {
     switch (t) {
-        case EfiLoaderCode: case EfiLoaderData:
+        case EfiLoaderCode:
         case EfiBootServicesCode: case EfiBootServicesData:
         case EfiConventionalMemory: return MEM_USABLE;
         case EfiACPIReclaimMemory:  return MEM_ACPI_RECLAIM;
         case EfiACPIMemoryNVS:      return MEM_ACPI_NVS;
-        case EfiEnoaKernel:         return MEM_KERNEL;
+        case EfiLoaderData: case EfiEnoaKernel: return MEM_KERNEL;
         default:                    return MEM_RESERVED;
     }
 }

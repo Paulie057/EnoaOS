@@ -15,7 +15,8 @@ ap.add_argument("--mem", default="512"); ap.add_argument("--boot-wait", type=flo
 ap.add_argument("--end-wait", type=float, default=2); ap.add_argument("script", nargs="*")
 ap.add_argument("--ovmf-code", default="/usr/share/OVMF/OVMF_CODE_4M.fd")
 ap.add_argument("--ovmf-vars", default="/usr/share/OVMF/OVMF_VARS_4M.fd")
-a = ap.parse_args()
+# OUT may precede options while the keyboard script follows them after --.
+a = ap.parse_intermixed_args()
 sock = "/tmp/qmon-%d.sock" % os.getpid()
 vars_fd = "/tmp/vars-%d.fd" % os.getpid()
 subprocess.run(["cp", a.ovmf_vars, vars_fd], check=True)

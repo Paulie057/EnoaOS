@@ -8,7 +8,7 @@ set -euo pipefail
 T=tools/enoa-license.py
 PRIV=keys/dev/private.pem
 PUB=keys/dev/public.key
-for ed in personal business enoasoft; do
+for ed in personal enoasoft; do
     key=$(python3 $T issue --key $PRIV --edition $ed --licensee "CI $ed" --seats 3 --expires 2099-12-31 2>/dev/null)
     python3 $T verify --pub $PUB "$key" | grep -q "edition  : $ed"
     echo "  ok    $ed"

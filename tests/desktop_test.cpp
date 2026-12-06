@@ -1,0 +1,72 @@
+// SPDX-License-Identifier: LicenseRef-EnoaSoft-Source-Available
+// Copyright (c) 2026 EnoaSoft. All rights reserved.
+// Host-side framebuffer tests: no firmware, hardware or privileged instructions.
+#include <cassert>
+#include <cstdio>
+#include <vector>
+#include "../kernel/drivers/console.h"
+
+static void check_mode(uint32_t w, uint32_t h, uint32_t format) {
+    constexpr uint32_t SENTINEL = 0xDEADBEEF;
+    const uint32_t pitch = w + 8;
+    std::vector<uint32_t> pixels(pitch * h + 32, SENTINEL);
+    enoa::Framebuffer fb{};
+    fb.virt = (uint64_t)(pixels.data() + 16);
+    fb.width = w; fb.height = h; fb.pitch = pitch * 4;
+    fb.bpp = 32; fb.format = format;
+    console::init(fb);
+    console::set_watermark(nullptr, nullptr);
+    console::set_status("EnoaOS Free", "RAM 64 MiB");
+    console::set_desktop(true);
+    bool desktop = w >= 400 && h >= 300;
+    assert(console::desktop_enabled() == desktop);
+    console::write("Enoa Terminal\nhello\n");
+    const auto visible = pixels;
+    console::show_terminal(false);
+    const auto hidden = pixels;
+    console::show_terminal(true);
+    assert(pixels == visible); // restore must retain every glyph and colour
+    console::show_terminal(false);
+    if (desktop) {
+        console::write("output while minimized\n");
+        console::draw_cursor(true);
+        console::draw_cursor(false);
+        assert(pixels == hidden); // background output never paints over the desktop
+    }
+    console::show_terminal(true);
+    const auto before_scroll = pixels;
+    for (int i = 0; i < 180; i++) console::write("scroll test\n");
+    if (desktop) {
+        for (uint32_t y = 0; y < h; y++) {
+            for (uint32_t x = 0; x < w; x++) {
+                if (y < 64 || y >= h - 40 || x < 16 || x >= w - 16)
+                    assert(pixels[16 + y * pitch + x] == before_scroll[16 + y * pitch + x]);
+            }
+        }
+    }
+    console::set_watermark("Aktivujte EnoaOS", "Edice Free");
+    console::set_wallpaper(0x14213D, 0x05070D);
+    console::clear();
+    console::set_desktop(false);
+    console::write("fallback console\n");
+    // Clip untrusted drawing coordinates and sizes without integer wraparound.
+    console::fill_rect(w - 1, h - 1, 0xFFFFFFFF, 0xFFFFFFFF, 0x123456);
+    console::fill_rect(0xFFFFFFFF, 0xFFFFFFFF, 80, 80, 0);
+    for (uint32_t y = 0; y < h; y++)
+        for (uint32_t x = w; x < pitch; x++) assert(pixels[16 + y * pitch + x] == SENTINEL);
+    for (int i = 0; i < 16; i++) {
+        assert(pixels[i] == SENTINEL);
+        assert(pixels[16 + pitch * h + i] == SENTINEL);
+    }
+}
+
+int main() {
+    for (auto format : {enoa::FB_BGRX, enoa::FB_RGBX}) {
+        check_mode(1280, 800, format);
+        check_mode(1024, 768, format);
+        check_mode(800, 600, format);
+        check_mode(400, 300, format);
+        check_mode(320, 200, format); // small displays fall back to the console
+    }
+    std::puts("PASS: desktop restore, hidden output, scroll clipping, framebuffer bounds, RGB/BGR");
+}

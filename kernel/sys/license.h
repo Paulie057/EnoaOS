@@ -7,7 +7,8 @@
 // Format and tooling: tools/enoa-license.py, docs/LICENSING.md.
 namespace license {
 
-enum Edition : uint8_t { FREE = 0, PERSONAL = 1, BUSINESS = 2, ENOASOFT = 3 };
+// Value 2 is retired; keep EnoaSoft at 3 so existing signed keys remain valid.
+enum Edition : uint8_t { FREE = 0, PERSONAL = 1, ENOASOFT = 3 };
 
 struct Info {
     Edition  edition;          // effective edition (FREE if no valid license)
@@ -35,6 +36,6 @@ const uint8_t* signing_key();                     // EnoaSoft Ed25519 public key
 // edition features
 inline bool watermark()       { return current().edition == FREE; }
 inline bool custom_wallpaper(){ return current().edition != FREE; }
-inline bool commercial_use()  { return current().edition >= BUSINESS; }
+inline bool commercial_use()  { return current().edition == ENOASOFT; }
 inline bool enoasoft_bundle() { return current().edition == ENOASOFT; }
 }

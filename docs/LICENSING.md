@@ -7,16 +7,16 @@
 
 ## Editions
 
-| | Free | Personal | Business | EnoaSoft |
-|---|:---:|:---:|:---:|:---:|
-| Full operating system and developer tools | ✓ | ✓ | ✓ | ✓ |
-| Watermark "Activate EnoaOS" (bottom-right) | ✓ | – | – | – |
-| Periodic upgrade reminder | ✓ | – | – | – |
-| Custom desktop wallpaper | – | ✓ | ✓ | ✓ |
-| Commercial use | – | – | ✓ | ✓ |
-| Seats per license | 1 | 1 | per contract | per contract (e.g. 10) |
-| Central seat management | – | – | ✓ | ✓ |
-| Enoa Engine + bundled apps offered by the installer | – | – | – | ✓ |
+| | Free | Osobni | EnoaSoft |
+|---|:---:|:---:|:---:|
+| Full operating system and developer tools | ✓ | ✓ | ✓ |
+| Watermark "Activate EnoaOS" (bottom-right) | ✓ | – | – |
+| Periodic upgrade reminder | ✓ | – | – |
+| Custom desktop wallpaper | – | ✓ | ✓ |
+| Commercial use | – | – | ✓ |
+| Seats per license | 1 | 1 | per contract (e.g. 10) |
+| Central seat management | – | – | ✓ |
+| Enoa Engine + bundled apps offered by the installer | – | – | ✓ |
 
 Every installation creates local user accounts during setup; accounts are
 not tied to EnoaSoft and need no internet connection. Only the license is
@@ -28,7 +28,7 @@ checked.
 payload (56 bytes, little endian)
    0  "ENL1"     magic
    4  u8         version = 1
-   5  u8         edition   1 Personal, 2 Business, 3 EnoaSoft
+   5  u8         edition   1 Osobni, 2 reserved (retired), 3 EnoaSoft
    6  u16        seats
    8  u32        issued    unix time
   12  u32        expires   unix time, 0 = never
@@ -64,7 +64,7 @@ key = "ENOA-" + base32(payload || signature) in groups of 6
 | upgrade reminder | login in `kernel/shell.cpp` |
 | edition in the status bar and for programs | `statusd` in `kernel/main.cpp`, syscall `LICENSE_INFO` |
 
-## Activation (Business and EnoaSoft editions)
+## Activation (EnoaSoft edition, planned)
 
 Seat limits cannot be enforced offline, so multi-seat editions activate:
 

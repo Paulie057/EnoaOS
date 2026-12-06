@@ -36,6 +36,9 @@ jobs:
       - name: Boot smoke test (QEMU + OVMF)
         run: make test
 
+      - name: Desktop framebuffer tests
+        run: make test-desktop
+
       - name: Install from ISO, update, rollback (QEMU, like VirtualBox)
         run: make test-install
 

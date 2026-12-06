@@ -24,6 +24,8 @@ licensing and tooling. Milestones are ordered by dependency.
 - `net`, `ping`, `ifconfig`-like commands; socket syscalls for programs.
 
 ### 0.8 Desktop, first steps
+- Initial keyboard-operated desktop and one retained terminal window are implemented;
+  see [DESKTOP.md](DESKTOP.md) for controls and current limits.
 - PS/2 and USB-tablet mouse, double-buffered compositor on the framebuffer.
 - Windows with title bars, focus and dragging; desktop with wallpaper and the
   license watermark; a panel with clock and edition.

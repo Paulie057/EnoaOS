@@ -26,6 +26,14 @@ void repaint();
 // (used for the "Activate EnoaOS" watermark). nullptr lines = no watermark.
 void set_watermark(const char* line1, const char* line2);
 
+// First desktop: one retained terminal window, wallpaper and a keyboard panel.
+// Call layout mutations with interrupts disabled, like other console drawing.
+// Switching between desktop and full-screen console clears the terminal.
+void set_desktop(bool enabled);
+bool desktop_enabled();
+void show_terminal(bool visible);
+bool terminal_visible();
+
 // raw pixel access (programs, future GUI)
 void fill_rect(uint32_t x, uint32_t y, uint32_t w, uint32_t h, uint32_t rgb);
 uint32_t width();

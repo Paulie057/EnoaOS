@@ -17,7 +17,7 @@ Key format (base32, RFC 4648, grouped as ENOA-XXXXXX-...):
   payload (56 bytes, little endian)
     0  "ENL1"            magic
     4  u8  version = 1
-    5  u8  edition       1 personal, 2 business, 3 enoasoft
+    5  u8  edition       1 personal (Osobni), 2 retired, 3 enoasoft
     6  u16 seats
     8  u32 issued        unix time
    12  u32 expires       unix time, 0 = never
@@ -34,7 +34,7 @@ try:
 except ImportError:
     sys.exit("needs the 'cryptography' package:  pip install cryptography")
 
-EDITIONS = {"personal": 1, "business": 2, "enoasoft": 3}
+EDITIONS = {"personal": 1, "enoasoft": 3}
 NAMES = {v: k for k, v in EDITIONS.items()}
 PAYLOAD = struct.Struct("<4sBBHIIQ32s")
 assert PAYLOAD.size == 56

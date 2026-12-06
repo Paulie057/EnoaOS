@@ -24,6 +24,15 @@ uint32_t  cx, cy = 1;        // cursor (row 0 = status bar)
 uint32_t  fg = color::WHITE;
 uint32_t  wall_top = color::BG, wall_bottom = color::BG;
 bool      ready = false;
+bool      desktop = false, visible = true;
+uint32_t  view_x, view_y;   // terminal text origin; row 0 is reserved
+uint32_t  win_x, win_y, win_w, win_h;
+char status_left[240], status_right[240];
+constexpr uint32_t PANEL_H = 40, TITLE_H = 32, TERM_BG = 0x101722;
+
+void paint_desktop();
+void paint_status();
+void paint_terminal();
 
 const char* wm[2];           // watermark lines
 uint32_t  wm_x[2], wm_y[2];  // pixel positions
@@ -52,16 +61,18 @@ inline uint32_t bg_at(uint32_t y) {
 inline volatile uint32_t* line_ptr(uint32_t y) { return (volatile uint32_t*)(fb + y * fb_pitch); }
 
 void render_cell(uint32_t col, uint32_t row) {
+    if (desktop && !visible) return;
     const Cell& cell = grid[row][col];
     uint8_t ch = (uint8_t)cell.c < 128 ? (uint8_t)cell.c : '?';
     const uint8_t* g = FONT[ch];
     uint32_t pf = px(cell.fg);
     for (uint32_t y = 0; y < CH; y++) {
-        uint32_t py = row * CH + y;
-        uint32_t pb = px(bg_at(py));
-        auto* line = line_ptr(py) + col * CW;
+        uint32_t py = view_y + row * CH + y;
+        if (py >= fb_h || view_x + col * CW >= fb_w) break;
+        uint32_t pb = px(desktop ? TERM_BG : bg_at(py));
+        auto* line = line_ptr(py) + view_x + col * CW;
         uint8_t bits = g[y];
-        for (uint32_t x = 0; x < CW; x++) line[x] = (bits & (0x80 >> x)) ? pf : pb;
+        for (uint32_t x = 0; x < CW && view_x + col * CW + x < fb_w; x++) line[x] = (bits & (0x80 >> x)) ? pf : pb;
     }
 }
 
@@ -93,27 +104,21 @@ void blend_watermark(uint32_t rx, uint32_t ry, uint32_t rw, uint32_t rh) {
 
 void draw_cell(uint32_t col, uint32_t row) {
     render_cell(col, row);
-    if (row >= wm_row0) blend_watermark(col * CW, row * CH, CW, CH);
+    if (!desktop && row >= wm_row0) blend_watermark(col * CW, row * CH, CW, CH);
 }
 
 void redraw_rows(uint32_t from, uint32_t to) {   // [from, to)
     for (uint32_t r = from; r < to; r++)
         for (uint32_t c = 0; c < ncols; c++) render_cell(c, r);
-    blend_watermark(0, from * CH, fb_w, (to - from) * CH);
+    if (!desktop) blend_watermark(0, from * CH, fb_w, (to - from) * CH);
 }
 
 void scroll() {
-    // pixels: move rows 2..n-1 up to 1..n-2 (status bar stays)
-    uint8_t* dst = fb + 1 * CH * fb_pitch;
-    uint8_t* src = fb + 2 * CH * fb_pitch;
-    size_t qwords = (size_t)(nrows - 2) * CH * fb_pitch / 8;
-    asm volatile("rep movsq" : "+D"(dst), "+S"(src), "+c"(qwords) :: "memory");
+    if (nrows < 2) return;
     memmove(&grid[1][0], &grid[2][0], sizeof(Cell) * MAX_COLS * (nrows - 2));
     for (uint32_t c = 0; c < ncols; c++) grid[nrows - 1][c] = Cell{' ', fg};
-    // with a gradient every row changed its background; otherwise only the
-    // watermark area (moved up by one row) and the new last row need work
-    if (wall_top != wall_bottom) redraw_rows(1, nrows);
-    else redraw_rows(wm[0] || wm[1] ? (wm_row0 > 1 ? wm_row0 - 1 : 1) : nrows - 1, nrows);
+    // Redraw only the terminal viewport: never move desktop or panel pixels.
+    redraw_rows(1, nrows);
 }
 
 void newline() {
@@ -123,7 +128,8 @@ void newline() {
 
 void layout_watermark() {
     wm_row0 = nrows;
-    uint32_t y = fb_h - 24 - 2 * CH - 4;
+    uint32_t reserve = desktop ? PANEL_H + 16 : 24;
+    uint32_t y = fb_h > reserve + 2 * CH + 4 ? fb_h - reserve - 2 * CH - 4 : 0;
     for (int l = 0; l < 2; l++) {
         if (!wm[l]) continue;
         uint32_t w = (uint32_t)strlen(wm[l]) * CW;
@@ -134,6 +140,98 @@ void layout_watermark() {
     }
 }
 
+// All desktop labels use the same built-in bitmap font as the terminal.
+void text(uint32_t x, uint32_t y, const char* s, uint32_t color, uint32_t bg) {
+    for (; *s && x + CW <= fb_w; s++, x += CW) {
+        const uint8_t* glyph = FONT[(uint8_t)*s & 127];
+        for (uint32_t dy = 0; dy < CH && y + dy < fb_h; dy++) {
+            auto* line = line_ptr(y + dy) + x;
+            for (uint32_t dx = 0; dx < CW; dx++)
+                line[dx] = px(glyph[dy] & (0x80 >> dx) ? color : bg);
+        }
+    }
+}
+
+void layout() {
+    view_x = view_y = 0;
+    uint32_t w = fb_w, h = fb_h;
+    if (desktop) {
+        uint32_t margin = fb_w >= 800 ? 64 : 16;
+        win_x = margin; win_y = 64;
+        win_w = ((fb_w - margin * 2 - 16) / CW) * CW + 16;
+        win_h = ((fb_h - win_y - PANEL_H - 72 - TITLE_H - 16) / CH) * CH + TITLE_H + 16;
+        view_x = win_x + 8;
+        view_y = win_y + TITLE_H + 8 - CH; // text begins at row 1
+        w = win_w - 16;
+        h = win_h - TITLE_H - 16 + CH;
+    }
+    ncols = w / CW; nrows = h / CH;
+    if (ncols > MAX_COLS) ncols = MAX_COLS;
+    if (nrows > MAX_ROWS) nrows = MAX_ROWS;
+    // Supported GOP modes always fit, but tiny framebuffers still need a grid.
+    if (!ncols) ncols = 1;
+    if (nrows < 2) nrows = 2;
+    layout_watermark();
+}
+
+void paint_status() {
+    if (!ready) return;
+    if (desktop) {
+        console::fill_rect(0, 0, fb_w, 32, 0x0B1019);
+        text(16, 8, status_left, 0xE6EDF7, 0x0B1019);
+        uint32_t len = (uint32_t)strlen(status_right);
+        uint32_t x = fb_w > len * CW + 16 ? fb_w - len * CW - 16 : 0;
+        // On narrow displays prefer the system title to overlapping labels.
+        if (x >= strlen(status_left) * CW + 32)
+            text(x, 8, status_right, 0x8FA6C4, 0x0B1019);
+        return;
+    }
+    console::fill_rect(0, 0, fb_w, CH, 0x2A2F3A);
+    text(CW, 0, status_left, 0xFFD866, 0x2A2F3A);
+    uint32_t len = (uint32_t)strlen(status_right);
+    text(fb_w > len * CW + CW ? fb_w - len * CW - CW : 0, 0,
+         status_right, 0xC8CCD4, 0x2A2F3A);
+}
+
+void paint_terminal() {
+    if (!visible) return;
+    console::fill_rect(win_x + 6, win_y + 6, win_w, win_h, 0x070A10);
+    console::fill_rect(win_x, win_y, win_w, win_h, 0x35475F);
+    console::fill_rect(win_x + 1, win_y + 1, win_w - 2, win_h - 2, TERM_BG);
+    console::fill_rect(win_x + 1, win_y + 1, win_w - 2, TITLE_H - 1, 0x20324A);
+    text(win_x + 12, win_y + 8, "Enoa Terminal", 0xE6EDF7, 0x20324A);
+    if (win_w >= 560)
+        text(win_x + win_w - 232, win_y + 8, "Ctrl+D: plocha", 0x9EB3CF, 0x20324A);
+    redraw_rows(1, nrows);
+}
+
+void paint_desktop() {
+    for (uint32_t y = 0; y < fb_h; y++) {
+        uint32_t p = px(bg_at(y));
+        auto* line = line_ptr(y);
+        for (uint32_t x = 0; x < fb_w; x++) line[x] = p;
+    }
+    // The launcher remains visible with the terminal minimized.
+    console::fill_rect(32, 64, 48, 40, 0x20324A);
+    text(40, 76, ">_", 0x7CCBFF, 0x20324A);
+    text(24, 116, "Terminal", 0xD4DEEC, bg_at(116));
+    if (!visible) {
+        text(32, 164, "Vitej v EnoaOS", 0xE6EDF7, bg_at(164));
+        text(32, 188, "Enter / Ctrl+T: otevrit terminal", 0x9EB3CF, bg_at(188));
+    }
+    // Keep the license notice on the desktop, outside the terminal contents.
+    blend_watermark(0, 0, fb_w, fb_h);
+    paint_terminal();
+    uint32_t py = fb_h - PANEL_H;
+    console::fill_rect(0, py, fb_w, PANEL_H, 0x0B1019);
+    console::fill_rect(12, py + 7, 88, 26, 0x294D70);
+    text(24, py + 12, "EnoaOS", 0xFFFFFF, 0x294D70);
+    text(120, py + 12, visible ? "[ Terminal ]" : "  Terminal  ", 0x7CCBFF, 0x0B1019);
+    if (fb_w >= 800)
+        text(288, py + 12, "Ctrl+T terminal  |  Ctrl+D plocha  |  console: cela obrazovka", 0x8FA6C4, 0x0B1019);
+    paint_status();
+}
+
 } // namespace
 
 namespace console {
@@ -141,10 +239,8 @@ namespace console {
 void init(const enoa::Framebuffer& f) {
     fb = (uint8_t*)f.virt; fb_w = f.width; fb_h = f.height; fb_pitch = f.pitch;
     rgbx = f.format == enoa::FB_RGBX;
-    ncols = fb_w / CW; nrows = fb_h / CH;
-    if (ncols > MAX_COLS) ncols = MAX_COLS;
-    if (nrows > MAX_ROWS) nrows = MAX_ROWS;
-    wm_row0 = nrows;
+    desktop = false; visible = true;
+    layout();
     ready = true;
     clear();
 }
@@ -155,42 +251,52 @@ uint32_t width()  { return fb_w; }
 uint32_t height() { return fb_h; }
 
 void fill_rect(uint32_t x, uint32_t y, uint32_t w, uint32_t h, uint32_t rgb) {
+    if (x >= fb_w || y >= fb_h) return;
+    if (w > fb_w - x) w = fb_w - x;
+    if (h > fb_h - y) h = fb_h - y;
     uint32_t p = px(rgb);
-    for (uint32_t yy = y; yy < y + h && yy < fb_h; yy++) {
+    for (uint32_t yy = y; yy < y + h; yy++) {
         auto* line = line_ptr(yy);
-        for (uint32_t xx = x; xx < x + w && xx < fb_w; xx++) line[xx] = p;
+        for (uint32_t xx = x; xx < x + w; xx++) line[xx] = p;
     }
 }
 
 void clear() {
     if (!ready) return;
-    for (uint32_t r = 1; r < nrows; r++)
-        for (uint32_t c = 0; c < ncols; c++) grid[r][c] = Cell{' ', fg};
+    for (uint32_t r = 0; r < MAX_ROWS; r++)
+        for (uint32_t c = 0; c < MAX_COLS; c++) grid[r][c] = Cell{' ', fg};
+    cx = 0; cy = 1;
+    repaint();
+}
+
+void repaint() {
+    if (!ready) return;
+    if (desktop) { paint_desktop(); return; }
     for (uint32_t y = CH; y < fb_h; y++) {
         uint32_t p = px(bg_at(y));
         auto* line = line_ptr(y);
         for (uint32_t x = 0; x < fb_w; x++) line[x] = p;
     }
-    blend_watermark(0, 0, fb_w, fb_h);
-    cx = 0; cy = 1;
+    redraw_rows(1, nrows);
+    paint_status();
 }
 
-void repaint() {
-    if (!ready) return;
-    for (uint32_t y = nrows * CH; y < fb_h; y++) {          // bottom strip below the last row
-        uint32_t p = px(bg_at(y));
-        auto* line = line_ptr(y);
-        for (uint32_t x = 0; x < fb_w; x++) line[x] = p;
-    }
-    for (uint32_t r = 1; r < nrows; r++) {
-        for (uint32_t c = 0; c < ncols; c++) render_cell(c, r);
-        for (uint32_t y = r * CH; y < (r + 1) * CH; y++) {    // right strip beyond the last column
-            uint32_t p = px(bg_at(y));
-            auto* line = line_ptr(y);
-            for (uint32_t x = ncols * CW; x < fb_w; x++) line[x] = p;
-        }
-    }
-    blend_watermark(0, 0, fb_w, fb_h);
+void set_desktop(bool enabled) {
+    // The desktop requires enough room for the title, panel and two text rows.
+    enabled = enabled && fb_w >= 400 && fb_h >= 300;
+    if (desktop == enabled) { show_terminal(true); return; }
+    desktop = enabled; visible = true;
+    layout();
+    clear();
+}
+
+bool desktop_enabled() { return desktop; }
+bool terminal_visible() { return !desktop || visible; }
+
+void show_terminal(bool show) {
+    if (!desktop || visible == show) return;
+    visible = show;
+    repaint(); // retained grid: hiding never destroys terminal output
 }
 
 void set_wallpaper(uint32_t top, uint32_t bottom) {
@@ -202,6 +308,7 @@ void set_watermark(const char* l1, const char* l2) {
     wm[0] = l1; wm[1] = l2;
     uint32_t old = wm_row0;
     layout_watermark();
+    if (desktop) { repaint(); return; }
     if (!ready) return;
     uint32_t from = old < wm_row0 ? old : wm_row0;
     if (from < 1) from = 1;
@@ -212,25 +319,19 @@ void set_fg(uint32_t rgb) { fg = rgb; }
 
 void set_status(const char* left, const char* right) {
     if (!ready) return;
-    constexpr uint32_t SB_BG = 0x2A2F3A, SB_FG = 0xFFD866;
-    fill_rect(0, 0, fb_w, CH, SB_BG);
-    auto glyph = [](uint32_t col, char c, uint32_t f, uint32_t b) {
-        const uint8_t* g = FONT[(uint8_t)c & 127];
-        for (uint32_t y = 0; y < CH; y++) {
-            auto* line = line_ptr(y) + col * CW;
-            for (uint32_t x = 0; x < CW; x++) line[x] = px((g[y] & (0x80 >> x)) ? f : b);
-        }
-    };
-    uint32_t c = 1;
-    for (const char* s = left; *s && c < ncols; s++) glyph(c++, *s, SB_FG, SB_BG);
-    uint32_t rl = (uint32_t)strlen(right);
-    c = ncols > rl + 1 ? ncols - rl - 1 : 0;
-    for (const char* s = right; *s && c < ncols; s++) glyph(c++, *s, 0xC8CCD4, SB_BG);
+    size_t i = 0;
+    for (; left[i] && i + 1 < sizeof(status_left); i++) status_left[i] = left[i];
+    status_left[i] = 0;
+    i = 0;
+    for (; right[i] && i + 1 < sizeof(status_right); i++) status_right[i] = right[i];
+    status_right[i] = 0;
+    paint_status();
 }
 
 void draw_cursor(bool on) {
     if (!ready) return;
-    if (on) fill_rect(cx * CW, cy * CH + CH - 3, CW, 2, fg);
+    if (desktop && !visible) return;
+    if (on) fill_rect(view_x + cx * CW, view_y + cy * CH + CH - 3, CW, 2, fg);
     else draw_cell(cx, cy);
 }
 

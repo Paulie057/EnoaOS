@@ -67,6 +67,7 @@ log is written to that file.
 | Symptom | Fix |
 |---|---|
 | "No bootable medium" / EFI shell | Enable EFI in System → Motherboard; make sure the ISO is attached |
+| EFI is enabled but the ISO says `Not Found` | Select **Other/Unknown (64-bit)**, not the 32-bit **Other/Unknown**. EnoaOS ships `BOOTX64.EFI`, which requires 64-bit firmware. Attach the disk and ISO to SATA (AHCI). |
 | `install`: no SATA disk found | The hard disk must be on the **SATA** controller, not IDE or NVMe |
 | Panic "IOAPIC nenalezen" | Enable I/O APIC |
 | Very small text or wrong resolution | Use VMSVGA; EnoaOS picks the largest mode up to 1280×800 |

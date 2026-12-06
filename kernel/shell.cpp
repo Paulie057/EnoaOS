@@ -19,6 +19,7 @@
 #include "drivers/keyboard.h"
 #include "lib/print.h"
 #include "lib/string.h"
+#include "lib/sync.h"
 #include "mm/heap.h"
 #include "mm/pmm.h"
 #include "mm/vmm.h"
@@ -56,12 +57,22 @@ bool resolve(const char* arg, char* out) {
     return true;
 }
 
-int read_line(char* buf, int max, bool secret = false) {
+int read_line(char* buf, int max, bool secret = false, bool desktop_controls = false) {
     int len = 0;
     for (;;) {
         console::draw_cursor(true);
         char c = keyboard::getchar();
         console::draw_cursor(false);
+        if (desktop_controls && console::desktop_enabled()) {
+            IrqGuard g;
+            if (c == 4 || c == 27) { console::show_terminal(false); continue; } // Ctrl+D / Esc
+            if (c == 20) { console::show_terminal(true); continue; }          // Ctrl+T
+            // Typing on the desktop focuses the terminal and keeps the key.
+            if (!console::terminal_visible()) {
+                console::show_terminal(true);
+                if (c == '\n') continue;
+            }
+        }
         if (c == '\n') { kprintf("\n"); buf[len] = 0; return len; }
         if (c == '\b') { if (len) { len--; kprintf("\b"); } continue; }
         if (c == 3)  { kprintf("^C\n"); buf[0] = 0; return 0; }                              // Ctrl+C
@@ -530,8 +541,7 @@ void cmd_license(const char* arg) {
     if (!strcmp(sub, "editions")) {
         kprintf("  %-10s %-8s %-8s %-10s %s\n", "edice", "vodoznak", "tapety", "komercne", "balik EnoaSoft");
         kprintf("  %-10s %-8s %-8s %-10s %s\n", "Free", "ano", "ne", "ne", "ne");
-        kprintf("  %-10s %-8s %-8s %-10s %s\n", "Personal", "ne", "ano", "ne", "ne");
-        kprintf("  %-10s %-8s %-8s %-10s %s\n", "Business", "ne", "ano", "ano", "ne");
+        kprintf("  %-10s %-8s %-8s %-10s %s\n", "Osobni", "ne", "ano", "ne", "ne");
         kprintf("  %-10s %-8s %-8s %-10s %s\n", "EnoaSoft", "ne", "ano", "ano", "ano");
         return;
     }
@@ -548,14 +558,14 @@ void cmd_wallpaper(const char* arg) {
         }
         kreset_color();
         if (!license::custom_wallpaper())
-            kprintf("  Vlastni tapeta vyzaduje edici Personal nebo vyssi (prikaz license).\n");
+            kprintf("  Vlastni tapeta vyzaduje edici Osobni nebo vyssi (prikaz license).\n");
         else kprintf("  pouziti: wallpaper JMENO\n");
         return;
     }
     int e = appearance::set_theme(arg);
     if (e == vfs::E_PERM) {
         kset_color(color::ORANGE);
-        kprintf("  Tapetu lze zmenit od edice Personal. Aktivuj licenci: license activate KLIC\n");
+        kprintf("  Tapetu lze zmenit od edice Osobni. Aktivuj licenci: license activate KLIC\n");
         kreset_color();
     } else if (e == vfs::E_NOENT) err("  neznama tapeta: %s (seznam: wallpaper)\n", arg);
     else if (e) report(e, "wallpaper", arg);
@@ -683,6 +693,9 @@ void cmd_update(const char* arg) {
 struct Cmd { const char* name; void (*fn)(const char*); const char* desc; };
 const Cmd CMDS[] = {
     {"help",     cmd_help,     "tento seznam"},
+    {"desktop",  [](const char*) { IrqGuard g; console::set_desktop(true); console::show_terminal(false); }, "plocha (Enter / Ctrl+T otevre terminal)"},
+    {"terminal", [](const char*) { IrqGuard g; console::set_desktop(true); }, "Enoa Terminal v okne"},
+    {"console",  [](const char*) { IrqGuard g; console::set_desktop(false); }, "konzole pres celou obrazovku"},
     {"about",    cmd_about,    "informace o systemu"},
     {"ls",       cmd_ls,       "obsah adresare"},
     {"cd",       cmd_cd,       "zmen adresar"},
@@ -698,8 +711,9 @@ const Cmd CMDS[] = {
     {"useradd",  cmd_useradd,  "novy ucet (admin)"},
     {"passwd",   cmd_passwd,   "zmen heslo"},
     {"logout",   [](const char*) { logout_requested = true; }, "odhlasit"},
+    {"licence",  cmd_license,  "cesky alias prikazu license"},
     {"license",  cmd_license,  "licence EnoaOS (activate, remove, editions)"},
-    {"wallpaper",cmd_wallpaper,"tapeta plochy (od edice Personal)"},
+    {"wallpaper",cmd_wallpaper,"tapeta plochy (od edice Osobni)"},
     {"bundles",  cmd_bundles,  "baliky aplikaci (bundles install JMENO)"},
     {"install",  cmd_install,  "instalace z ISO na disk (live rezim)"},
     {"update",   cmd_update,   "aktualizace systemu (status, apply, rollback)"},
@@ -804,7 +818,7 @@ bool login_prompt() {
     kset_color(color::GREEN); kprintf("\nAhoj %s!", u.name); kreset_color();
     if (license::current().edition == license::FREE) {
         kset_color(color::ORANGE);
-        kprintf("\nPouzivas EnoaOS Free. Licence Personal odemkne tapety a odstrani vodoznak - prikaz license.");
+        kprintf("\nPouzivas EnoaOS Free. Licence Osobni odemkne tapety a odstrani vodoznak - prikaz license.");
         kreset_color();
     }
     return true;
@@ -818,6 +832,10 @@ void session();
 
 void run(const enoa::BootInfo* bi) {
     boot = bi;
+    {
+        IrqGuard g;
+        console::set_desktop(true);
+    }
     if (sys_info::live()) {
         static users::User live{"live", true, "/"};
         for (;;) {
@@ -843,22 +861,35 @@ void run(const enoa::BootInfo* bi) {
         }
         session();
         users::logout();
+        {
+            IrqGuard g;
+            console::set_desktop(true);
+            console::show_terminal(true);
+            console::clear();
+        }
         kprintf("\nOdhlaseno.\n");
     }
 }
 
 void session() {
     logout_requested = false;
+    kprintf("\nEnoa Terminal - vlastni prikazovy radek EnoaOS\n");
     kprintf("\nNapis ");
     kset_color(color::CYAN); kprintf("help"); kreset_color();
     kprintf(" pro prikazy, ");
     kset_color(color::CYAN); kprintf("ls /bin"); kreset_color();
     kprintf(" pro programy.\n\n");
 
+    if (console::desktop_enabled()) {
+        kprintf("Ctrl+D / Esc: plocha, Ctrl+T: terminal, console: cela obrazovka.\n\n");
+        // Keep installer instructions visible; installed sessions start on the desktop.
+        if (!sys_info::live()) { IrqGuard g; console::show_terminal(false); }
+    }
+
     char line[LINE_MAX];
     for (;;) {
         prompt();
-        if (!read_line(line, LINE_MAX) || !line[0]) continue;
+        if (!read_line(line, LINE_MAX, false, true) || !line[0]) continue;
         memcpy(history, line, LINE_MAX);
         const char* arg = split(line);
         bool found = false;

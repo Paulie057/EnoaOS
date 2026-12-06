@@ -42,7 +42,7 @@ struct DirEntry {
 };
 
 struct LicenseInfo {
-    uint32_t edition;          // 0 Free, 1 Personal, 2 Business, 3 EnoaSoft
+    uint32_t edition;          // 0 Free, 1 Osobni, 2 retired, 3 EnoaSoft
     uint32_t seats;
     uint64_t expires;          // unix time, 0 = never
     char     licensee[32];

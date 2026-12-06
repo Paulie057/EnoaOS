@@ -30,7 +30,7 @@ Vlastní UEFI bootloader · vlastní x86-64 kernel v C++20 · vlastní ovladače
 
 EnoaOS má být operační systém EnoaSoft pro vývojáře webů, her a mobilních
 aplikací: vlastní kernel, uživatelské účty zakládané při instalaci, licence
-Free / Osobní / Firemní / EnoaSoft a integrace nástrojů EnoaSoft jako je
+Free / Osobní / EnoaSoft a integrace nástrojů EnoaSoft jako je
 **Enoa Engine**.
 
 Dnes je to raná, ale skutečná verze: bootuje na UEFI počítačích, spravuje
@@ -49,7 +49,7 @@ programy a má lokální uživatelské účty.
 | **Úložiště** | PCI, AHCI SATA, GPT/MBR, FAT32 **čtení i zápis** s dlouhými názvy, VFS |
 | **Systém** | hodiny reálného času, SHA-256/512, účty v `/etc/passwd` (solené hashe), průvodce prvním spuštěním, přihlášení |
 | **Instalace a aktualizace** | instalační/live ISO, systém z RAM disku, GPT + FAT32, čistá instalace nebo upgrade se zachováním dat, podepsané balíky `.enu` se zálohou a návratem |
-| **Licence** | klíče podepsané Ed25519 ověřované offline, edice Free / Personal / Business / EnoaSoft, vodoznak, tapety a balíky podle edice, nástroj na vydávání klíčů |
+| **Licence** | klíče podepsané Ed25519 ověřované offline, edice Free / Osobni / EnoaSoft, vodoznak, tapety a balíky podle edice, nástroj na vydávání klíčů |
 
 ## VirtualBox
 
@@ -81,13 +81,13 @@ vypni Secure Boot a bootuj v UEFI režimu.
 
 ## Edice
 
-| | Free | Osobní | Firemní | EnoaSoft |
-|---|:---:|:---:|:---:|:---:|
-| Celý systém | ✓ | ✓ | ✓ | ✓ |
-| Watermark „Aktivujte EnoaOS“ a výzvy k upgradu | ✓ | – | – | – |
-| Vlastní tapeta | – | ✓ | ✓ | ✓ |
-| Počet míst | 1 | 1 | dle smlouvy | např. 10 |
-| Enoa Engine a předinstalované aplikace v instalátoru | – | – | – | ✓ |
+| | Free | Osobní | EnoaSoft |
+|---|:---:|:---:|:---:|
+| Celý systém | ✓ | ✓ | ✓ |
+| Watermark „Aktivujte EnoaOS“ a výzvy k upgradu | ✓ | – | – |
+| Vlastní tapeta | – | ✓ | ✓ |
+| Počet míst | 1 | 1 | např. 10 |
+| Enoa Engine a předinstalované aplikace v instalátoru | – | – | ✓ |
 
 Klíč se aktivuje v průvodci nebo příkazem `license activate KLÍČ` (případně cestou k souboru `.lic`).
 Vydávání klíčů: `tools/enoa-license.py` (viz anglické README a [docs/LICENSING.md](docs/LICENSING.md)).
