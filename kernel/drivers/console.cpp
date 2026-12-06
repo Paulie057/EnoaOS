@@ -33,6 +33,7 @@ char settings_layout[32], settings_wallpaper[32], settings_edition[32];
 char login_name[32], auth_message[128];
 unsigned password_chars;
 bool password_field;
+uint32_t backdrop_scale_x, backdrop_scale_y;
 uint32_t  view_x, view_y;   // terminal text origin; row 0 is reserved
 uint32_t  win_x, win_y, win_w, win_h;
 char status_left[240], status_right[240];
@@ -164,11 +165,10 @@ void text(uint32_t x, uint32_t y, const char* s, uint32_t color, uint32_t bg) {
 }
 
 
-uint32_t desktop_pixel(uint32_t x, uint32_t y) {
+uint32_t desktop_pixel(uint32_t x, uint32_t y, uint32_t base) {
     // Integer-only aurora ribbons: no FPU, external texture or GPU dependency.
-    uint32_t base = mix(wall_top, wall_bottom, y, fb_h > 1 ? fb_h - 1 : 1);
-    int nx = (int)((uint64_t)x * 1024 / (fb_w ? fb_w : 1));
-    int ny = (int)((uint64_t)y * 768 / (fb_h ? fb_h : 1));
+    int nx = (int)((uint64_t)x * backdrop_scale_x >> 10);
+    int ny = (int)((uint64_t)y * backdrop_scale_y >> 10);
     int ribbon = nx + ny - 820;
     if (ribbon < 0) ribbon = -ribbon;
     if (ribbon < 240) base = mix(base, 0x304C82, (240 - ribbon) * 112 / 240, 255);
@@ -344,7 +344,8 @@ void paint_auth() {
 void paint_desktop() {
     for (uint32_t y = 0; y < fb_h; y++) {
         auto* line = line_ptr(y);
-        for (uint32_t x = 0; x < fb_w; x++) line[x] = px(desktop_pixel(x, y));
+        uint32_t base = bg_at(y);
+        for (uint32_t x = 0; x < fb_w; x++) line[x] = px(desktop_pixel(x, y, base));
     }
     if (active_overlay == console::Overlay::Login || active_overlay == console::Overlay::Update) {
         paint_auth();
@@ -380,6 +381,8 @@ namespace console {
 void init(const enoa::Framebuffer& f) {
     fb = (uint8_t*)f.virt; fb_w = f.width; fb_h = f.height; fb_pitch = f.pitch;
     rgbx = f.format == enoa::FB_RGBX;
+    backdrop_scale_x = (1024u << 10) / (fb_w ? fb_w : 1);
+    backdrop_scale_y = (768u << 10) / (fb_h ? fb_h : 1);
     desktop = false; visible = true;
     active_overlay = Overlay::None;
     layout();
@@ -446,11 +449,12 @@ Overlay overlay() { return active_overlay; }
 unsigned selected_item() { return selection; }
 
 void show_login(const char* username, unsigned chars, bool secret, const char* message) {
+    bool existing = desktop && active_overlay == Overlay::Login;
     unsigned i = 0; for (; username[i] && i < sizeof(login_name) - 1; i++) login_name[i] = username[i]; login_name[i] = 0;
     i = 0; for (; message[i] && i < sizeof(auth_message) - 1; i++) auth_message[i] = message[i]; auth_message[i] = 0;
     password_chars = chars; password_field = secret;
     active_overlay = Overlay::Login;
-    repaint();
+    if (existing) paint_auth(); else repaint();
 }
 
 void show_update(const char* message) {
