@@ -5,7 +5,8 @@
 #include "../../common/bootinfo.h"
 
 // Text console drawn on the linear framebuffer with an 8x16 bitmap font.
-// Row 0 is a status bar; rows 1..N scroll.
+// Row 0 is a status bar; rows 1..N scroll. The console keeps a cell grid so it
+// can repaint itself (wallpaper changes, watermark overlay).
 namespace console {
 void init(const enoa::Framebuffer& fb);
 void putc(char c);
@@ -17,7 +18,15 @@ void draw_cursor(bool on);
 uint32_t cols();
 uint32_t rows();
 
-// raw pixel access (for the boot logo / future GUI)
+// Background ("wallpaper"): vertical gradient from top to bottom colour.
+void set_wallpaper(uint32_t top, uint32_t bottom);
+void repaint();
+
+// Semi-transparent text in the bottom-right corner that survives scrolling
+// (used for the "Activate EnoaOS" watermark). nullptr lines = no watermark.
+void set_watermark(const char* line1, const char* line2);
+
+// raw pixel access (programs, future GUI)
 void fill_rect(uint32_t x, uint32_t y, uint32_t w, uint32_t h, uint32_t rgb);
 uint32_t width();
 uint32_t height();

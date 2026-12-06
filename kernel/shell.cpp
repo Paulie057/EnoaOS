@@ -10,6 +10,8 @@
 #include "fs/vfs.h"
 #include "drivers/rtc.h"
 #include "sys/users.h"
+#include "sys/license.h"
+#include "sys/appearance.h"
 #include "drivers/keyboard.h"
 #include "lib/print.h"
 #include "lib/string.h"
@@ -26,7 +28,7 @@ namespace {
 
 const enoa::BootInfo* boot;
 
-constexpr int LINE_MAX = 128;
+constexpr int LINE_MAX = 320;   // long enough for a typed license key
 char history[LINE_MAX];
 char cwd[vfs::PATH_MAX] = "/";
 
@@ -96,7 +98,7 @@ void err(const char* fmt, const char* a = "") { kset_color(color::RED); kprintf(
 void cmd_help(const char*);
 
 void cmd_about(const char*) {
-    kset_color(color::ORANGE); kprintf("EnoaOS 0.4 \"Genesis\""); kreset_color();
+    kset_color(color::ORANGE); kprintf("EnoaOS 0.5 \"Genesis\""); kreset_color();
     kprintf(" - vyvojarsky OS od nuly, (c) EnoaSoft\n");
     kprintf("  bootloader : %s\n", boot->bootloader);
     kprintf("  kernel     : %lu KiB @ 0x%lx (phys 0x%lx)\n", boot->kernel_size / 1024, boot->kernel_virt, boot->kernel_phys);
@@ -444,6 +446,141 @@ void cmd_users(const char*) {
 
 bool logout_requested;
 
+// ---------------------------------------------------------------- licensing
+void print_date(uint64_t unix_time) {
+    uint64_t days = unix_time / 86400;
+    // civil from days (Howard Hinnant)
+    int64_t z = (int64_t)days + 719468, era = z / 146097;
+    uint64_t doe = (uint64_t)(z - era * 146097);
+    uint64_t yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+    uint64_t doy = doe - (365 * yoe + yoe / 4 - yoe / 100), mp = (5 * doy + 2) / 153;
+    uint64_t d = doy - (153 * mp + 2) / 5 + 1, m = mp < 10 ? mp + 3 : mp - 9;
+    int64_t y = (int64_t)yoe + era * 400 + (m <= 2);
+    kprintf("%lu.%lu.%ld", d, m, y);
+}
+
+void show_license() {
+    const license::Info& li = license::current();
+    kprintf("  edice      : ");
+    kset_color(li.edition == license::FREE ? color::ORANGE : color::GREEN);
+    kprintf("EnoaOS %s\n", license::edition_name(li.edition)); kreset_color();
+    if (li.valid) {
+        kprintf("  drzitel    : %s\n  mist       : %u\n  vydano     : ", li.licensee, li.seats);
+        print_date(li.issued);
+        kprintf("\n  platnost   : ");
+        if (li.expires) print_date(li.expires); else kprintf("neomezena");
+        kprintf("\n  ID licence : %016lx\n", li.id);
+    } else if (li.installed) {
+        kset_color(color::RED); kprintf("  ulozeny klic neplati: %s\n", li.problem); kreset_color();
+    } else {
+        kprintf("  licence    : zadna (Free)\n");
+    }
+    kprintf("  funkce     : tapety %s, komercni pouziti %s, balik EnoaSoft %s, vodoznak %s\n",
+            license::custom_wallpaper() ? "ano" : "ne", license::commercial_use() ? "ano" : "ne",
+            license::enoasoft_bundle() ? "ano" : "ne", license::watermark() ? "ano" : "ne");
+    if (license::dev_key()) {
+        kset_color(color::YELLOW);
+        kprintf("  DEV KEY    : jadro je sestavene s verejnym vyvojovym klicem (keys/dev), jen pro testy\n");
+        kreset_color();
+    }
+    if (li.edition == license::FREE)
+        kprintf("  Aktivace   : license activate KLIC   nebo   license activate /cesta/k/souboru.lic\n");
+}
+
+void cmd_license(const char* arg) {
+    char sub[16]; int i = 0;
+    while (arg[i] && arg[i] != ' ' && i < 15) { sub[i] = arg[i]; i++; }
+    sub[i] = 0;
+    const char* rest = arg + i; while (*rest == ' ') rest++;
+
+    if (!sub[0] || !strcmp(sub, "status")) { show_license(); return; }
+
+    if (!strcmp(sub, "activate")) {
+        if (!users::current()->admin) { err("  licenci muze aktivovat jen administrator\n"); return; }
+        if (!*rest) { kprintf("  pouziti: license activate KLIC | /cesta/soubor.lic\n"); return; }
+        char* text = nullptr;
+        if (rest[0] == '/' || rest[0] == '.') {               // key stored in a file
+            char path[vfs::PATH_MAX];
+            if (!resolve(rest, path)) return;
+            uint8_t* d; uint64_t n;
+            if (!vfs::read_all(path, &d, &n)) { err("  soubor nenalezen: %s\n", path); return; }
+            text = (char*)kmalloc(n + 1); memcpy(text, d, n); text[n] = 0; kfree(d);
+        }
+        license::Info parsed;
+        int e = license::activate(text ? text : rest, &parsed);
+        kfree(text);
+        if (e) { err("  aktivace selhala: %s\n", parsed.problem ? parsed.problem : vfs::strerror(e)); return; }
+        appearance::refresh_watermark();
+        kset_color(color::GREEN);
+        kprintf("  EnoaOS %s aktivovan pro %s. Dekujeme!\n", license::edition_name(parsed.edition), parsed.licensee);
+        kreset_color();
+        return;
+    }
+    if (!strcmp(sub, "remove")) {
+        if (!users::current()->admin) { err("  jen administrator\n"); return; }
+        int e = license::deactivate();
+        appearance::refresh_watermark();
+        if (e) report(e, "license", "/etc/license"); else kprintf("  licence odebrana, system bezi jako Free\n");
+        return;
+    }
+    if (!strcmp(sub, "editions")) {
+        kprintf("  %-10s %-8s %-8s %-10s %s\n", "edice", "vodoznak", "tapety", "komercne", "balik EnoaSoft");
+        kprintf("  %-10s %-8s %-8s %-10s %s\n", "Free", "ano", "ne", "ne", "ne");
+        kprintf("  %-10s %-8s %-8s %-10s %s\n", "Personal", "ne", "ano", "ne", "ne");
+        kprintf("  %-10s %-8s %-8s %-10s %s\n", "Business", "ne", "ano", "ano", "ne");
+        kprintf("  %-10s %-8s %-8s %-10s %s\n", "EnoaSoft", "ne", "ano", "ano", "ano");
+        return;
+    }
+    kprintf("  pouziti: license [status|activate KLIC|remove|editions]\n");
+}
+
+void cmd_wallpaper(const char* arg) {
+    int n; auto* t = appearance::themes(&n);
+    if (!*arg) {
+        for (int i = 0; i < n; i++) {
+            bool cur = !strcmp(t[i].name, appearance::current_theme());
+            kset_color(cur ? color::GREEN : color::CYAN); kprintf("  %c %-10s", cur ? '*' : ' ', t[i].name);
+            kset_color(color::GREY); kprintf("%s\n", t[i].desc);
+        }
+        kreset_color();
+        if (!license::custom_wallpaper())
+            kprintf("  Vlastni tapeta vyzaduje edici Personal nebo vyssi (prikaz license).\n");
+        else kprintf("  pouziti: wallpaper JMENO\n");
+        return;
+    }
+    int e = appearance::set_theme(arg);
+    if (e == vfs::E_PERM) {
+        kset_color(color::ORANGE);
+        kprintf("  Tapetu lze zmenit od edice Personal. Aktivuj licenci: license activate KLIC\n");
+        kreset_color();
+    } else if (e == vfs::E_NOENT) err("  neznama tapeta: %s (seznam: wallpaper)\n", arg);
+    else if (e) report(e, "wallpaper", arg);
+}
+
+void cmd_bundles(const char* arg) {
+    bundles::Bundle list[16];
+    int n = bundles::list(list, 16);
+    if (!strncmp(arg, "install", 7)) {
+        const char* name = arg + 7; while (*name == ' ') name++;
+        if (!*name) { kprintf("  pouziti: bundles install JMENO\n"); return; }
+        if (!users::current()->admin) { err("  jen administrator\n"); return; }
+        int e = bundles::install(name);
+        if (e == vfs::E_PERM) { kset_color(color::ORANGE); kprintf("  balik %s vyzaduje edici EnoaSoft\n", name); kreset_color(); }
+        else if (e) report(e, "bundles install", name);
+        else kprintf("  balik %s nainstalovan do /apps/%s\n", name, name);
+        return;
+    }
+    if (!n) { kprintf("  zadne baliky v /system/bundles\n"); return; }
+    for (int i = 0; i < n; i++) {
+        kset_color(list[i].installed ? color::GREEN : color::CYAN); kprintf("  %-12s", list[i].name);
+        kset_color(color::GREY);
+        kprintf("%s", list[i].installed ? "nainstalovano" : (list[i].allowed ? "k instalaci: bundles install " : "vyzaduje edici "));
+        if (!list[i].installed) kprintf("%s", list[i].allowed ? list[i].name : list[i].requires_edition);
+        kprintf("\n");
+    }
+    kreset_color();
+}
+
 struct Cmd { const char* name; void (*fn)(const char*); const char* desc; };
 const Cmd CMDS[] = {
     {"help",     cmd_help,     "tento seznam"},
@@ -462,6 +599,9 @@ const Cmd CMDS[] = {
     {"useradd",  cmd_useradd,  "novy ucet (admin)"},
     {"passwd",   cmd_passwd,   "zmen heslo"},
     {"logout",   [](const char*) { logout_requested = true; }, "odhlasit"},
+    {"license",  cmd_license,  "licence EnoaOS (activate, remove, editions)"},
+    {"wallpaper",cmd_wallpaper,"tapeta plochy (od edice Personal)"},
+    {"bundles",  cmd_bundles,  "baliky aplikaci (bundles install JMENO)"},
     {"disks",    cmd_disks,    "disky, oddily, souborovy system"},
     {"lspci",    cmd_lspci,    "zarizeni na PCI"},
     {"run",      [](const char* a) { run_program(a, false); }, "spust program z /bin (Ctrl+C ukonci)"},
@@ -513,7 +653,39 @@ void first_boot_setup() {
     int e = users::add(name, pw, true);
     if (e) { report(e, "ucet", name); return; }
     users::set_hostname(host);
-    kset_color(color::GREEN); kprintf("\n  Ucet %s (administrator) vytvoren, domov /home/%s.\n\n", name, name); kreset_color();
+    kset_color(color::GREEN); kprintf("\n  Ucet %s (administrator) vytvoren, domov /home/%s.\n", name, name); kreset_color();
+
+    // license
+    kprintf("\n  Licencni klic EnoaOS (Enter = edice Free, /cesta = soubor .lic):\n  > ");
+    char key[LINE_MAX];
+    read_line(key, sizeof(key));
+    if (key[0]) {
+        char* text = nullptr;
+        if (key[0] == '/') {
+            uint8_t* d; uint64_t n;
+            if (vfs::read_all(key, &d, &n)) { text = (char*)kmalloc(n + 1); memcpy(text, d, n); text[n] = 0; kfree(d); }
+        }
+        license::Info li;
+        if (license::activate(text ? text : key, &li) == vfs::OK) {
+            kset_color(color::GREEN); kprintf("  Aktivovano: EnoaOS %s pro %s\n", license::edition_name(li.edition), li.licensee); kreset_color();
+        } else {
+            err("  klic neplati (%s) - pokracuji jako Free, aktivovat lze pozdeji prikazem license\n",
+                li.problem ? li.problem : "chyba");
+        }
+        kfree(text);
+    }
+    appearance::refresh_watermark();
+
+    // optional components (EnoaSoft edition)
+    if (license::enoasoft_bundle()) {
+        kprintf("\n  Nainstalovat balik EnoaSoft (Enoa hub, nastroje EnoaSoft)? [A/n] ");
+        char yn[8]; read_line(yn, sizeof(yn));
+        if (yn[0] != 'n' && yn[0] != 'N') {
+            int e = bundles::install("enoasoft");
+            if (e) report(e, "balik", "enoasoft"); else { kset_color(color::GREEN); kprintf("  balik EnoaSoft nainstalovan do /apps/enoasoft\n"); kreset_color(); }
+        }
+    }
+    kprintf("\n");
 }
 
 bool login_prompt() {
@@ -529,6 +701,11 @@ bool login_prompt() {
     if (!vfs::lookup(u.home, h)) vfs::mkdir(u.home);
     memcpy(cwd, u.home, strlen(u.home) + 1);
     kset_color(color::GREEN); kprintf("\nAhoj %s!", u.name); kreset_color();
+    if (license::current().edition == license::FREE) {
+        kset_color(color::ORANGE);
+        kprintf("\nPouzivas EnoaOS Free. Licence Personal odemkne tapety a odstrani vodoznak - prikaz license.");
+        kreset_color();
+    }
     return true;
 }
 

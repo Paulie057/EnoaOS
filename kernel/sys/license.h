@@ -1,0 +1,39 @@
+// SPDX-License-Identifier: LicenseRef-EnoaSoft-Source-Available
+// Copyright (c) 2026 EnoaSoft. All rights reserved.
+#pragma once
+#include <stdint.h>
+
+// EnoaOS product licensing: Ed25519-signed license keys verified offline.
+// Format and tooling: tools/enoa-license.py, docs/LICENSING.md.
+namespace license {
+
+enum Edition : uint8_t { FREE = 0, PERSONAL = 1, BUSINESS = 2, ENOASOFT = 3 };
+
+struct Info {
+    Edition  edition;          // effective edition (FREE if no valid license)
+    bool     installed;        // a key is stored in /etc/license
+    bool     valid;            // signature + format OK and not expired
+    char     licensee[32];
+    uint16_t seats;
+    uint64_t issued;           // unix time
+    uint64_t expires;          // 0 = never
+    uint64_t id;
+    const char* problem;       // why an installed key is not valid
+};
+
+void init();                                      // loads /etc/license
+const Info& current();
+
+bool parse(const char* text, Info& out);          // verify only, no side effects
+int  activate(const char* text, Info* out);       // verify + save; vfs error or -22 if invalid
+int  deactivate();
+
+const char* edition_name(Edition e);
+bool dev_key();                                   // built with the public development key
+
+// edition features
+inline bool watermark()       { return current().edition == FREE; }
+inline bool custom_wallpaper(){ return current().edition != FREE; }
+inline bool commercial_use()  { return current().edition >= BUSINESS; }
+inline bool enoasoft_bundle() { return current().edition == ENOASOFT; }
+}

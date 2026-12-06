@@ -24,6 +24,8 @@ programs.
 | `make run` | boot the image in QEMU (q35, 256 MiB, OVMF), serial log on stdout |
 | `make debug` | like `run`, but QEMU waits for GDB on port 1234 |
 | `make test` | headless smoke test: boots and checks the serial log |
+| `make test-crypto` | SHA-512/Ed25519 against RFC 8032 and pyca/cryptography |
+| `make test-license` | issue/verify round trip with the development key |
 | `make clean` | remove `build/` (also resets accounts and files on the disk image) |
 | `make help` | list targets and variables |
 
@@ -33,7 +35,11 @@ Variables you can override:
 make run OVMF_CODE=/path/OVMF_CODE.fd OVMF_VARS=/path/OVMF_VARS.fd
 make run QEMUFLAGS="-machine q35 -m 1G -serial stdio -no-reboot -enable-kvm"
 make FONT_TTF=/usr/share/fonts/TTF/DejaVuSansMono.ttf   # Arch Linux path
+make LICENSE_PUBKEY=~/enoasoft-keys/prod/public.key     # official release builds
 ```
+
+The tests and the license tool need the Python package `cryptography`
+(`pip install cryptography` or `apt install python3-cryptography`).
 
 ## Build outputs
 

@@ -48,6 +48,7 @@ inline int  open(const char* path, uint32_t flags = sys::O_READ) { return (int)s
 inline int  mkdir(const char* path)                { return (int)syscall1(sys::MKDIR, (long)path); }
 inline int  unlink(const char* path)               { return (int)syscall1(sys::UNLINK, (long)path); }
 inline uint64_t time()                             { return (uint64_t)syscall0(sys::TIME); }
+inline int  license_info(sys::LicenseInfo* out)    { return (int)syscall1(sys::LICENSE_INFO, (long)out); }
 inline long read(int fd, void* buf, size_t len)    { return syscall3(sys::READ, fd, (long)buf, (long)len); }
 inline int  close(int fd)                          { return (int)syscall1(sys::CLOSE, fd); }
 inline int  stat(const char* path, sys::DirEntry* out) { return (int)syscall2(sys::STAT, (long)path, (long)out); }

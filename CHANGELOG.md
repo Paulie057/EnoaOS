@@ -6,6 +6,29 @@ All notable changes to EnoaOS are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-06
+
+### Added
+- SHA-512 and Ed25519 signature verification in the kernel, tested against
+  RFC 8032 and pyca/cryptography (`make test-crypto`, CI job).
+- Offline license keys (edition, licensee, seats, expiry, ID) with `ENOA-…`
+  Base32 encoding; `/etc/license`; editions Free, Personal, Business, EnoaSoft.
+- `tools/enoa-license.py` (keygen, issue, verify, pubkey) and a public
+  development key pair in `keys/dev`; `make LICENSE_PUBKEY=…` for release builds.
+- Free edition: "Activate EnoaOS" watermark in the bottom-right corner and an
+  upgrade reminder at login; edition shown in the status bar.
+- Wallpapers (gradient themes, `wallpaper`), unlocked from the Personal edition.
+- App bundles in `/system/bundles`, installed to `/apps` (`bundles`); the
+  EnoaSoft bundle with the `enoa` hub, offered by the installer for the EnoaSoft edition.
+- First-boot wizard asks for a license key (typed or `.lic` file).
+- Syscall `LICENSE_INFO`; programs in `/apps/*` can be started by name.
+- `printf` in libenoa supports left alignment.
+
+### Changed
+- The console keeps a cell grid and can repaint itself (wallpapers, overlay).
+
+## [0.4.1] - 2026-12-04
+
 ### Added
 - Source-available license, third-party notices, contributor guide, code of
   conduct, security policy, documentation in `docs/`.
@@ -60,7 +83,9 @@ All notable changes to EnoaOS are documented here. The format follows
 - Kernel: framebuffer console, serial log, GDT/TSS, IDT with panic screen,
   bitmap physical memory manager, PIC, PIT, PS/2 keyboard, interactive shell.
 
-[Unreleased]: https://github.com/Paulie057/EnoaOS/compare/v0.4.0...HEAD
+[Unreleased]: https://github.com/Paulie057/EnoaOS/compare/v0.5.0...HEAD
+[0.5.0]: https://github.com/Paulie057/EnoaOS/compare/v0.4.1...v0.5.0
+[0.4.1]: https://github.com/Paulie057/EnoaOS/compare/v0.4.0...v0.4.1
 [0.4.0]: https://github.com/Paulie057/EnoaOS/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/Paulie057/EnoaOS/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/Paulie057/EnoaOS/compare/v0.1.0...v0.2.0

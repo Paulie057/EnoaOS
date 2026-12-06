@@ -14,6 +14,7 @@
 #include "../fs/vfs.h"
 #include "../lib/string.h"
 #include "../drivers/rtc.h"
+#include "../sys/license.h"
 
 extern "C" void syscall_entry();
 
@@ -189,6 +190,21 @@ extern "C" void syscall_dispatch(SyscallFrame* f) {
     case sys::MKDIR:   r = sys_path_op(f->rdi, vfs::mkdir); break;
     case sys::UNLINK:  r = sys_path_op(f->rdi, vfs::unlink); break;
     case sys::TIME:    r = (int64_t)rtc::unix_time(); break;
+    case sys::LICENSE_INFO: {
+        if (!user_ok(f->rdi, sizeof(sys::LicenseInfo), true)) { r = sys::E_FAULT; break; }
+        auto* o = (sys::LicenseInfo*)f->rdi;
+        const license::Info& li = license::current();
+        memset(o, 0, sizeof(*o));
+        o->edition = li.edition;
+        o->seats = li.valid ? li.seats : 1;
+        o->expires = li.expires;
+        memcpy(o->licensee, li.licensee, sizeof(o->licensee) - 1);
+        const char* en = license::edition_name(li.edition);
+        memcpy(o->edition_name, en, strlen(en));
+        o->valid = li.valid;
+        o->dev_key = license::dev_key();
+        r = 0; break;
+    }
     }
     if (me && me->kill_requested) process::exit_current(-130);   // Ctrl+C / kill
     f->rax = (uint64_t)r;

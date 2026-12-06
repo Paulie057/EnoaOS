@@ -37,13 +37,22 @@ FONT_TTF   ?= /usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf
 
 # ---- user programs: static ELF64, installed to /bin on the disk ----
 USER_PROGS    := hello bounce primes crash spawner cat ls mandel fputest note
+BUNDLE_PROGS  := enoa
+USER_ALL      := $(USER_PROGS) $(BUNDLE_PROGS)
 USER_CXXFLAGS := $(COMMON_FLAGS) -target x86_64-unknown-none-elf -fno-pic -fno-pie
 USER_LIB_OBJ  := $(BUILD)/user/lib/enoa.o $(BUILD)/user/lib/crt0.o
-USER_ELFS     := $(USER_PROGS:%=$(BUILD)/user/%.elf)
+USER_ELFS     := $(USER_ALL:%=$(BUILD)/user/%.elf)
+
+# ---- license verification key (32-byte raw Ed25519 public key) ----
+LICENSE_PUBKEY ?= keys/dev/public.key
+PUBKEY_INC     := $(BUILD)/gen/license_pubkey.inc
+ifeq ($(abspath $(LICENSE_PUBKEY)),$(abspath keys/dev/public.key))
+KERNEL_CXXFLAGS += -DENOA_DEV_LICENSE_KEY=1
+endif
 
 IMG := $(BUILD)/enoaos.img
 
-.PHONY: all run debug test clean help
+.PHONY: all run debug test test-crypto test-license clean help
 all: $(IMG)
 
 $(BOOT_EFI): $(BOOT_SRC) boot/efi.h common/bootinfo.h
@@ -55,7 +64,11 @@ $(FONT_INC): tools/mkfont.py
 	@mkdir -p $(dir $@)
 	python3 tools/mkfont.py $(FONT_TTF) $@
 
-$(BUILD)/kernel/%.o: kernel/%.cpp $(FONT_INC)
+$(PUBKEY_INC): $(LICENSE_PUBKEY)
+	@mkdir -p $(dir $@)
+	python3 -c "import sys; d=open(sys.argv[1],'rb').read(); assert len(d)==32, 'public key must be 32 raw bytes'; print(','.join('0x%02x'%b for b in d))" $< > $@
+
+$(BUILD)/kernel/%.o: kernel/%.cpp $(FONT_INC) $(PUBKEY_INC)
 	@mkdir -p $(dir $@)
 	$(CXX) $(KERNEL_CXXFLAGS) -MMD -MP -c $< -o $@
 
@@ -83,14 +96,15 @@ $(KERNEL_ELF): $(KERNEL_OBJ) kernel/linker.ld
 
 # GPT disk, one EFI System Partition (FAT32) at 1 MiB holding the bootloader, kernel and /bin
 ESP_IMG := $(BUILD)/esp.img
-$(IMG): $(BOOT_EFI) $(KERNEL_ELF) $(USER_ELFS) $(wildcard rootfs/*)
+$(IMG): $(BOOT_EFI) $(KERNEL_ELF) $(USER_ELFS) $(shell find rootfs -type f)
 	rm -f $@ $(ESP_IMG)
 	mkfs.fat -C -F 32 -n ENOAOS $(ESP_IMG) 63488 >/dev/null
 	mmd   -i $(ESP_IMG) ::/EFI ::/EFI/BOOT ::/EnoaOS ::/bin
 	mcopy -i $(ESP_IMG) $(BOOT_EFI) ::/EFI/BOOT/BOOTX64.EFI
 	mcopy -i $(ESP_IMG) $(KERNEL_ELF) ::/EnoaOS/kernel.elf
 	for p in $(USER_PROGS); do mcopy -i $(ESP_IMG) $(BUILD)/user/$$p.elf ::/bin/$$p; done
-	mcopy -i $(ESP_IMG) rootfs/* ::/
+	mcopy -s -i $(ESP_IMG) rootfs/* ::/
+	mcopy -i $(ESP_IMG) $(BUILD)/user/enoa.elf ::/system/bundles/enoasoft/enoa
 	dd if=/dev/zero of=$@ bs=1M count=64 status=none
 	sgdisk -o -n 1:2048:+62M -t 1:ef00 -c 1:EnoaOS $@ >/dev/null
 	dd if=$(ESP_IMG) of=$@ bs=512 seek=2048 conv=notrunc status=none
@@ -111,6 +125,17 @@ debug: run
 test: $(IMG)
 	scripts/smoke-test.sh $(IMG) $(OVMF_CODE) $(OVMF_VARS)
 
+# SHA-512 + Ed25519 against independent implementations (needs: pip install cryptography)
+test-crypto: tests/crypto_test.cpp kernel/lib/ed25519.cpp kernel/lib/ed25519.h
+	@mkdir -p $(BUILD)/tests
+	python3 tests/gen_vectors.py > $(BUILD)/tests/vectors.txt
+	clang++ -std=c++20 -O2 -Wall -Wextra -o $(BUILD)/tests/crypto_test tests/crypto_test.cpp kernel/lib/ed25519.cpp
+	$(BUILD)/tests/crypto_test $(BUILD)/tests/vectors.txt
+
+# license tool round trip with the development key
+test-license:
+	scripts/license-test.sh
+
 clean:
 	rm -rf $(BUILD)
 
@@ -120,6 +145,8 @@ help:
 	@echo "  make run      boot in QEMU (serial log on stdout)"
 	@echo "  make debug    boot paused, gdb on :1234"
 	@echo "  make test     headless boot smoke test"
+	@echo "  make test-crypto   SHA-512/Ed25519 vectors (needs python3 cryptography)"
+	@echo "  make test-license  license tool round trip"
 	@echo "  make clean    remove $(BUILD)/ (resets the disk image)"
 	@echo "Variables: OVMF_CODE OVMF_VARS QEMU QEMUFLAGS FONT_TTF"
 

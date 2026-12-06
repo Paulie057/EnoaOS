@@ -22,8 +22,9 @@ Full text: https://dejavu-fonts.github.io/License.html
 
 ## Algorithms and specifications
 
-These are implemented independently from public specifications; no
-third-party code is copied:
+These are implemented from public specifications. The Ed25519 field and point
+arithmetic follows the layout of TweetNaCl, which its authors placed in the
+public domain:
 
 | Area | Reference |
 |---|---|
@@ -32,9 +33,14 @@ third-party code is copied:
 | AHCI SATA controller | Serial ATA AHCI 1.3.1 |
 | GPT partitions | UEFI Specification, chapter 5 |
 | FAT32 and long file names | Microsoft FAT32 File System Specification (1.03) |
-| SHA-256 | FIPS 180-4 |
+| SHA-256, SHA-512 | FIPS 180-4 |
+| Ed25519 verification | RFC 8032; structure follows the public-domain TweetNaCl reference (D. J. Bernstein et al.) |
 | Days-from-civil date conversion | Howard Hinnant, *chrono-Compatible Low-Level Date Algorithms* (public domain) |
 | x86-64 paging, APIC, SYSCALL | Intel® 64 and IA-32 Architectures SDM; AMD64 APM |
+
+## Test-only dependencies (not distributed)
+
+`tests/` and `tools/enoa-license.py` use pyca/cryptography (Apache-2.0 OR BSD-3-Clause).
 
 ## Build tools (not distributed)
 

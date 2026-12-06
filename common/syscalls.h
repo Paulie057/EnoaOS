@@ -27,6 +27,7 @@ enum : long {
     MKDIR      = 16,  // (const char* path)
     UNLINK     = 17,  // (const char* path) files and empty directories
     TIME       = 18,  // () -> unix time (UTC)
+    LICENSE_INFO = 19,  // (LicenseInfo* out)
     COUNT
 };
 
@@ -40,5 +41,15 @@ struct DirEntry {
     uint64_t mtime;
 };
 
-enum : long { E_IO = -5, E_EXIST = -17, E_NOSPC = -28, E_ROFS = -30, E_NOTEMPTY = -39, E_BADF = -9, E_MFILE = -24, E_FAULT = -14, E_INVAL = -22, E_NOENT = -2, E_NOSYS = -38 };
+struct LicenseInfo {
+    uint32_t edition;          // 0 Free, 1 Personal, 2 Business, 3 EnoaSoft
+    uint32_t seats;
+    uint64_t expires;          // unix time, 0 = never
+    char     licensee[32];
+    char     edition_name[16];
+    uint32_t valid;            // a valid license key is installed
+    uint32_t dev_key;          // kernel built with the public development key
+};
+
+enum : long { E_PERM = -1, E_IO = -5, E_EXIST = -17, E_NOSPC = -28, E_ROFS = -30, E_NOTEMPTY = -39, E_BADF = -9, E_MFILE = -24, E_FAULT = -14, E_INVAL = -22, E_NOENT = -2, E_NOSYS = -38 };
 }

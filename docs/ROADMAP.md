@@ -12,15 +12,9 @@ licensing and tooling. Milestones are ordered by dependency.
 | 0.2 | Virtual memory, heap, ACPI, APIC, preemptive scheduler, ring-3 processes, syscalls |
 | 0.3 | FPU/SSE state, PCI, AHCI, GPT, FAT32 (read), VFS, programs loaded from disk |
 | 0.4 | FAT32 write, real-time clock, SHA-256, user accounts, first-boot setup, login |
+| 0.5 | Ed25519 license keys, editions, watermark, wallpapers, app bundles, key tool |
 
 ## Next
-
-### 0.5 Licensing
-- Ed25519 signature verification (SHA-512 + curve arithmetic), tested against reference vectors.
-- License key format: edition, licensee, seats, expiry, signed by the EnoaSoft key; offline verification.
-- Editions Free / Personal / Business / EnoaSoft; `/etc/license`; `license` shell command.
-- Free edition: "Activate EnoaOS" watermark in the bottom-right corner and upgrade reminders.
-- Developer tool (`tools/`) to issue keys from a private key that never enters the repository.
 
 ### 0.6 Hardware
 - SMP: AP start-up, per-CPU data with `swapgs`, spinlocks, scheduler per CPU.
@@ -30,7 +24,8 @@ licensing and tooling. Milestones are ordered by dependency.
 ### 0.7 Networking
 - virtio-net and Intel e1000; Ethernet, ARP, IPv4, ICMP, UDP, TCP, DHCP, DNS.
 - TLS 1.3 client.
-- Online activation server protocol (seat counting for Business and EnoaSoft editions).
+- Online activation server protocol (seat counting for Business and EnoaSoft editions),
+  shorter activation codes that the server exchanges for a full signed key.
 
 ### 0.8 POSIX-like userspace
 - libc port, `fork`/`exec`/`wait`, pipes, signals, environment variables.

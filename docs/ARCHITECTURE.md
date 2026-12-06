@@ -1,6 +1,6 @@
 # EnoaOS architecture
 
-This document describes how EnoaOS 0.4 is put together, from power-on to a
+This document describes how EnoaOS 0.5 is put together, from power-on to a
 running user program. File references point into the repository.
 
 ## Boot flow
@@ -134,3 +134,15 @@ Programs are static ELF64 executables linked at 4 MiB against `libenoa`
 (syscall wrappers, `printf`, `read_line`). `crt0` stores the argument
 pointer, calls `main` and exits with its return value. The build installs
 every program to `/bin` on the disk image.
+
+## Licensing (`kernel/sys/license.cpp`, `kernel/sys/appearance.cpp`)
+
+After the root file system is mounted, `license::init` reads `/etc/license`,
+decodes the Base32 key, verifies its Ed25519 signature against the public key
+compiled into the kernel and checks the expiry against the RTC. The resulting
+edition drives `appearance` (watermark overlay in the console, wallpaper lock),
+`bundles` (which app bundles may be installed into `/apps`) and is exposed to
+programs through the `LICENSE_INFO` syscall. See [LICENSING.md](LICENSING.md).
+
+The console keeps a grid of characters and colours so it can repaint the
+screen for gradient wallpapers and re-blend the watermark after scrolling.

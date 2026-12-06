@@ -26,6 +26,8 @@
 #include "sched/sched.h"
 #include "sched/timer.h"
 #include "shell.h"
+#include "sys/appearance.h"
+#include "sys/license.h"
 
 using ctor_fn = void (*)();
 extern "C" ctor_fn __init_array_start[], __init_array_end[];
@@ -55,7 +57,7 @@ static void logo() {
     kprintf("\n");
     for (int i = 0; i < 6; i++) { kset_color(grad[i]); kprintf("  %s\n", art[i]); }
     kset_color(color::GREY);
-    kprintf("  v0.4 \"Genesis\"  -  x86_64  -  (c) EnoaSoft\n\n");
+    kprintf("  v0.5 \"Genesis\"  -  x86_64  -  (c) EnoaSoft\n\n");
     kreset_color();
 }
 
@@ -75,7 +77,9 @@ static void statusd(void*) {
                   s / 3600, (s / 60) % 60, s % 60);
         {
             IrqGuard g;
-            console::set_status("EnoaOS 0.4", right);
+            char left[48];
+            ksnprintf(left, sizeof(left), "EnoaOS 0.5 %s", license::edition_name(license::current().edition));
+            console::set_status(left, right);
         }
         sched::sleep_ms(1000);
     }
@@ -87,7 +91,7 @@ extern "C" [[noreturn]] void kmain(enoa::BootInfo* bi) {
     if (bi->magic != enoa::BOOTINFO_MAGIC) cpu::halt_forever();
 
     console::init(bi->fb);
-    console::set_status("EnoaOS 0.4", "boot...");
+    console::set_status("EnoaOS 0.5", "boot...");
     logo();
 
     gdt::init();                ok("GDT + TSS");
@@ -133,6 +137,15 @@ extern "C" [[noreturn]] void kmain(enoa::BootInfo* bi) {
         }
     }
     if (!vfs::root_fs()) { kset_color(color::RED); kprintf("  [CHYBA] korenovy souborovy system nenalezen\n"); kreset_color(); }
+
+    license::init();
+    appearance::apply_at_boot();
+    {
+        const license::Info& li = license::current();
+        if (li.valid) ok("Licence: EnoaOS %s (%s)%s", license::edition_name(li.edition), li.licensee,
+                         license::dev_key() ? " [DEV KEY]" : "");
+        else ok("Licence: EnoaOS Free%s%s", li.problem ? " - " : "", li.problem ? li.problem : "");
+    }
 
     sched::spawn_kernel("statusd", statusd, nullptr);
     shell::run(bi);

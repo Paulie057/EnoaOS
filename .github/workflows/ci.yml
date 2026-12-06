@@ -43,6 +43,20 @@ jobs:
             build/kernel.elf
           retention-days: 14
 
+  crypto-and-licensing:
+    name: Crypto and license tests
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends clang python3-cryptography
+      - name: SHA-512 / Ed25519 vectors (RFC 8032 + pyca/cryptography)
+        run: make test-crypto
+      - name: License tool round trip
+        run: make test-license
+
   checks:
     name: Repository checks
     runs-on: ubuntu-24.04

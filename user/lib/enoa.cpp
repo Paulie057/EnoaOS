@@ -35,7 +35,8 @@ int printf(const char* f, ...) {
     for (; *f; f++) {
         if (*f != '%') { b.put(*f); continue; }
         f++;
-        char pad = ' '; int width = 0;
+        char pad = ' '; int width = 0; bool left = false;
+        if (*f == '-') { left = true; f++; }
         if (*f == '0') { pad = '0'; f++; }
         while (*f >= '0' && *f <= '9') width = width * 10 + (*f++ - '0');
         bool lng = false;
@@ -44,7 +45,15 @@ int printf(const char* f, ...) {
         case 'd': { long v = lng ? va_arg(ap, long) : va_arg(ap, int); num(b, v < 0 ? -v : v, 10, v < 0, width, pad); break; }
         case 'u': num(b, lng ? va_arg(ap, unsigned long) : va_arg(ap, unsigned), 10, false, width, pad); break;
         case 'x': num(b, lng ? va_arg(ap, unsigned long) : va_arg(ap, unsigned), 16, false, width, pad); break;
-        case 's': { const char* s = va_arg(ap, const char*); while (*s) b.put(*s++); break; }
+        case 's': {
+            const char* s = va_arg(ap, const char*);
+            if (!s) s = "(null)";
+            int len = (int)strlen(s);
+            if (!left) for (int k = len; k < width; k++) b.put(' ');
+            while (*s) b.put(*s++);
+            if (left) for (int k = len; k < width; k++) b.put(' ');
+            break;
+        }
         case 'c': b.put((char)va_arg(ap, int)); break;
         case 'f': {
             double v = va_arg(ap, double);

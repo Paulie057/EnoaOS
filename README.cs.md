@@ -7,11 +7,11 @@ Vlastní UEFI bootloader · vlastní x86-64 kernel v C++20 · vlastní ovladače
 
 [![CI](https://github.com/Paulie057/EnoaOS/actions/workflows/ci.yml/badge.svg)](https://github.com/Paulie057/EnoaOS/actions/workflows/ci.yml)
 [![Licence](https://img.shields.io/badge/licence-source--available-orange)](LICENSE)
-![Verze](https://img.shields.io/badge/verze-0.4%20%22Genesis%22-blue)
+![Verze](https://img.shields.io/badge/verze-0.5%20%22Genesis%22-blue)
 
 [English](README.md) · [Architektura](docs/ARCHITECTURE.md) · [Sestavení](docs/BUILDING.md) · [Syscally](docs/SYSCALLS.md) · [Roadmapa](docs/ROADMAP.md) · [Změny](CHANGELOG.md)
 
-<img src="docs/images/shell-0.4.png" alt="EnoaOS 0.4: první spuštění, přihlášení, shell a uživatelské procesy" width="860">
+<img src="docs/images/personal-edition-0.5.png" alt="EnoaOS 0.5: aktivace licence a tapeta edice Personal" width="860">
 
 </div>
 
@@ -47,7 +47,8 @@ programy a má lokální uživatelské účty.
 | **Plánovač** | preemptivní round-robin, kernel thready, sleep, wait queues, mutexy |
 | **Userspace** | procesy v ring 3, `syscall`/`sysret`, ELF loader, argumenty, pracovní adresář, soubory; pád programu nezabije kernel |
 | **Úložiště** | PCI, AHCI SATA, GPT/MBR, FAT32 **čtení i zápis** s dlouhými názvy, VFS |
-| **Systém** | hodiny reálného času, SHA-256, účty v `/etc/passwd` (solené hashe), průvodce prvním spuštěním, přihlášení |
+| **Systém** | hodiny reálného času, SHA-256/512, účty v `/etc/passwd` (solené hashe), průvodce prvním spuštěním, přihlášení |
+| **Licence** | klíče podepsané Ed25519 ověřované offline, edice Free / Personal / Business / EnoaSoft, vodoznak, tapety a balíky podle edice, nástroj na vydávání klíčů |
 
 ## Rychlý start
 
@@ -58,7 +59,7 @@ git clone https://github.com/Paulie057/EnoaOS.git && cd EnoaOS
 make run
 ```
 
-Při prvním spuštění zadáš jméno, heslo a název počítače. Vše se ukládá na
+Při prvním spuštění zadáš jméno, heslo, název počítače a případně licenční klíč (Enter = Free). Vše se ukládá na
 disk image, takže to přežije restart. `make clean` vytvoří čistý image.
 
 Na skutečném PC: zapiš `build/enoaos.img` na USB (`dd`, flashka se smaže),
@@ -74,8 +75,10 @@ vypni Secure Boot a bootuj v UEFI režimu.
 | Počet míst | 1 | 1 | dle smlouvy | např. 10 |
 | Enoa Engine a předinstalované aplikace v instalátoru | – | – | – | ✓ |
 
-Návrh licencování: [docs/LICENSING.md](docs/LICENSING.md). Kontrola licencí
-zatím není implementovaná, přijde ve verzi 0.5.
+Klíč se aktivuje v průvodci nebo příkazem `license activate KLÍČ` (případně cestou k souboru `.lic`).
+Vydávání klíčů: `tools/enoa-license.py` (viz anglické README a [docs/LICENSING.md](docs/LICENSING.md)).
+Oficiální sestavení musí používat produkční veřejný klíč EnoaSoft (`make LICENSE_PUBKEY=…`);
+bez něj se použije veřejný vývojový klíč z `keys/dev` a systém hlásí `DEV KEY`.
 
 ## Přispívání, bezpečnost, licence
 

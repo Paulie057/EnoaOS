@@ -36,7 +36,23 @@ Process* spawn(const char* program, const char* args, const char* cwd, bool deta
     if (strchr_(program, '/')) { if (!vfs::normalize(cwd, program, path, sizeof(path))) { *error = "neplatna cesta"; return nullptr; } }
     else ksnprintf(path, sizeof(path), "/bin/%s", program);
     uint8_t* image; uint64_t image_size;
-    if (!vfs::read_all(path, &image, &image_size)) { if (error) *error = "program nenalezen"; return nullptr; }
+    bool found = vfs::read_all(path, &image, &image_size);
+    if (!found && !strchr_(program, '/')) {
+        // installed bundles: /apps/<bundle>/<program>
+        struct Dirs { char name[16][32]; int n; } dirs{};
+        vfs::list("/apps", [](const vfs::DirEntry& e, void* p) {
+            auto* d = (Dirs*)p;
+            if (!e.dir || d->n >= 16) return true;
+            size_t k = strlen(e.name); if (k > 31) k = 31;
+            memcpy(d->name[d->n], e.name, k); d->name[d->n][k] = 0; d->n++;
+            return true;
+        }, &dirs);
+        for (int i = 0; i < dirs.n && !found; i++) {
+            ksnprintf(path, sizeof(path), "/apps/%s/%s", dirs.name[i], program);
+            found = vfs::read_all(path, &image, &image_size);
+        }
+    }
+    if (!found) { if (error) *error = "program nenalezen"; return nullptr; }
     const char* name = path;
     for (const char* c = path; *c; c++) if (*c == '/') name = c + 1;
 

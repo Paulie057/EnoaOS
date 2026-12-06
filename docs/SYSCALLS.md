@@ -39,8 +39,11 @@ invalid pointer returns `E_FAULT` instead of crashing the kernel.
 | 16 | `MKDIR` | `const char* path` | 0 |
 | 17 | `UNLINK` | `const char* path` | 0; files and empty directories |
 | 18 | `TIME` | – | Unix time (UTC) |
+| 19 | `LICENSE_INFO` | `LicenseInfo* out` | 0; edition, licensee, seats, expiry, dev-key flag |
 
 Open flags: `O_READ 1`, `O_WRITE 2`, `O_CREATE 4`, `O_TRUNC 8`, `O_APPEND 16`.
+
+Programs are found in `/bin`, then in installed bundles (`/apps/<bundle>/`).
 
 Relative paths are resolved against the process working directory, which is
 inherited from the parent (the shell passes its current directory).

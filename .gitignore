@@ -1,7 +1,13 @@
 build/
 *.img
 *.img.gz
+*.lic
 .vscode/
 .idea/
 *.swp
 .DS_Store
+
+# signing keys: only the public development key pair may be committed
+keys/prod*/
+*.pem
+!keys/dev/private.pem

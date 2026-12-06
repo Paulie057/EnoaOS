@@ -177,6 +177,7 @@ int write_all(const char* path, const void* data, uint64_t size) {
 const char* strerror(int e) {
     switch (e) {
     case OK:         return "ok";
+    case E_PERM:     return "vase edice EnoaOS to nepovoluje (prikaz license)";
     case E_NOENT:    return "neexistuje";
     case E_IO:       return "chyba vstupu/vystupu";
     case E_EXIST:    return "uz existuje";

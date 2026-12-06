@@ -6,7 +6,7 @@ EnoaOS is pre-alpha. Only the latest commit on `main` receives fixes.
 
 | Version | Supported |
 |---|---|
-| `main` (0.4.x) | ✓ |
+| `main` (0.5.x) | ✓ |
 | older tags | – |
 
 ## Reporting a vulnerability
@@ -32,13 +32,13 @@ disclose it publicly.
 
 In scope: privilege escalation from ring 3, kernel memory disclosure,
 syscall argument validation bugs, isolation between processes, file system
-corruption from crafted images, weaknesses in account password storage and,
-once implemented, license verification.
+corruption from crafted images, weaknesses in account password storage and
+in license verification (forged or modified keys accepted by an official build).
 
 Out of scope: denial of service by a local administrator, physical attacks,
 and findings that require modifying the kernel image.
 
-## Current security model (0.4)
+## Current security model (0.5)
 
 Known limitations, so you do not have to report them:
 
@@ -46,4 +46,7 @@ Known limitations, so you do not have to report them:
 - all processes run as the logged-in user; there are no file permissions on FAT32,
 - `/etc/passwd` stores salted SHA-256 hashes stretched 10 000×; a memory-hard
   function (Argon2) is planned,
-- the disk image is not encrypted and Secure Boot is not supported.
+- the disk image is not encrypted and Secure Boot is not supported,
+- license checks run in a kernel whose source is public; rebuilding without
+  them is a license violation, not a vulnerability. Builds from source use the
+  public development key on purpose (`DEV KEY`).
