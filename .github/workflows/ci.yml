@@ -42,6 +42,18 @@ jobs:
       - name: Install from ISO, update, rollback (QEMU, like VirtualBox)
         run: make test-install
 
+      - name: Build website and release channel
+        run: |
+          python3 tools/package-web.py --iso build/enoaos-$(cat VERSION).iso --update build/enoaos-$(cat VERSION).enu
+          python3 tools/check-web.py
+
+      - name: Upload website for enoasoft.cz/enoaos
+        uses: actions/upload-artifact@v4
+        with:
+          name: enoaos-web
+          path: build/enoaos-web.zip
+          retention-days: 14
+
       - name: Upload disk image
         uses: actions/upload-artifact@v4
         with:

@@ -163,6 +163,48 @@ void text(uint32_t x, uint32_t y, const char* s, uint32_t color, uint32_t bg) {
     }
 }
 
+
+uint32_t desktop_pixel(uint32_t x, uint32_t y) {
+    // Integer-only aurora ribbons: no FPU, external texture or GPU dependency.
+    uint32_t base = mix(wall_top, wall_bottom, y, fb_h > 1 ? fb_h - 1 : 1);
+    int nx = (int)((uint64_t)x * 1024 / (fb_w ? fb_w : 1));
+    int ny = (int)((uint64_t)y * 768 / (fb_h ? fb_h : 1));
+    int ribbon = nx + ny - 820;
+    if (ribbon < 0) ribbon = -ribbon;
+    if (ribbon < 240) base = mix(base, 0x304C82, (240 - ribbon) * 112 / 240, 255);
+    int glow = nx - ny / 2 - 180;
+    if (glow < 0) glow = -glow;
+    if (glow < 340) base = mix(base, 0x3E2975, (340 - glow) * 88 / 340, 255);
+    return base;
+}
+
+void round_rect(uint32_t x, uint32_t y, uint32_t w, uint32_t h, uint32_t radius, uint32_t color) {
+    if (radius > w / 2) radius = w / 2;
+    if (radius > h / 2) radius = h / 2;
+    for (uint32_t row = 0; row < h; row++) {
+        uint32_t inset = 0;
+        uint32_t dy = row < radius ? radius - row : row >= h - radius ? row - (h - radius) + 1 : 0;
+        if (dy) while (inset < radius && (radius-inset)*(radius-inset)+dy*dy > radius*radius) inset++;
+        console::fill_rect(x + inset, y + row, w - inset * 2, 1, color);
+    }
+}
+
+void scaled_text(uint32_t x, uint32_t y, const char* label, uint32_t color, unsigned scale) {
+    utf8::Decoder decoder;
+    for (; *label; label++) {
+        uint32_t cp; if (!decoder.feed((uint8_t)*label, cp)) continue;
+        const uint8_t* glyph = FONT[utf8::glyph(cp)];
+        for (unsigned dy = 0; dy < CH; dy++) for (unsigned dx = 0; dx < CW; dx++)
+            if (glyph[dy] & (0x80 >> dx)) console::fill_rect(x + dx * scale, y + dy * scale, scale, scale, color);
+        x += CW * scale;
+    }
+}
+
+void shadow(uint32_t x, uint32_t y, uint32_t w, uint32_t h) {
+    round_rect(x + 7, y + 10, w, h, 14, 0x080D19);
+    round_rect(x + 3, y + 4, w, h, 12, 0x101827);
+}
+
 void layout() {
     view_x = view_y = 0;
     uint32_t w = fb_w, h = fb_h;
@@ -206,9 +248,9 @@ void paint_status() {
 
 void paint_terminal() {
     if (!visible) return;
-    console::fill_rect(win_x + 6, win_y + 6, win_w, win_h, 0x070A10);
-    console::fill_rect(win_x, win_y, win_w, win_h, 0x35475F);
-    console::fill_rect(win_x + 1, win_y + 1, win_w - 2, win_h - 2, TERM_BG);
+    shadow(win_x, win_y, win_w, win_h);
+    round_rect(win_x, win_y, win_w, win_h, 10, 0x35475F);
+    round_rect(win_x + 1, win_y + 1, win_w - 2, win_h - 2, 9, TERM_BG);
     console::fill_rect(win_x + 1, win_y + 1, win_w - 2, TITLE_H - 1, 0x20324A);
     text(win_x + 12, win_y + 8, "Enoa Terminal", 0xE6EDF7, 0x20324A);
     if (win_w >= 560)
@@ -218,15 +260,15 @@ void paint_terminal() {
 
 void menu_item(uint32_t x, uint32_t y, uint32_t width, const char* label, unsigned index) {
     uint32_t bg = selection == index ? 0x294D70 : TERM_BG;
-    console::fill_rect(x, y, width, 28, bg);
+    round_rect(x, y, width, 28, 6, bg);
     text(x + 12, y + 6, label, selection == index ? 0xFFFFFF : 0xB8C9DE, bg);
 }
 
 void paint_start() {
     uint32_t x = 12, w = fb_w > 440 ? 384 : fb_w - 24;
     uint32_t y = fb_h - PANEL_H - 204;
-    console::fill_rect(x + 4, y + 4, w, 196, 0x070A10);
-    console::fill_rect(x, y, w, 196, 0x20324A);
+    shadow(x, y, w, 196);
+    round_rect(x, y, w, 196, 12, 0x20324A);
     text(x + 16, y + 12, "EnoaOS | Start", 0xFFFFFF, 0x20324A);
     console::fill_rect(x + 1, y + 40, w - 2, 155, TERM_BG);
     const char* items[] = {"Enoa Terminal", "Nastaveni", "Odhlasit uzivatele", "Vypnout pocitac"};
@@ -238,8 +280,8 @@ void paint_settings() {
     uint32_t w = fb_w >= 800 ? 640 : fb_w - 32;
     uint32_t h = fb_h >= 320 ? 232 : 224;
     uint32_t x = (fb_w - w) / 2, y = fb_h >= 320 ? 44 : 36;
-    console::fill_rect(x + 5, y + 5, w, h, 0x070A10);
-    console::fill_rect(x, y, w, h, 0x20324A);
+    shadow(x, y, w, h);
+    round_rect(x, y, w, h, 12, 0x20324A);
     text(x + 16, y + 8, "Nastaveni EnoaOS", 0xFFFFFF, 0x20324A);
     console::fill_rect(x + 1, y + TITLE_H, w - 2, h - TITLE_H - 1, TERM_BG);
     text(x + 16, y + 44, "System: EnoaOS | Edice:", 0x8FA6C4, TERM_BG);
@@ -253,43 +295,56 @@ void paint_settings() {
 
 void paint_auth() {
     uint32_t center = fb_w / 2;
-    uint32_t y = fb_h >= 600 ? fb_h / 2 - 128 : 40;
-    auto centered = [&](uint32_t yy, const char* label, uint32_t color) {
-        uint32_t len = (uint32_t)strlen(label) * CW;
-        text(center > len / 2 ? center - len / 2 : 0, yy, label, color, bg_at(yy));
+    bool large = fb_w >= 800 && fb_h >= 600;
+    uint32_t w = large ? 480 : fb_w - 32;
+    uint32_t h = large ? 380 : 252;
+    uint32_t x = center - w / 2, y = fb_h > h ? (fb_h - h) / 2 : 0;
+    shadow(x, y, w, h);
+    round_rect(x, y, w, h, 18, 0x152139);
+    round_rect(x + 1, y + 1, w - 2, h - 2, 17, 0x101A2D);
+    auto centered = [&](uint32_t yy, const char* label, uint32_t color, unsigned scale) {
+        uint32_t length = 0; utf8::Decoder decoder;
+        for (const char* p = label; *p; p++) { uint32_t cp; if (decoder.feed((uint8_t)*p, cp)) length++; }
+        // Keep long translated messages within the card at all supported sizes.
+        if (length * CW * scale > w - 32) scale = 1;
+        uint32_t left = length * CW * scale < w - 24 ? center - length * CW * scale / 2 : x + 12;
+        scaled_text(left, yy, label, color, scale);
     };
     if (active_overlay == console::Overlay::Update) {
-        centered(y + 64, "EnoaOS", 0xFFFFFF);
-        centered(y + 108, auth_message, 0xB8C9DE);
-        console::fill_rect(center - 100, y + 150, 200, 3, 0x20324A);
-        console::fill_rect(center - 100, y + 150, 64, 3, 0x7CCBFF);
-        centered(y + 188, "Nevypinejte pocitac.", 0x8FA6C4);
+        centered(y + (large ? 72 : 30), "EnoaOS", 0xFFFFFF, large ? 3 : 2);
+        centered(y + (large ? 152 : 98), auth_message, 0xC0CDE4, 1);
+        uint32_t bar = w - 80;
+        round_rect(x + 40, y + (large ? 206 : 142), bar, 6, 3, 0x263855);
+        round_rect(x + 40, y + (large ? 206 : 142), bar / 3, 6, 3, 0x80B9FF);
+        centered(y + (large ? 260 : 184), "Nevypinejte pocitac.", 0x98AECB, 1);
         return;
     }
-    // Circular user avatar, drawn without any external UI toolkit.
-    for (int dy = -36; dy <= 36; dy++)
-        for (int dx = -36; dx <= 36; dx++)
-            if (dx * dx + dy * dy <= 36 * 36)
-                console::fill_rect(center + dx, y + 36 + dy, 1, 1, 0x294D70);
-    text(center - 8, y + 28, ">_", 0xFFFFFF, 0x294D70);
-    centered(y + 92, login_name[0] ? login_name : "Prihlaseni do EnoaOS", 0xFFFFFF);
-    uint32_t x = center - 144;
-    console::fill_rect(x, y + 128, 288, 36, 0x20324A);
-    console::fill_rect(x, y + 162, 288, 2, 0x7CCBFF);
+    uint32_t avatar_y = y + (large ? 76 : 38);
+    int radius = large ? 34 : 24;
+    for (int dy = -radius; dy <= radius; dy++) for (int dx = -radius; dx <= radius; dx++)
+        if (dx * dx + dy * dy <= radius * radius)
+            console::fill_rect(center + dx, avatar_y + dy, 1, 1, mix(0x689DFF, 0x7B60CA, (dy + radius), radius * 2));
+    // User silhouette instead of a terminal prompt icon.
+    for (int dy = -9; dy <= 9; dy++) for (int dx = -9; dx <= 9; dx++)
+        if (dx*dx + dy*dy <= 81) console::fill_rect(center + dx, avatar_y - 8 + dy, 1, 1, 0xF2F6FF);
+    round_rect(center - 18, avatar_y + 5, 36, 16, 8, 0xF2F6FF);
+    centered(y + (large ? 136 : 74), login_name[0] ? login_name : "Vitejte v EnoaOS", 0xFFFFFF, large ? 2 : 1);
+    uint32_t field_y = y + (large ? 204 : 108), field_x = x + 32, field_w = w - 64;
+    round_rect(field_x, field_y, field_w, 44, 7, 0x263751);
+    console::fill_rect(field_x + 8, field_y + 42, field_w - 16, 2, 0x8ABFFF);
     if (password_field) {
         char mask[30]; unsigned n = password_chars < 28 ? password_chars : 28;
         for (unsigned i = 0; i < n; i++) mask[i] = '*'; mask[n] = 0;
-        text(x + 12, y + 138, n ? mask : "Heslo", n ? 0xFFFFFF : 0x8FA6C4, 0x20324A);
-    } else text(x + 12, y + 138, login_name[0] ? login_name : "Uzivatelske jmeno", 0xFFFFFF, 0x20324A);
-    centered(y + 184, auth_message, 0xB8C9DE);
-    centered(y + 220, "Enter: pokracovat | Ctrl+Alt+C CZ / Ctrl+Alt+U US", 0x8FA6C4);
+        text(field_x + 16, field_y + 14, n ? mask : "Heslo", n ? 0xFFFFFF : 0x9CAFCB, 0x263751);
+    } else text(field_x + 16, field_y + 14, login_name[0] ? login_name : "Uzivatelske jmeno", 0xFFFFFF, 0x263751);
+    centered(field_y + 66, auth_message, 0xB8C9DE, 1);
+    centered(y + h - 34, "Enter: prihlasit | Ctrl+Alt+C CZ / U US", 0x839BBB, 1);
 }
 
 void paint_desktop() {
     for (uint32_t y = 0; y < fb_h; y++) {
-        uint32_t p = px(bg_at(y));
         auto* line = line_ptr(y);
-        for (uint32_t x = 0; x < fb_w; x++) line[x] = p;
+        for (uint32_t x = 0; x < fb_w; x++) line[x] = px(desktop_pixel(x, y));
     }
     if (active_overlay == console::Overlay::Login || active_overlay == console::Overlay::Update) {
         paint_auth();
@@ -298,10 +353,10 @@ void paint_desktop() {
     // The launcher remains visible with the terminal minimized.
     console::fill_rect(32, 64, 48, 40, 0x20324A);
     text(40, 76, ">_", 0x7CCBFF, 0x20324A);
-    text(24, 116, "Terminal", 0xD4DEEC, bg_at(116));
+    scaled_text(24, 116, "Terminal", 0xD4DEEC, 1);
     if (!visible && active_overlay == console::Overlay::None) {
-        text(32, 164, "Vitej v EnoaOS", 0xE6EDF7, bg_at(164));
-        text(32, 188, "Enter / Ctrl+T: otevrit terminal", 0x9EB3CF, bg_at(188));
+        scaled_text(32, 164, "Vitej v EnoaOS", 0xE6EDF7, 1);
+        scaled_text(32, 188, "Enter / Ctrl+T: otevrit terminal", 0x9EB3CF, 1);
     }
     // Keep the license notice on the desktop, outside the terminal contents.
     blend_watermark(0, 0, fb_w, fb_h);

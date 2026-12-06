@@ -7,6 +7,10 @@ All notable changes to EnoaOS are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- Upload-ready Czech product website, real download metadata, SHA-256 checksums
+  and a static channel.json generated from verified update packages in CI.
+- Aurora desktop ribbons, rounded panels, soft layered shadows and larger
+  sign-in typography with a native user avatar.
 - Graphical sign-in screen and pre-login splash for locally staged, signed
   updates; documented the planned EnoaSoft HTTPS channel contract.
 - Working Start menu (Win/F1) and system Settings (F2), keyboard navigation,

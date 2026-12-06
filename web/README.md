@@ -1,0 +1,35 @@
+# Web EnoaOS
+
+Statický český web určený do https://enoasoft.cz/enoaos/. Zdroj je v této složce;
+žádný framework, databáze ani externí fonty nejsou nutné. Interaktivní ukázka na
+webu je označený vizuální koncept, nikoli screenshot nebo OS běžící v prohlížeči.
+
+## Sestavení a nasazení
+
+Po `make iso update` spusť:
+
+```sh
+python3 tools/package-web.py --iso build/enoaos-0.6.0.iso --update build/enoaos-0.6.0.enu
+python3 tools/check-web.py
+```
+
+Nahraj **obsah** `build/web-enoaos/` do serverové složky pro `/enoaos/`.
+Stejný obsah je v `build/enoaos-web.zip`. GitHub Actions ho přikládá jako
+artefakt `enoaos-web`. Obsahuje HTML/CSS/JS, obě distribuční média,
+`releases.json`, `channel.json` a `SHA256SUMS`. Metadata i odkazy vznikají
+ze skutečných souborů; chybějící metadata na webu nabídnou GitHub Actions.
+
+Endpoint `/enoaos/channel.json` bude dostupný po tomto uploadu. Je to statické
+API pro aktuální verzi, velikost, URL a hash podepsaného balíku. **Kernel dosud
+neprovádí HTTPS kontrolu**, takže samotné nasazení webu nezapne online update.
+Balík musí mít podpis odpovídající kernelu. Veřejný vývojový klíč slouží pouze
+vývojovým sestavením. Pro produkci použij `--pub` s produkčním veřejným klíčem
+a odpovídající oficiální balíky. Soukromé klíče se do webu nikdy nekopírují.
+
+Na serveru nastav `Cache-Control: no-cache` pro HTML, JSON a rozpracované
+vývojové balíky; typ `application/json` pro JSON. Na Apache to řeší přiložený
+`.htaccess`, pokud server povoluje `mod_headers`. Pro nginx použij ekvivalentní
+konfiguraci hostitele. Nevytváří se přesměrování mimo `/enoaos/`.
+
+Před veřejným nasazením zkontroluj skutečné odkazy, úspěšný CI běh a zobrazení
+na mobilu i desktopu. V aktuální relaci nebyl dostupný prohlížeč pro vizuální QA.
