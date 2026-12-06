@@ -27,6 +27,9 @@ uint32_t  wall_top = color::BG, wall_bottom = color::BG;
 bool      ready = false;
 utf8::Decoder text_decoder;
 bool      desktop = false, visible = true;
+console::Overlay active_overlay = console::Overlay::None;
+unsigned selection;
+char settings_layout[32], settings_wallpaper[32], settings_edition[32];
 uint32_t  view_x, view_y;   // terminal text origin; row 0 is reserved
 uint32_t  win_x, win_y, win_w, win_h;
 char status_left[240], status_right[240];
@@ -63,7 +66,7 @@ inline uint32_t bg_at(uint32_t y) {
 inline volatile uint32_t* line_ptr(uint32_t y) { return (volatile uint32_t*)(fb + y * fb_pitch); }
 
 void render_cell(uint32_t col, uint32_t row) {
-    if (desktop && !visible) return;
+    if (desktop && (!visible || active_overlay != console::Overlay::None)) return;
     const Cell& cell = grid[row][col];
     const uint8_t* g = FONT[utf8::glyph(cell.c)];
     uint32_t pf = px(cell.fg);
@@ -143,13 +146,17 @@ void layout_watermark() {
 
 // All desktop labels use the same built-in bitmap font as the terminal.
 void text(uint32_t x, uint32_t y, const char* s, uint32_t color, uint32_t bg) {
-    for (; *s && x + CW <= fb_w; s++, x += CW) {
-        const uint8_t* glyph = FONT[(uint8_t)*s & 127];
+    utf8::Decoder decoder;
+    for (; *s && x + CW <= fb_w; s++) {
+        uint32_t codepoint;
+        if (!decoder.feed((uint8_t)*s, codepoint)) continue;
+        const uint8_t* glyph = FONT[utf8::glyph(codepoint)];
         for (uint32_t dy = 0; dy < CH && y + dy < fb_h; dy++) {
             auto* line = line_ptr(y + dy) + x;
             for (uint32_t dx = 0; dx < CW; dx++)
                 line[dx] = px(glyph[dy] & (0x80 >> dx) ? color : bg);
         }
+        x += CW;
     }
 }
 
@@ -206,6 +213,41 @@ void paint_terminal() {
     redraw_rows(1, nrows);
 }
 
+void menu_item(uint32_t x, uint32_t y, uint32_t width, const char* label, unsigned index) {
+    uint32_t bg = selection == index ? 0x294D70 : TERM_BG;
+    console::fill_rect(x, y, width, 28, bg);
+    text(x + 12, y + 6, label, selection == index ? 0xFFFFFF : 0xB8C9DE, bg);
+}
+
+void paint_start() {
+    uint32_t x = 12, w = fb_w > 440 ? 384 : fb_w - 24;
+    uint32_t y = fb_h - PANEL_H - 204;
+    console::fill_rect(x + 4, y + 4, w, 196, 0x070A10);
+    console::fill_rect(x, y, w, 196, 0x20324A);
+    text(x + 16, y + 12, "EnoaOS | Start", 0xFFFFFF, 0x20324A);
+    console::fill_rect(x + 1, y + 40, w - 2, 155, TERM_BG);
+    const char* items[] = {"Enoa Terminal", "Nastaveni", "Odhlasit uzivatele", "Vypnout pocitac"};
+    for (unsigned i = 0; i < 4; i++) menu_item(x + 8, y + 46 + i * 30, w - 16, items[i], i);
+    text(x + 12, y + 174, "Sipky / Enter | Esc zavrit", 0x8FA6C4, TERM_BG);
+}
+
+void paint_settings() {
+    uint32_t w = fb_w >= 800 ? 640 : fb_w - 32;
+    uint32_t h = fb_h >= 320 ? 232 : 224;
+    uint32_t x = (fb_w - w) / 2, y = fb_h >= 320 ? 44 : 36;
+    console::fill_rect(x + 5, y + 5, w, h, 0x070A10);
+    console::fill_rect(x, y, w, h, 0x20324A);
+    text(x + 16, y + 8, "Nastaveni EnoaOS", 0xFFFFFF, 0x20324A);
+    console::fill_rect(x + 1, y + TITLE_H, w - 2, h - TITLE_H - 1, TERM_BG);
+    text(x + 16, y + 44, "System: EnoaOS | Edice:", 0x8FA6C4, TERM_BG);
+    text(x + 200, y + 44, settings_edition, 0xE6EDF7, TERM_BG);
+    menu_item(x + 12, y + 72, w - 24, "Klavesnice: prepnout CZ / US", 0);
+    text(x + 28, y + 108, settings_layout, 0x7CCBFF, TERM_BG);
+    menu_item(x + 12, y + 136, w - 24, "Vzhled: dalsi tapeta", 1);
+    text(x + 28, y + 172, settings_wallpaper, 0x7CCBFF, TERM_BG);
+    text(x + 16, y + 204, "Sipky / Enter | Esc zpet", 0x8FA6C4, TERM_BG);
+}
+
 void paint_desktop() {
     for (uint32_t y = 0; y < fb_h; y++) {
         uint32_t p = px(bg_at(y));
@@ -216,20 +258,22 @@ void paint_desktop() {
     console::fill_rect(32, 64, 48, 40, 0x20324A);
     text(40, 76, ">_", 0x7CCBFF, 0x20324A);
     text(24, 116, "Terminal", 0xD4DEEC, bg_at(116));
-    if (!visible) {
+    if (!visible && active_overlay == console::Overlay::None) {
         text(32, 164, "Vitej v EnoaOS", 0xE6EDF7, bg_at(164));
         text(32, 188, "Enter / Ctrl+T: otevrit terminal", 0x9EB3CF, bg_at(188));
     }
     // Keep the license notice on the desktop, outside the terminal contents.
     blend_watermark(0, 0, fb_w, fb_h);
-    paint_terminal();
+    if (active_overlay == console::Overlay::Start) paint_start();
+    else if (active_overlay == console::Overlay::Settings) paint_settings();
+    else paint_terminal();
     uint32_t py = fb_h - PANEL_H;
     console::fill_rect(0, py, fb_w, PANEL_H, 0x0B1019);
     console::fill_rect(12, py + 7, 88, 26, 0x294D70);
-    text(24, py + 12, "EnoaOS", 0xFFFFFF, 0x294D70);
+    text(24, py + 12, "Start", 0xFFFFFF, 0x294D70);
     text(120, py + 12, visible ? "[ Terminal ]" : "  Terminal  ", 0x7CCBFF, 0x0B1019);
     if (fb_w >= 800)
-        text(288, py + 12, "Ctrl+T terminal  |  Ctrl+D plocha  |  console: cela obrazovka", 0x8FA6C4, 0x0B1019);
+        text(288, py + 12, "Win / F1 Start  |  F2 Nastaveni  |  Ctrl+T terminal", 0x8FA6C4, 0x0B1019);
     paint_status();
 }
 
@@ -241,6 +285,7 @@ void init(const enoa::Framebuffer& f) {
     fb = (uint8_t*)f.virt; fb_w = f.width; fb_h = f.height; fb_pitch = f.pitch;
     rgbx = f.format == enoa::FB_RGBX;
     desktop = false; visible = true;
+    active_overlay = Overlay::None;
     layout();
     ready = true;
     clear();
@@ -287,18 +332,46 @@ void set_desktop(bool enabled) {
     // The desktop requires enough room for the title, panel and two text rows.
     enabled = enabled && fb_w >= 400 && fb_h >= 300;
     if (desktop == enabled) { show_terminal(true); return; }
-    desktop = enabled; visible = true;
+    desktop = enabled; visible = true; active_overlay = Overlay::None;
     layout();
     clear();
 }
 
 bool desktop_enabled() { return desktop; }
-bool terminal_visible() { return !desktop || visible; }
+bool terminal_visible() { return !desktop || (visible && active_overlay == Overlay::None); }
 
 void show_terminal(bool show) {
-    if (!desktop || visible == show) return;
-    visible = show;
+    if (!desktop || (visible == show && active_overlay == Overlay::None)) return;
+    visible = show; active_overlay = Overlay::None;
     repaint(); // retained grid: hiding never destroys terminal output
+}
+
+Overlay overlay() { return active_overlay; }
+unsigned selected_item() { return selection; }
+
+void toggle_start() {
+    if (!desktop) return;
+    active_overlay = active_overlay == Overlay::Start ? Overlay::None : Overlay::Start;
+    selection = 0;
+    repaint();
+}
+
+void show_settings(const char* layout, const char* wallpaper, const char* edition) {
+    if (!desktop) return;
+    auto copy = [](char* dst, const char* src) {
+        unsigned i = 0; for (; src[i] && i < 31; i++) dst[i] = src[i]; dst[i] = 0;
+    };
+    copy(settings_layout, layout); copy(settings_wallpaper, wallpaper); copy(settings_edition, edition);
+    bool entering = active_overlay != Overlay::Settings;
+    active_overlay = Overlay::Settings;
+    if (entering) selection = 0;
+    repaint();
+}
+
+void select_item(unsigned index) {
+    if (active_overlay == Overlay::None) return;
+    selection = index % (active_overlay == Overlay::Start ? 4 : 2);
+    repaint();
 }
 
 void set_wallpaper(uint32_t top, uint32_t bottom) {
@@ -332,7 +405,7 @@ void set_status(const char* left, const char* right) {
 
 void draw_cursor(bool on) {
     if (!ready) return;
-    if (desktop && !visible) return;
+    if (!terminal_visible()) return;
     if (on) fill_rect(view_x + cx * CW, view_y + cy * CH + CH - 3, CW, 2, fg);
     else draw_cell(cx, cy);
 }

@@ -58,6 +58,54 @@ bool resolve(const char* arg, char* out) {
     return true;
 }
 
+void settings_window(const char* wallpaper_note = nullptr, bool saved = true) {
+    const char* layout = keyboard::layout() == keyboard::Layout::CZ ? "CZ QWERTZ" : "US QWERTY";
+    if (!saved) layout = "Zmeneno, ale neulozeno na disk";
+    IrqGuard g;
+    console::show_settings(layout, wallpaper_note ? wallpaper_note : appearance::current_theme(),
+                           license::edition_name(license::current().edition));
+}
+
+// 0 = ordinary shell input, 1 = handled by desktop, 2 = logout requested.
+int desktop_input(uint8_t c) {
+    if (c == 31) { IrqGuard g; console::toggle_start(); return 1; }
+    if (c == 30) { settings_window(); return 1; }
+    console::Overlay view = console::overlay();
+    if (view == console::Overlay::None || c == 4 || c == 20) return 0;
+    if (c == 27) { IrqGuard g; console::toggle_start(); return 1; }
+    unsigned index = console::selected_item();
+    unsigned count = view == console::Overlay::Start ? 4 : 2;
+    if (c == 16 || c == 14 || c == '\t') {
+        IrqGuard g;
+        console::select_item((index + (c == 16 ? count - 1 : 1)) % count);
+        return 1;
+    }
+    if (c != '\n') return 1;
+    if (view == console::Overlay::Start) {
+        switch (index) {
+        case 0: { IrqGuard g; console::show_terminal(true); return 1; }
+        case 1: settings_window(); return 1;
+        case 2: return 2;
+        case 3: acpi::shutdown(); return 1;
+        }
+    } else if (index == 0) {
+        bool cz = keyboard::layout() != keyboard::Layout::CZ;
+        keyboard::set_layout(cz ? keyboard::Layout::CZ : keyboard::Layout::US);
+        vfs::mkdir("/etc");
+        int e = vfs::write_all("/etc/keymap", cz ? "cz" : "us", 2);
+        settings_window(nullptr, !e);
+    } else {
+        if (!license::custom_wallpaper()) { settings_window("Free: vyzaduje edici Osobni"); return 1; }
+        int n;
+        const appearance::Theme* themes = appearance::themes(&n);
+        int current = 0;
+        for (int i = 0; i < n; i++) if (!strcmp(themes[i].name, appearance::current_theme())) current = i;
+        int e = appearance::set_theme(themes[(current + 1) % n].name);
+        settings_window(e ? "Tapeta zmenena, ulozeni selhalo" : nullptr);
+    }
+    return 1;
+}
+
 int read_line(char* buf, int max, bool secret = false, bool desktop_controls = false) {
     int len = 0;
     utf8::Decoder input_decoder;
@@ -66,6 +114,9 @@ int read_line(char* buf, int max, bool secret = false, bool desktop_controls = f
         uint8_t c = (uint8_t)keyboard::getchar();
         console::draw_cursor(false);
         if (desktop_controls && console::desktop_enabled()) {
+            int action = desktop_input(c);
+            if (action == 2) { buf[0] = 0; return -1; }
+            if (action == 1) continue;
             IrqGuard g;
             if (c == 4 || c == 27) { console::show_terminal(false); continue; } // Ctrl+D / Esc
             if (c == 20) { console::show_terminal(true); continue; }          // Ctrl+T
@@ -721,6 +772,8 @@ void cmd_keymap(const char* arg) {
 const Cmd CMDS[] = {
     {"help",     cmd_help,     "tento seznam"},
     {"keymap",   cmd_keymap,   "rozlozeni klavesnice cz|us"},
+    {"start",    [](const char*) { IrqGuard g; console::set_desktop(true); console::toggle_start(); }, "nabidka Start (Win / F1)"},
+    {"settings", [](const char*) { { IrqGuard g; console::set_desktop(true); } settings_window(); }, "nastaveni systemu (F2)"},
     {"desktop",  [](const char*) { IrqGuard g; console::set_desktop(true); console::show_terminal(false); }, "plocha (Enter / Ctrl+T otevre terminal)"},
     {"terminal", [](const char*) { IrqGuard g; console::set_desktop(true); }, "Enoa Terminal v okne"},
     {"console",  [](const char*) { IrqGuard g; console::set_desktop(false); }, "konzole pres celou obrazovku"},
@@ -923,7 +976,9 @@ void session() {
     char line[LINE_MAX];
     for (;;) {
         prompt();
-        if (!read_line(line, LINE_MAX, false, true) || !line[0]) continue;
+        int length = read_line(line, LINE_MAX, false, true);
+        if (length < 0) return; // logout selected in Start
+        if (!length || !line[0]) continue;
         memcpy(history, line, LINE_MAX);
         const char* arg = split(line);
         bool found = false;

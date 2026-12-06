@@ -7,6 +7,9 @@ All notable changes to EnoaOS are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- Working Start menu (Win/F1) and system Settings (F2), keyboard navigation,
+  terminal launch, logout/shutdown and saved keyboard/wallpaper settings.
+- Developer platform milestones for native tools, Enoa Engine and VS Code.
 - Czech QWERTZ keyboard by default, AltGr and dead accents; persistent `keymap
   cz|us`, login-safe Ctrl+Alt+C/U, UTF-8 terminal input and Latin Extended-A font.
 - Initial keyboard-operated desktop with wallpaper, panel and Enoa Terminal;

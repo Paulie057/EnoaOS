@@ -114,6 +114,9 @@ unsigned Keymap::feed(uint8_t sc, uint32_t out[2]) {
     if (ext) {
         if (code == 0x1C) c = '\n'; // keypad Enter
         if (code == 0x35) c = '/';
+        if (code == 0x48) c = 16;   // Up (also Ctrl+P)
+        if (code == 0x50) c = 14;   // Down (also Ctrl+N)
+        if (code == 0x5B || code == 0x5C) c = 31; // Super / Windows: Start
     } else if (layout_ == Layout::CZ) {
         c = altgr_ ? altgr(code) : (shift ? CZ_SHIFT[code] : CZ[code]);
         if (code == 0x56 && !altgr_) c = shift ? '|' : '\\';
@@ -121,6 +124,8 @@ unsigned Keymap::feed(uint8_t sc, uint32_t out[2]) {
         c = shift ? US_SHIFT[code] : US[code];
         if (code == 0x56) c = shift ? '>' : '<';
     }
+    if (!ext && code == 0x3B) c = 31; // F1: Start
+    if (!ext && code == 0x3C) c = 30; // F2: Settings
     if (!c) return 0;
     if (caps_) {
         // CapsLock affects letters, including accented top-row letters; Shift

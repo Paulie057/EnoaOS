@@ -45,6 +45,9 @@ int main() {
     none(map, 0xE0); none(map, 0x2A); key(map, 0x10, 'q');
     none(map, 0xE1); for (uint8_t sc : {0x1D,0x45,0xE1,0x9D,0xC5}) none(map, sc);
     key(map, 0x10, 'q');
+    none(map, 0xE0); key(map, 0x5B, 31); // Start key
+    key(map, 0x3B, 31); key(map, 0x3C, 30); // F1 / F2
+    none(map, 0xE0); key(map, 0x48, 16); none(map, 0xE0); key(map, 0x50, 14);
     none(map, 0x1D); key(map, 0x2E, 3); key(map, 0x20, 4); key(map, 0x14, 20);
     none(map, 0x38); none(map, 0x16); assert(map.layout() == keyboard::Layout::US);
     none(map, 0xB8); none(map, 0x9D);

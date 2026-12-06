@@ -26,6 +26,22 @@ static void check_mode(uint32_t w, uint32_t h, uint32_t format) {
     const auto hidden = pixels;
     console::show_terminal(true);
     assert(pixels == visible); // restore must retain every glyph and colour
+    if (desktop) {
+        console::toggle_start();
+        assert(console::overlay() == console::Overlay::Start);
+        const auto start = pixels;
+        console::draw_cursor(true);
+        assert(pixels == start); // terminal cursor cannot paint over the launcher
+        console::select_item(3); assert(console::selected_item() == 3);
+        assert(pixels != start); // moving selection changes the rendered menu
+        console::toggle_start(); assert(pixels == visible);
+        console::show_settings("CZ QWERTZ", "default", "Free");
+        assert(console::overlay() == console::Overlay::Settings);
+        console::select_item(1); assert(console::selected_item() == 1);
+        console::show_settings("US QWERTY", "aurora", "EnoaSoft");
+        assert(console::selected_item() == 1); // refresh keeps keyboard focus
+        console::show_terminal(true); assert(pixels == visible);
+    }
     console::show_terminal(false);
     if (desktop) {
         console::write("output while minimized\n");

@@ -129,8 +129,11 @@ More options (debugging with GDB, custom OVMF paths, toolchain notes) are in
 ## Using the system
 
 The initial desktop includes a keyboard-operated **Enoa Terminal** window.
+Win/F1 opens Start; F2 opens system settings for keyboard layout and wallpaper.
 Use Enter / Ctrl+T to open it and Ctrl+D / Esc at the shell prompt to hide it.
 `desktop`, `terminal` and `console` switch views. See [desktop controls and limits](docs/DESKTOP.md).
+The [developer platform plan](docs/DEVELOPER_PLATFORM.md) tracks the work required
+for native Enoa Engine, development tools and eventually VS Code / Code - OSS.
 
 ```text
 paulie@devbox /home/paulie > help                     # all commands

@@ -33,6 +33,12 @@ void set_desktop(bool enabled);
 bool desktop_enabled();
 void show_terminal(bool visible);
 bool terminal_visible();
+enum class Overlay { None, Start, Settings };
+Overlay overlay();
+void toggle_start();
+void show_settings(const char* layout, const char* wallpaper, const char* edition);
+void select_item(unsigned index);
+unsigned selected_item();
 
 // raw pixel access (programs, future GUI)
 void fill_rect(uint32_t x, uint32_t y, uint32_t w, uint32_t h, uint32_t rgb);

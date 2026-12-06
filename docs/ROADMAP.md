@@ -17,6 +17,10 @@ licensing and tooling. Milestones are ordered by dependency.
 
 ## Next
 
+The product target is a working developer OS, including Enoa Engine and an
+editor such as VS Code. See [DEVELOPER_PLATFORM.md](DEVELOPER_PLATFORM.md) for
+dependencies and acceptance criteria; these applications are not yet supported.
+
 ### 0.7 Networking
 - NIC drivers for the common virtual machines: Intel e1000 (QEMU, VirtualBox
   "Intel PRO/1000"), AMD PCnet (VirtualBox default), virtio-net.
@@ -26,6 +30,8 @@ licensing and tooling. Milestones are ordered by dependency.
 ### 0.8 Desktop, first steps
 - Initial keyboard-operated desktop and one retained terminal window are implemented;
   see [DESKTOP.md](DESKTOP.md) for controls and current limits.
+- Start and Settings now offer working keyboard navigation, terminal launch,
+  logout/shutdown, persisted keyboard layout and edition-aware wallpaper selection.
 - PS/2 and USB-tablet mouse, double-buffered compositor on the framebuffer.
 - Windows with title bars, focus and dragging; desktop with wallpaper and the
   license watermark; a panel with clock and edition.

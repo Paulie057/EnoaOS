@@ -16,6 +16,10 @@ se otevře plocha. V live ISO zůstává terminál otevřený s pokyny k instala
 | `terminal` | Přepne do terminálu v okně |
 | `console` | Přepne do konzole přes celou obrazovku |
 | Ctrl+L nebo `clear` | Vyčistí terminál |
+| Win / F1 nebo `start` | Otevře nabídku Start |
+| F2 nebo `settings` | Otevře vlastní Nastavení EnoaOS |
+| Šipky nahoru/dolů, Tab, Enter | Výběr a potvrzení položky nabídky |
+| Esc v nabídce Start / Nastavení | Zavře nabídku / vrátí se do Startu |
 | `keymap cz` / `keymap us` | Změní a uloží rozložení klávesnice |
 | Ctrl+Alt+C / Ctrl+Alt+U | Okamžitě vybere CZ / US, funguje i při přihlašování |
 
@@ -35,8 +39,13 @@ obrazovku. Skrytí a opětovné otevření okna text nemaže. Příkazy, lokáln
 licence, instalace a aktualizace používají stávající shell. Klávesové zkratky
 plochy fungují při zadávání příkazu; nepřebírají vstup hesel ani spuštěných aplikací.
 
-Toto je první základ desktopu: ovládání klávesnicí, jedno pevné okno, vykreslování
-v kernelu. Myš, přesouvání oken, více terminálů, scrollback a schránka zatím nejsou
+Start otevírá terminál, nastavení, odhlášení a vypnutí. Nastavení nabízí přepnutí
+a uložení CZ/US klávesnice, výběr další tapety a zobrazení edice. Free edice
+při pokusu o změnu tapety zobrazí požadavek na edici Osobní. Nabídky se otevírají
+jen v přihlášené nebo live shellové relaci; nepřebírají zadávání hesla ani vstup aplikace.
+
+Toto je první základ desktopu: ovládání klávesnicí, jeden terminál a nabídky,
+vykreslování v kernelu. Myš, přesouvání oken, více terminálů, scrollback a schránka zatím nejsou
 implementované. Grafické ukázkové aplikace stále kreslí přímo na framebuffer;
 jejich výstup není izolovaný do oken. Příkaz `desktop` plochu překreslí.
 
