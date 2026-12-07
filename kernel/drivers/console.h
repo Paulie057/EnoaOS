@@ -33,7 +33,7 @@ void set_desktop(bool enabled);
 bool desktop_enabled();
 void show_terminal(bool visible);
 bool terminal_visible();
-enum class Overlay { None, Start, Settings, Login, Update };
+enum class Overlay { None, Start, Settings, Login, Update, Files };
 Overlay overlay();
 void toggle_start();
 void show_settings(const char* layout, const char* wallpaper, const char* edition);
@@ -46,4 +46,13 @@ void show_update(const char* message);
 void fill_rect(uint32_t x, uint32_t y, uint32_t w, uint32_t h, uint32_t rgb);
 uint32_t width();
 uint32_t height();
+}
+
+namespace console {
+struct FileRow { char name[128];bool dir; };
+void show_files(const char* path,const FileRow* rows,unsigned count,unsigned selected,const char* preview,const char* message);
+unsigned picked_file();
+int pointer_event(int dx,int dy,uint8_t buttons);
+void pointer_enable();
+void set_input_layout(bool cz);
 }

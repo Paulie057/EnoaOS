@@ -53,3 +53,16 @@ jejich výstup není izolovaný do oken. Příkaz `desktop` plochu překreslí.
 při skrytí, výstup na pozadí, scrollování pouze uvnitř okna, hranice paměti,
 rozteč řádků a oba formáty RGB/BGR. Plné ověření startu a instalace vyžaduje
 `make test` a `make test-install`, případně spuštění nového ISO ve VirtualBoxu.
+
+## 0.6.2: PS/2 mouse and Enoa Soubory
+
+Use VirtualBox PS/2 Mouse as pointing device. USB tablet is not supported.
+The panel launches Start, Terminal and Soubory. F3 or `files` opens the file explorer.
+Click a row to select; click the selected row or press Enter to open. Backspace
+returns to the parent folder or closes a text preview; Ctrl+R refreshes.
+Lists show up to 128 entries; arrow keys scroll the selection. Text previews
+read at most 2047 bytes and never execute or modify the file.
+
+This increment does not yet include window dragging, resizing, file creation,
+copy/paste, deletion, scroll wheel, or USB HID. Existing terminal output is retained.
+The login now displays the active CZ/US layout.

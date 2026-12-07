@@ -66,8 +66,36 @@ void settings_window(const char* wallpaper_note = nullptr, bool saved = true) {
                            license::edition_name(license::current().edition));
 }
 
+console::FileRow browse_rows[128]; unsigned browse_count,browse_selected;
+char browse_path[256]="/",browse_preview[2048],browse_message[96]="Enter otevrit | Backspace nahoru | Ctrl+R obnovit";
+bool browse_collect(const vfs::DirEntry& e,void*){
+ if(!strcmp(e.name,".")||!strcmp(e.name,".."))return true;
+ if(browse_count==128)return false;auto& row=browse_rows[browse_count++];
+ memcpy(row.name,e.name,sizeof(row.name));row.name[127]=0;row.dir=e.dir;return true;
+}
+void browse_paint(){IrqGuard g;console::show_files(browse_path,browse_rows,browse_count,browse_selected,browse_preview,browse_message);}
+void browse_refresh(){browse_count=0;browse_selected=0;browse_preview[0]=0;
+ if(!vfs::list(browse_path,browse_collect,nullptr)&&browse_count<128)memcpy(browse_message,"Slozku nelze precist",21);
+ browse_paint();}
+void cmd_files(const char*){const auto* u=users::current();const char* path=u?u->home:"/";memcpy(browse_path,path,strlen(path)+1);browse_refresh();}
+bool browse_key(uint8_t c){
+ if(c==27){IrqGuard g;console::show_terminal(false);return true;}
+ if(c==25){browse_selected=console::picked_file();browse_paint();return true;}
+ if(c==18){browse_refresh();return true;}
+ if(c==16||c==14){if(c==16&&browse_selected)browse_selected--;if(c==14&&browse_selected+1<browse_count)browse_selected++;browse_paint();return true;}
+ if(c=='\b'){if(browse_preview[0]){browse_preview[0]=0;browse_paint();return true;}char path[256];if(vfs::normalize(browse_path,"..",path,sizeof(path))){memcpy(browse_path,path,strlen(path)+1);browse_refresh();}return true;}
+ if(c=='\n'&&browse_selected<browse_count){char path[256];auto& row=browse_rows[browse_selected];if(!vfs::normalize(browse_path,row.name,path,sizeof(path)))return true;
+ if(row.dir){memcpy(browse_path,path,strlen(path)+1);browse_refresh();return true;}
+ auto* file=vfs::open(path);if(!file)return true;int64_t n=vfs::read(file,browse_preview,sizeof(browse_preview)-1);vfs::close(file);if(n<0)n=0;
+ bool binary=false;for(int64_t i=0;i<n;i++)if((uint8_t)browse_preview[i]<32&&browse_preview[i]!='\n'&&browse_preview[i]!='\r'&&browse_preview[i]!='\t')binary=true;
+ if(binary){browse_preview[0]=0;memcpy(browse_message,"Binarni soubor: bez textoveho nahledu",37);}else browse_preview[n]=0;browse_paint();return true;}
+ return true;
+}
+
 // 0 = ordinary shell input, 1 = handled by desktop, 2 = logout requested.
 int desktop_input(uint8_t c) {
+    if(c==28){cmd_files("");return 1;}
+    if(console::overlay()==console::Overlay::Files&&c!=20&&c!=31&&c!=30){browse_key(c);return 1;}
     if (c == 31) { IrqGuard g; console::toggle_start(); return 1; }
     if (c == 30) { settings_window(); return 1; }
     console::Overlay view = console::overlay();
@@ -771,6 +799,7 @@ void cmd_keymap(const char* arg) {
 }
 const Cmd CMDS[] = {
     {"help",     cmd_help,     "tento seznam"},
+    {"files",cmd_files,"Enoa Soubory (F3)"},
     {"keymap",   cmd_keymap,   "rozlozeni klavesnice cz|us"},
     {"start",    [](const char*) { IrqGuard g; console::set_desktop(true); console::toggle_start(); }, "nabidka Start (Win / F1)"},
     {"settings", [](const char*) { { IrqGuard g; console::set_desktop(true); } settings_window(); }, "nastaveni systemu (F2)"},
@@ -976,7 +1005,7 @@ void run(const enoa::BootInfo* bi) {
     }
     {
         IrqGuard g;
-        console::set_desktop(true);
+        console::set_desktop(true);console::pointer_enable();
     }
     if (sys_info::live()) {
         static users::User live{"live", true, "/"};

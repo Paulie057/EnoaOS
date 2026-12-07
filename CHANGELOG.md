@@ -141,3 +141,9 @@ All notable changes to EnoaOS are documented here. The format follows
 [0.3.0]: https://github.com/Paulie057/EnoaOS/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/Paulie057/EnoaOS/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/Paulie057/EnoaOS/releases/tag/v0.1.0
+
+## 0.6.2
+
+- PS/2 mouse with IRQ12, bounded event queue, software cursor and panel clicks.
+- Enoa Soubory: real directory navigation, keyboard selection, bounded text preview.
+- Visible login keyboard layout and mouse decoder tests.

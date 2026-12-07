@@ -238,3 +238,8 @@ help:
 
 -include $(KERNEL_OBJ:.o=.d)
 .SECONDARY:
+
+test-mouse:
+	@mkdir -p $(BUILD)/tests
+	$(CXX) -std=c++20 -O2 tests/mouse_test.cpp -o $(BUILD)/tests/mouse_test
+	$(BUILD)/tests/mouse_test

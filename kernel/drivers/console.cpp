@@ -29,6 +29,12 @@ utf8::Decoder text_decoder;
 bool      desktop = false, visible = true;
 console::Overlay active_overlay = console::Overlay::None;
 unsigned selection;
+console::FileRow file_rows[128];unsigned file_count,file_selected,file_offset;
+char file_path[256],file_preview[2048],file_message[96];
+bool pointer_on=false,pointer_drawn=false,input_cz=true;int mx,my,oldx,oldy;uint8_t buttons;
+uint32_t saved_pointer[16*22],painted_pointer[16*22];
+void hide_pointer();void draw_pointer();void paint_files();
+
 char settings_layout[32], settings_wallpaper[32], settings_edition[32];
 char login_name[32], auth_message[128];
 unsigned password_chars;
@@ -69,6 +75,10 @@ inline uint32_t bg_at(uint32_t y) {
 
 inline volatile uint32_t* line_ptr(uint32_t y) { return (volatile uint32_t*)(fb + y * fb_pitch); }
 
+void hide_pointer(){if(!pointer_drawn)return;
+ for(int y=0;y<22;y++)for(int x=0;x<16;x++){int xx=oldx+x,yy=oldy+y;if(xx>=int(fb_w)||yy>=int(fb_h))continue;auto* p=line_ptr(yy)+xx;unsigned i=y*16+x;if(*p==painted_pointer[i])*p=saved_pointer[i];}pointer_drawn=false;}
+void draw_pointer(){if(!pointer_on||!desktop||pointer_drawn)return;oldx=mx;oldy=my;
+ for(int y=0;y<22;y++)for(int x=0;x<16;x++){int xx=mx+x,yy=my+y;if(xx>=int(fb_w)||yy>=int(fb_h))continue;auto* p=line_ptr(yy)+xx;unsigned i=y*16+x;saved_pointer[i]=*p;if((y<18&&x<=y/2)||(y>=12&&x>=5&&x<=7))*p=px(x==0||x==y/2?0x101827:0xFFFFFF);painted_pointer[i]=*p;}pointer_drawn=true;}
 void render_cell(uint32_t col, uint32_t row) {
     if (desktop && (!visible || active_overlay != console::Overlay::None)) return;
     const Cell& cell = grid[row][col];
@@ -293,6 +303,24 @@ void paint_settings() {
     text(x + 16, y + 204, "Sipky / Enter | Esc zpet", 0x8FA6C4, TERM_BG);
 }
 
+void paint_files(){
+ unsigned x=16,y=48,w=fb_w-32,h=fb_h-104;
+ shadow(x,y,w,h);round_rect(x,y,w,h,12,TERM_BG);
+ console::fill_rect(x,y,w,32,0x20324A);text(x+16,y+8,"Enoa Soubory",0xFFFFFF,0x20324A);
+ text(x+w-24,y+8,"x",0xFFFFFF,0x20324A);
+ text(x+16,y+46,"< Nahoru",0x8ABFFF,TERM_BG);text(x+120,y+46,"Obnovit",0x8ABFFF,TERM_BG);
+ console::fill_rect(x+12,y+72,w-24,28,0x19263B);
+ char path[256];unsigned limit=(w-48)/8;if(limit>255)limit=255;unsigned k=0;for(;file_path[k]&&k<limit;k++)path[k]=file_path[k];path[k]=0;text(x+24,y+78,path,0xFFFFFF,0x19263B);
+ unsigned page=(h-150)/28;if(!page)page=1;
+ if(file_preview[0]){unsigned row=0,col=0;for(const char* p=file_preview;*p&&row<(h-148)/18;p++){if(*p=='\n'){row++;col=0;continue;}if(*p=='\r')continue;char c[2]={*p,0};text(x+24+col*8,y+112+row*18,c,0xD6E4FA,TERM_BG);if(++col>=(w-48)/8){row++;col=0;}}}
+ else for(unsigned i=0;i<page&&file_offset+i<file_count;i++){
+ unsigned n=file_offset+i,yy=y+108+i*28;uint32_t bg=n==file_selected?0x294D70:TERM_BG;
+ round_rect(x+12,yy,w-24,27,5,bg);console::fill_rect(x+24,yy+7,18,14,file_rows[n].dir?0xF1BC62:0x8ABFFF);
+ char name[128];unsigned cap=(w-96)/8;if(cap>127)cap=127;unsigned j=0;for(;file_rows[n].name[j]&&j<cap;j++)name[j]=file_rows[n].name[j];name[j]=0;text(x+56,yy+6,name,0xE2ECFA,bg);
+ }
+ text(x+16,y+h-24,file_message,0x8FA6C4,TERM_BG);
+}
+
 void paint_auth() {
     uint32_t center = fb_w / 2;
     bool large = fb_w >= 800 && fb_h >= 600;
@@ -338,7 +366,7 @@ void paint_auth() {
         text(field_x + 16, field_y + 14, n ? mask : "Heslo", n ? 0xFFFFFF : 0x9CAFCB, 0x263751);
     } else text(field_x + 16, field_y + 14, login_name[0] ? login_name : "Uzivatelske jmeno", 0xFFFFFF, 0x263751);
     centered(field_y + 66, auth_message, 0xB8C9DE, 1);
-    centered(y + h - 34, "Enter: prihlasit | Ctrl+Alt+C CZ / U US", 0x839BBB, 1);
+    centered(y + h - 34, input_cz?"CZ QWERTZ | Ctrl+Alt+U: US":"US QWERTY | Ctrl+Alt+C: CZ", 0x8ABFFF, 1);
 }
 
 void paint_desktop() {
@@ -363,6 +391,7 @@ void paint_desktop() {
     blend_watermark(0, 0, fb_w, fb_h);
     if (active_overlay == console::Overlay::Start) paint_start();
     else if (active_overlay == console::Overlay::Settings) paint_settings();
+    else if(active_overlay==console::Overlay::Files)paint_files();
     else paint_terminal();
     uint32_t py = fb_h - PANEL_H;
     console::fill_rect(0, py, fb_w, PANEL_H, 0x0B1019);
@@ -371,6 +400,7 @@ void paint_desktop() {
     text(120, py + 12, visible ? "[ Terminal ]" : "  Terminal  ", 0x7CCBFF, 0x0B1019);
     if (fb_w >= 800)
         text(288, py + 12, "Win / F1 Start  |  F2 Nastaveni  |  Ctrl+T terminal", 0x8FA6C4, 0x0B1019);
+    text(240,fb_h-28,"Soubory [F3]",0x8ABFFF,0x0B1019);
     paint_status();
 }
 
@@ -417,7 +447,8 @@ void clear() {
 
 void repaint() {
     if (!ready) return;
-    if (desktop) { paint_desktop(); return; }
+    hide_pointer();
+    if (desktop) { paint_desktop(); draw_pointer(); return; }
     for (uint32_t y = CH; y < fb_h; y++) {
         uint32_t p = px(bg_at(y));
         auto* line = line_ptr(y);
@@ -454,7 +485,7 @@ void show_login(const char* username, unsigned chars, bool secret, const char* m
     i = 0; for (; message[i] && i < sizeof(auth_message) - 1; i++) auth_message[i] = message[i]; auth_message[i] = 0;
     password_chars = chars; password_field = secret;
     active_overlay = Overlay::Login;
-    if (existing) paint_auth(); else repaint();
+    hide_pointer(); if (existing) {paint_auth();draw_pointer();} else repaint();
 }
 
 void show_update(const char* message) {
@@ -529,6 +560,7 @@ void putc(char byte) {
     if (!ready) return;
     uint32_t c;
     if (!text_decoder.feed((uint8_t)byte, c)) return;
+    hide_pointer();
     switch (c) {
     case '\n': newline(); return;
     case '\r': cx = 0; return;
@@ -541,6 +573,29 @@ void putc(char byte) {
     grid[cy][cx] = Cell{c, fg};
     draw_cell(cx, cy);
     if (++cx >= ncols) newline();
+    draw_pointer();
+}
+
+void set_input_layout(bool cz){if(input_cz==cz)return;input_cz=cz;if(ready&&active_overlay==Overlay::Login){hide_pointer();paint_auth();draw_pointer();}}
+void pointer_enable(){pointer_on=true;mx=fb_w/2;my=fb_h/2;draw_pointer();}
+unsigned picked_file(){return file_selected;}
+void show_files(const char* path,const FileRow* rows,unsigned count,unsigned selected,const char* preview,const char* message){
+ auto copy=[](char* d,const char* src,unsigned cap){unsigned i=0;for(;src[i]&&i+1<cap;i++)d[i]=src[i];d[i]=0;};
+ copy(file_path,path,sizeof(file_path));copy(file_preview,preview,sizeof(file_preview));copy(file_message,message,sizeof(file_message));
+ file_count=count>128?128:count;for(unsigned i=0;i<file_count;i++)file_rows[i]=rows[i];file_selected=selected;
+ unsigned page=(fb_h-254)/28;if(!page)page=1;file_offset=(selected/page)*page;active_overlay=Overlay::Files;repaint();}
+int pointer_event(int dx,int dy,uint8_t b){
+ if(!desktop||!pointer_on)return 0;hide_pointer();mx+=dx;my+=dy;if(mx<0)mx=0;if(my<0)my=0;if(mx>=int(fb_w))mx=fb_w-1;if(my>=int(fb_h))my=fb_h-1;
+ bool click=(b&1)&&!(buttons&1);buttons=b;int key=0;
+ if(click&&active_overlay!=Overlay::Login&&active_overlay!=Overlay::Update){
+ if(my>=int(fb_h)-40){if(mx<108)key=31;else if(mx<232)key=20;else key=28;}
+ else if(active_overlay==Overlay::Files){
+ if(my<80&&mx>int(fb_w)-64){show_terminal(false);}
+ else if(my>=84&&my<116)key=mx<120?'\b':18;
+ else if(my>=156&&my<int(fb_h)-90&&!file_preview[0]){unsigned row=(my-156)/28+file_offset;if(row<file_count){if(row==file_selected)key='\n';else {file_selected=row;key=25;}}}
+ }else if(active_overlay==Overlay::Start){unsigned yy=fb_h-40-204;if(mx<396&&my>=int(yy+46)&&my<int(yy+166)){selection=(my-yy-46)/30;key='\n';}}
+ else if(active_overlay==Overlay::Settings){unsigned x=(fb_w-(fb_w>=800?640:fb_w-32))/2,y=fb_h>=320?44:36;if(mx>=int(x)&&mx<int(fb_w-x)){if(my>=int(y+72)&&my<int(y+100)){selection=0;key='\n';}if(my>=int(y+136)&&my<int(y+164)){selection=1;key='\n';}}}
+ }draw_pointer();return key;
 }
 
 void write(const char* s) { while (*s) putc(*s++); }

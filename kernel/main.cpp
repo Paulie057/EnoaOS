@@ -17,6 +17,7 @@
 #include "fs/fat32.h"
 #include "fs/vfs.h"
 #include "drivers/keyboard.h"
+#include "drivers/mouse.h"
 #include "drivers/serial.h"
 #include "lib/print.h"
 #include "lib/sync.h"
@@ -123,6 +124,7 @@ extern "C" [[noreturn]] void kmain(enoa::BootInfo* bi) {
     timer::init();
     ok("Scheduler + LAPIC timer %u Hz (%u tiku/ms)", timer::HZ, lapic::timer_ticks_per_ms());
     keyboard::init();           ok("PS/2 klavesnice pres IOAPIC");
+    ok("PS/2 mys: %s",mouse::init()?"pripravena":"nenalezena");
     syscall::init();            ok("syscall/sysret, ring 3");
     cpu::sti();
 

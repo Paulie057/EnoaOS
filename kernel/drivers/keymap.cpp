@@ -125,6 +125,7 @@ unsigned Keymap::feed(uint8_t sc, uint32_t out[2]) {
         if (code == 0x56) c = shift ? '>' : '<';
     }
     if (!ext && code == 0x3B) c = 31; // F1: Start
+    if (!ext && code == 0x3D) c = 28;
     if (!ext && code == 0x3C) c = 30; // F2: Settings
     if (!c) return 0;
     if (caps_) {
