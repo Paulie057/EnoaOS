@@ -770,7 +770,7 @@ int pointer_event(int dx,int dy,uint8_t b){
     auto w=browser_box();
     if(w.contains(mx,my)) {
         if(my<w.y+30 && mx>w.x+w.w-44) show_terminal(false);
-        else if(my>=w.y+36 && my<w.y+72) key=mx<w.x+56?6:mx>=w.x+w.w-62?'\n':12;
+        else if(my>=w.y+36 && my<w.y+72) key=mx<w.x+56?6:mx>=w.x+w.w-62?7:12;
         else if(my>=w.y+w.h-34) key=mx<w.x+w.w/2?'\t':'\n';
     }
  }

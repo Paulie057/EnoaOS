@@ -165,6 +165,7 @@ void cmd_http(const char* url) {
     network::fetch(url,result); kprintf("%s\n",result.text);
 }
 void browser_key(uint8_t c) {
+    if(c==7) { if(*address_bar) navigate(address_bar); return; }
     if(c==6) { if(back_count) navigate(back_stack[--back_count],false); return; }
     if(c==12) { address_focus=true;replace_address=true; }
     else if(c==27 && address_focus) { memcpy(address_bar,web_url,strlen(web_url)+1); address_focus=false; }

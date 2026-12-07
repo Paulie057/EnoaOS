@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: LicenseRef-EnoaSoft-Source-Available
 """Boot the live ISO, obtain a DHCP lease and fetch HTML through the emulated NIC."""
 import http.server
+import shutil
 from pathlib import Path
 import subprocess
 import sys
@@ -9,11 +10,15 @@ import tempfile
 import threading
 
 class TestSite(http.server.BaseHTTPRequestHandler):
+    seen=set()
+
     def do_GET(self):
-        if self.path != "/page":
+        if self.path not in ("/page","/browser"):
             self.send_error(404)
             return
-        body=b"<h1>Enoa network transfer passed</h1>"
+        TestSite.seen.add(self.path)
+        body=(b"<h1>Enoa network transfer passed</h1>" if self.path=="/page" else
+              "<h1>První stránka přes Ethernet</h1><p>Tuto stránku poslal HTTP server do virtuálního EnoaOS.</p>".encode())
         self.send_response(200)
         self.send_header("Content-Type","text/html")
         self.send_header("Content-Length",str(len(body)))
@@ -23,11 +28,12 @@ class TestSite(http.server.BaseHTTPRequestHandler):
 with http.server.HTTPServer(("127.0.0.1",0),TestSite) as server, tempfile.TemporaryDirectory() as work:
     threading.Thread(target=server.serve_forever,daemon=True).start()
     out=Path(work)/"net"
-    url=f"http://10.0.2.2:{server.server_port}/page"
+    origin=f"http://10.0.2.2:{server.server_port}"
     subprocess.run([sys.executable,"scripts/qemu-scenario.py",str(out),"--cdrom",sys.argv[1],
-                    "--e1000","--boot-wait","20","--end-wait","15","--",f"net\nhttp {url}\n"],check=True,timeout=100)
+                    "--e1000","--boot-wait","20","--end-wait","15","--",f"net\nhttp {origin}/page\n{{w:2}}web {origin}/browser\n"],check=True,timeout=100)
     log=out.with_suffix(".serial.txt").read_text(errors="replace")
     server.shutdown()
-    if "Enoa network transfer passed" not in log or "10.0.2.15" not in log:
+    if "Enoa network transfer passed" not in log or "10.0.2.15" not in log or "/browser" not in TestSite.seen:
         sys.exit(log)
+    shutil.copyfile(out.with_suffix(".png"),"build/enoa-web-qemu.png")
     print("PASS: guest DHCP lease, ARP, TCP GET and rendered HTML from the host fixture")

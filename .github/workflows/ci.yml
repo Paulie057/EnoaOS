@@ -55,7 +55,7 @@ jobs:
         with:
           name: enoaos-web
           path: build/enoaos-web.zip
-          retention-days: 14
+          retention-days: 45
 
       - name: Upload disk image
         uses: actions/upload-artifact@v4
@@ -66,7 +66,8 @@ jobs:
             build/enoaos-*.iso
             build/enoaos-*.enu
             build/kernel.elf
-          retention-days: 14
+            build/enoa-web-qemu.png
+          retention-days: 45
 
   crypto-and-licensing:
     name: Crypto and license tests

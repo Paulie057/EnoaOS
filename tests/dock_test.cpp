@@ -20,7 +20,7 @@ int main(){for(unsigned w:{400u,800u,1280u})for(unsigned h:{300u,600u,800u}){
  console::show_browser("enoa:start","Test","Ctrl+L",false,0);
  assert(console::overlay()==console::Overlay::Browser);
  int bw=w>=920?840:w-32,bx=(w-bw)/2;
- assert(click(bx+100,90)==12);assert(click(bx+bw-32,90)=='\n');
+ assert(click(bx+100,90)==12);assert(click(bx+bw-32,90)==7);
  console::show_login("paulie",0,false,"");
  assert(click(w-200,14)==0 && click(56,70)==0);
  for(int i=0;i<16;i++){assert(p[i]==0);assert(p[w*h+16+i]==0);}
