@@ -65,7 +65,7 @@ user programs and has local user accounts.
 | **Userspace** | Ring 3 processes · `syscall`/`sysret` · ELF loader · arguments + working directory · file descriptors · a crashing process never takes the kernel down · Ctrl+C / `kill` |
 | **Storage** | PCI enumeration · AHCI SATA driver (DMA) · GPT and MBR partitions · FAT32 **read and write** with long file names and timestamps · VFS |
 | **System** | CMOS real-time clock · SHA-256/SHA-512 · RDRAND entropy · local user accounts (`/etc/passwd`, salted and stretched hashes) · first-boot setup · login |
-| **Install & update** | Installer/live ISO for VirtualBox and USB · live system from a RAM disk · GPT + FAT32 formatting · clean install or in-place upgrade keeping user data · signed `.enu` update packages with backup and rollback |
+| **Install & update** | Installer/live ISO for VirtualBox and USB · live system from a RAM disk · GPT + FAT32 formatting · clean install or in-place upgrade keeping user data · signed `.enu` update packages with backup and rollback · online update channel over HTTPS |
 | **Licensing** | Ed25519-signed license keys verified offline · Free / Osobni / EnoaSoft editions · "Activate EnoaOS" watermark · edition-gated wallpapers and app bundles · key issuing tool |
 | **Shell** | `ls cd pwd cat mkdir rm touch cp echo >` · `run bg ps kill` · `disks lspci acpi cpu mem` · `whoami users useradd passwd logout` · `license wallpaper bundles` · `date uptime reboot shutdown` |
 | **Programs** | `hello`, `note`, `cat`, `ls`, `mandel`, `bounce`, `primes`, `fputest`, `spawner`, `crash`, plus `enoa` (EnoaSoft bundle), built against `libenoa` |
@@ -103,6 +103,7 @@ make run-iso    # boot the ISO in QEMU with an empty disk, like VirtualBox
 make update     # signed update package: build/enoaos-X.Y.Z.enu
 make test       # headless boot smoke test (the same one CI runs)
 make test-install               # ISO -> install -> first boot -> update -> rollback
+make test-update-online         # channel.json over HTTPS -> download -> verify -> install
 make test-crypto test-license   # crypto vectors and license tool (needs: pip install cryptography)
 ```
 
@@ -145,6 +146,7 @@ paulie@devbox /home/paulie > echo text > file.txt     # write files from the she
 paulie@devbox /home/paulie > run fputest              # three processes doing SSE math at once
 paulie@devbox /home/paulie > ps                       # threads and processes
 paulie@devbox /home/paulie > disks                    # disks, partitions, file system
+paulie@devbox /home/paulie > update online            # download, verify, install at next start
 paulie@devbox /home/paulie > update                   # version, update apply FILE.enu, update rollback
 ```
 
@@ -225,9 +227,10 @@ period, background renewal) against the [activation server](server/activation/RE
 - [x] **0.6** Installer/live ISO for VirtualBox, in-place upgrade, signed updates with rollback
 - [x] **0.6.5** Intel 82540EM networking, DHCP/DNS and Enoa Web (HTTP text reader)
 - [x] **0.7** AMD PCnet (VirtualBox default), HTTPS/TLS 1.2 (BearSSL), online license activation + server
-- [ ] **0.7.x** Application sockets, `ping`, online update channel, TLS 1.3
+- [x] **0.7.1** Online update channel: HTTPS download, hash + signature check, install at next start
+- [ ] **0.7.x** Application sockets, `ping`, TLS 1.3
 - [ ] **0.8** Desktop (first steps): mouse, compositor, windows, EnoaOS Terminal
-- [ ] **0.9** Online updates; libc, pipes, `fork`/`exec`
+- [ ] **0.9** libc, pipes, `fork`/`exec`
 - [ ] **0.10** SMP, NVMe, USB (xHCI, HID, mass storage), graphical installer
 - [ ] **1.0** Developer toolchain on EnoaOS: compiler, git, editor, Enoa Engine
 

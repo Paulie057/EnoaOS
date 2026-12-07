@@ -67,6 +67,9 @@ CA_BUNDLE      ?= /etc/ssl/certs/ca-certificates.crt
 # Online activation endpoint compiled into the kernel (can be overridden in /etc/activation-server)
 ACTIVATION_URL ?= https://license.enoasoft.cz/v1/activate
 KERNEL_CXXFLAGS += -DENOA_ACTIVATION_URL='"$(ACTIVATION_URL)"'
+# Online update channel (channel.json, docs/UPDATES.md); /etc/update-channel overrides it per machine
+UPDATE_CHANNEL_URL ?= https://enoasoft.cz/enoaos/channel.json
+KERNEL_CXXFLAGS += -DENOA_UPDATE_CHANNEL_URL='"$(UPDATE_CHANNEL_URL)"'
 PUBKEY_INC     := $(BUILD)/gen/license_pubkey.inc
 ifeq ($(abspath $(LICENSE_PUBKEY)),$(abspath keys/dev/public.key))
 KERNEL_CXXFLAGS += -DENOA_DEV_LICENSE_KEY=1
@@ -324,7 +327,11 @@ test-dock: $(FONT_INC)
 	$(CXX) -std=c++20 -O2 -I$(BUILD)/gen tests/dock_test.cpp kernel/drivers/console.cpp -o $(BUILD)/tests/dock_test
 	$(BUILD)/tests/dock_test
 
-.PHONY: test-web test-network test-online
+.PHONY: test-web test-network test-online test-update-online
+# channel.json over HTTPS -> download -> verify -> stage -> pre-login install
+test-update-online: $(IMG)
+	python3 scripts/update-online-test.py $(IMG) $(STAGE) $(OVMF_CODE) $(OVMF_VARS)
+
 # HTTPS (BearSSL) + online activation with seat limits, over the AMD PCnet NIC
 test-online: $(IMG)
 	python3 scripts/online-test.py $(IMG) $(OVMF_CODE) $(OVMF_VARS)

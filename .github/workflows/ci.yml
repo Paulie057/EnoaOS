@@ -45,6 +45,9 @@ jobs:
       - name: HTTPS and online activation (two machines, one seat)
         run: make test-online
 
+      - name: Online update channel (HTTPS download, verify, install at next start)
+        run: make test-update-online
+
       - name: Install from ISO, update, rollback (QEMU, like VirtualBox)
         run: make test-install
 

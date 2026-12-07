@@ -61,7 +61,7 @@ void worker(void*) {
             card->receive(input);
             sys_check_timeouts();
         }
-        sched::sleep_ms(10);
+        sched::sleep_ms(2);                    // polled NICs: short interval keeps TCP throughput up
     }
 }
 }

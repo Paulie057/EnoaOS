@@ -19,14 +19,13 @@ Neplatný, stejný nebo starší balík se neinstaluje. Při chybě se pokračuj
 k přihlášení; balík zůstane pro diagnostiku. Procenta se neodhadují: splash
 ukazuje skutečnou fázi ověřování, instalace nebo restartu.
 
-## Webový zdroj – připravený návrh, dosud bez transportu
+## Online kanál (od 0.7.1)
 
-Požadovaný základ je `https://enoasoft.cz/enoaos/`. Server zatím nemá API a
-kernel zatím nemá síť, DNS ani TLS. Žádné automatické HTTPS dotazy se v této
-verzi neprovádějí a rozhraní nepředstírá online kontrolu.
-
-Pro server navrhujeme statický endpoint
-`https://enoasoft.cz/enoaos/channel.json` s následujícími poli:
+Od verze 0.7.1 systém stahuje aktualizace sám přes HTTPS ze statického
+endpointu `https://enoasoft.cz/enoaos/channel.json` (přepis v
+`/etc/update-channel`). Příkazy `update check`, `update online` a
+`update policy off|notify|auto` popisuje [UPDATES.md](UPDATES.md#online-channel).
+Pole kanálu:
 
 | Pole | Typ | Význam |
 |---|---|---|
@@ -35,11 +34,12 @@ Pro server navrhujeme statický endpoint
 | `package_url` | string | Absolutní HTTPS adresa podepsaného `.enu` balíku |
 | `size` | integer | Velikost balíku v bajtech |
 | `sha256` | string | 64 hex znaků pro kontrolu staženého souboru |
+| `development_key` | bool | Balík je podepsán vývojovým klíčem |
 
-Jde o návrh kontraktu, nikoli nasazený endpoint. Budoucí klient nejprve ověří
-TLS a manifest, omezí velikost stahování, stáhne do dočasného souboru, ověří
-hash i podpis `.enu` vůči klíči sestavení a teprve potom atomicky připraví balík
-pro následující start. Samotné číslo verze, webová stránka ani hash nenahrazují
+Klient ověří TLS a manifest, omezí velikost stahování, stáhne do
+`/system/update/incoming.enu`, ověří velikost, hash, podpis `.enu` vůči klíči
+sestavení i shodu verze a teprve potom připraví balík jako
+`/system/update/pending.enu` pro následující start. Samotné číslo verze, webová stránka ani hash nenahrazují
 kryptografický podpis balíku. Bez připojení musí zůstat dostupné přihlášení.
 
 Produkční server musí poskytovat balíky podepsané produkčním klíčem, který

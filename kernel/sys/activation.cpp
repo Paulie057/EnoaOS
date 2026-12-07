@@ -7,6 +7,7 @@
 #include "../fs/vfs.h"
 #include "../lib/crypto.h"
 #include "../lib/ed25519.h"
+#include "../lib/json.h"
 #include "../lib/mutex.h"
 #include "../lib/print.h"
 #include "../lib/string.h"
@@ -116,32 +117,6 @@ uint64_t install_time() {
     return now;
 }
 
-// "key": "value" or "key": 123 in a flat JSON object
-bool json_get(const char* json, const char* key, char* out, size_t size) {
-    char pat[40]; ksnprintf(pat, sizeof(pat), "\"%s\"", key);
-    size_t pl = strlen(pat);
-    for (const char* p = json; *p; p++) {
-        if (strncmp(p, pat, pl)) continue;
-        p += pl;
-        while (*p == ' ' || *p == '\t') p++;
-        if (*p++ != ':') return false;
-        while (*p == ' ' || *p == '\t') p++;
-        size_t k = 0;
-        if (*p == '"') {
-            p++;
-            while (*p && *p != '"' && k < size - 1) {
-                if (*p == '\\' && p[1]) p++;
-                out[k++] = *p++;
-            }
-        } else {
-            while (*p && *p != ',' && *p != '}' && *p != ' ' && k < size - 1) out[k++] = *p++;
-        }
-        out[k] = 0;
-        return true;
-    }
-    return false;
-}
-
 bool post(const char* endpoint_suffix, char* license_text, char* message, size_t size, char* token_out, size_t token_size) {
     web::Address addr{};
     char url[224];
@@ -165,15 +140,15 @@ bool post(const char* endpoint_suffix, char* license_text, char* message, size_t
         ksnprintf(message, size, "server nedostupny (%s)", err);
         return false;
     }
-    int status; char* json; size_t json_len;
-    if (!http::parse(response, got, &status, &json, &json_len)) { ksnprintf(message, size, "neplatna odpoved serveru"); return false; }
+    int status; char* reply; size_t reply_len;
+    if (!http::parse(response, got, &status, &reply, &reply_len)) { ksnprintf(message, size, "neplatna odpoved serveru"); return false; }
     if (status != 200) {
         char m[200];
-        if (json_get(json, "message", m, sizeof(m))) ksnprintf(message, size, "%s", m);
+        if (json::get_string(reply, "message", m, sizeof(m))) ksnprintf(message, size, "%s", m);
         else ksnprintf(message, size, "server odmitl pozadavek (HTTP %d)", status);
         return false;
     }
-    if (token_out && !json_get(json, "token", token_out, token_size)) { ksnprintf(message, size, "odpoved neobsahuje token"); return false; }
+    if (token_out && !json::get_string(reply, "token", token_out, token_size)) { ksnprintf(message, size, "odpoved neobsahuje token"); return false; }
     return true;
 }
 

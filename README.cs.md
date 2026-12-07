@@ -59,7 +59,8 @@ programy a má lokální uživatelské účty.
 
 Podrobný návod a skript, který virtuál vytvoří: [docs/VIRTUALBOX.md](docs/VIRTUALBOX.md).
 
-**Aktualizace:** `update apply /cesta/enoaos-X.Y.Z.enu` (podepsaný balík, automatická záloha),
+**Aktualizace:** `update online` stáhne a ověří novou verzi přes HTTPS a nainstaluje ji při dalším startu
+(`update policy auto` to dělá samo). Ručně: `update apply /cesta/enoaos-X.Y.Z.enu` (podepsaný balík, automatická záloha),
 `update rollback` vrátí předchozí verzi. Nebo spusť novější ISO a v `install` zvol **[a] aktualizovat** –
 účty, licence a data zůstanou. Viz [docs/UPDATES.md](docs/UPDATES.md).
 

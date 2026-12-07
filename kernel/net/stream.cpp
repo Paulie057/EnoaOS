@@ -17,7 +17,7 @@ namespace net {
 struct Stream {
     tcp_pcb* pcb;
     enum State { Resolving, Connecting, Open, Closed, Failed } state;
-    uint8_t  ring[32768];          // received bytes not yet consumed
+    uint8_t  ring[65536];          // received bytes not yet consumed
     size_t   head, tail;           // ring[tail..head)
     ip_addr_t ip;
     uint16_t port;
@@ -205,7 +205,7 @@ long recv(Stream* s, void* buf, size_t len, uint32_t timeout_ms) {
             if (s->state == Stream::Failed) return -1;
         }
         if (timer::uptime_ms() >= deadline) return -1;
-        sched::sleep_ms(5);
+        sched::sleep_ms(2);
     }
 }
 

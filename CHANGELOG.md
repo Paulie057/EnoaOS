@@ -4,6 +4,25 @@ All notable changes to EnoaOS are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/) (pre-1.0: minor versions may change the ABI).
 
+## [0.7.1] - 2026-12-07
+
+### Added
+- Online update channel: `channel.json` over HTTPS (default
+  `https://enoasoft.cz/enoaos/channel.json`, `UPDATE_CHANNEL_URL` /
+  `/etc/update-channel`), streamed download with size limit, SHA-256 and
+  Ed25519 verification, staged as `/system/update/pending.enu` and installed
+  by the pre-login updater with backup and rollback.
+- `update check`, `update online`, `update policy off|notify|auto`; background
+  check (`updated`) every 24 hours and a login notice for new versions.
+- HTTP client downloads to files and follows `https://` redirects; small JSON
+  reader shared by activation and updates.
+- `make test-update-online` (wrong hash, foreign signature, download, install
+  after reboot), run in CI.
+
+### Changed
+- Larger TCP window and buffers plus a 2 ms network poll: HTTPS downloads are
+  roughly ten times faster on the polled NICs.
+
 ## [0.7.0] - 2026-12-07
 
 ### Added

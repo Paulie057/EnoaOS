@@ -20,6 +20,7 @@
 #include "sys/installer.h"
 #include "sys/system.h"
 #include "sys/updater.h"
+#include "sys/update_channel.h"
 #include "drivers/keyboard.h"
 #include "lib/print.h"
 #include "lib/string.h"
@@ -903,7 +904,24 @@ void cmd_update(const char* arg) {
         char prev[16];
         if (updater::last_backup(prev, sizeof(prev)) == vfs::OK) kprintf("  zaloha pro navrat   : %s   (update rollback)\n", prev);
         else kprintf("  zaloha pro navrat   : zadna\n");
-        kprintf("  aktualizace         : update apply /cesta/enoaos-X.Y.Z.enu\n");
+        kprintf("  kanal               : %s\n  automaticky         : %s  (update policy off|notify|auto)\n",
+                update_channel::url(), update_channel::policy_name(update_channel::policy()));
+        char staged[16];
+        if (update_channel::staged_version(staged, sizeof(staged)))
+            { kset_color(color::GREEN); kprintf("  pripraveno          : EnoaOS %s se nainstaluje pri pristim startu (reboot)\n", staged); kreset_color(); }
+        else if (const char* v = update_channel::available())
+            { kset_color(color::YELLOW); kprintf("  k dispozici         : EnoaOS %s   (update online)\n", v); kreset_color(); }
+        kprintf("  prikazy             : update check | update online | update apply SOUBOR.enu\n");
+        return;
+    }
+    if (!strcmp(sub, "check") && !*rest) {                    // online check
+        update_channel::Release r;
+        char msg[200];
+        kprintf("  kanal %s\n", update_channel::url());
+        bool ok = update_channel::check(r, msg, sizeof(msg));
+        kset_color(!ok ? color::RED : update_channel::is_newer(r) ? color::YELLOW : color::GREEN);
+        kprintf("  %s\n", msg); kreset_color();
+        if (ok && update_channel::is_newer(r)) kprintf("  stahnout a pripravit: update online\n");
         return;
     }
     if (!users::current()->admin) { err("  aktualizovat muze jen administrator\n"); return; }
@@ -925,6 +943,33 @@ void cmd_update(const char* arg) {
         kset_color(color::GREEN); kprintf("  Aktualizovano na %s. Restartuj (reboot). Navrat: update rollback\n", m.version); kreset_color();
         return;
     }
+    if (!strcmp(sub, "online")) {
+        update_channel::Release r;
+        char msg[220];
+        kprintf("  kanal %s\n", update_channel::url());
+        if (!update_channel::check(r, msg, sizeof(msg))) { err("  %s\n", msg); return; }
+        if (!update_channel::is_newer(r)) { kset_color(color::GREEN); kprintf("  %s\n", msg); kreset_color(); return; }
+        kprintf("  stahuji EnoaOS %s (%lu KiB)...\n", r.version, r.size >> 10);
+        bool ok = update_channel::stage(r, msg, sizeof(msg), [](uint64_t done, uint64_t total) {
+            static uint64_t last;
+            if (total && (done == total || done - last >= total / 4)) { kprintf("  %lu %%\n", done * 100 / total); last = done; }
+        });
+        kset_color(ok ? color::GREEN : color::RED); kprintf("  %s\n", msg); kreset_color();
+        if (ok) kprintf("  Restartuj prikazem reboot. Navrat po instalaci: update rollback\n");
+        return;
+    }
+    if (!strcmp(sub, "policy")) {
+        update_channel::Policy p;
+        if (!strcmp(rest, "off")) p = update_channel::OFF;
+        else if (!strcmp(rest, "notify")) p = update_channel::NOTIFY;
+        else if (!strcmp(rest, "auto")) p = update_channel::AUTO;
+        else { kprintf("  pouziti: update policy off|notify|auto   (ted: %s)\n", update_channel::policy_name(update_channel::policy())); return; }
+        int e = update_channel::set_policy(p);
+        if (e) report(e, "update policy", rest);
+        else kprintf("  %s\n", p == update_channel::AUTO ? "aktualizace se stahnou automaticky a nainstaluji pri startu"
+                                  : p == update_channel::NOTIFY ? "system jen oznami novou verzi" : "automaticka kontrola vypnuta");
+        return;
+    }
     if (!strcmp(sub, "rollback")) {
         char ver[16];
         const char* why = nullptr;
@@ -933,7 +978,7 @@ void cmd_update(const char* arg) {
         kset_color(color::GREEN); kprintf("  Obnovena verze %s. Restartuj (reboot).\n", ver); kreset_color();
         return;
     }
-    kprintf("  pouziti: update [status | check SOUBOR | apply [--force] SOUBOR | rollback]\n");
+    kprintf("  pouziti: update [status | check [SOUBOR] | online | apply [--force] SOUBOR | rollback | policy off|notify|auto]\n");
 }
 
 struct Cmd { const char* name; void (*fn)(const char*); const char* desc; };
@@ -1097,8 +1142,8 @@ void login_field(char* output, int capacity, const char* username, bool secret, 
     }
 }
 
-// A future HTTPS transport will stage verified downloads at this path. The
-// existing kernel has no network stack, so only local staged packages run here.
+// Packages land here from the online channel (update online / policy auto,
+// sys/update_channel.cpp) or are copied by hand; both are re-verified here.
 void prelogin_update() {
     const char* path = "/system/update/pending.enu";
     vfs::Inode pending;
@@ -1142,6 +1187,12 @@ bool login_prompt() {
         kset_color(color::ORANGE);
         kprintf("\nPouzivas EnoaOS Free. Licence Osobni odemkne tapety a odstrani vodoznak - prikaz license.");
         kreset_color();
+    }
+    char staged[16];
+    if (update_channel::staged_version(staged, sizeof(staged))) {
+        kset_color(color::CYAN); kprintf("\nEnoaOS %s je pripraven, nainstaluje se pri pristim startu.", staged); kreset_color();
+    } else if (const char* v = update_channel::available()) {
+        kset_color(color::CYAN); kprintf("\nK dispozici je EnoaOS %s - update online", v); kreset_color();
     }
     return true;
 }

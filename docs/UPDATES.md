@@ -1,13 +1,17 @@
 # System updates
 
 EnoaOS updates are **signed packages** (`.enu`) applied by the `update`
-command, with an automatic backup and one-step rollback. The same package
-format will be downloaded by the online updater once networking is available.
+command, with an automatic backup and one-step rollback. Installed systems
+also find, download and verify new packages themselves over HTTPS
+(see [Online channel](#online-channel)).
 
 ## For users
 
 ```text
-update                          installed version, running kernel, available rollback
+update                          installed version, channel, policy, staged or available update
+update check                    ask the online channel for a newer version
+update online                   download, verify and stage it; installed at the next start
+update policy off|notify|auto   background check every 24 h (default: notify)
 update check /path/x.enu        verify signature and contents only
 update apply /path/x.enu        back up, install, write /etc/os-release
 update apply --force /path/x    allow the same or an older version
@@ -52,9 +56,44 @@ domain-separated by the `ENOA-UPDATE-v1` prefix), that every path is an
 allowed system path without `..`, and the version rules. Nothing is written
 before all checks pass.
 
+## Online channel
+
+The channel is a static JSON file, by default
+`https://enoasoft.cz/enoaos/channel.json` (build with
+`make UPDATE_CHANNEL_URL=...`, or override per machine in `/etc/update-channel`).
+`tools/package-web.py` generates it next to the release packages:
+
+```json
+{ "schema": 1, "version": "0.7.1",
+  "package_url": "https://enoasoft.cz/enoaos/releases/enoaos-0.7.1.enu",
+  "size": 1796096, "sha256": "64 hex digits", "development_key": false }
+```
+
+`package_url` may also be relative to the channel (`releases/x.enu`, no `..`).
+The client:
+
+1. fetches the channel over HTTPS with certificate validation (plain HTTP and
+   redirects to `http://` are refused);
+2. skips channels whose `development_key` does not match the running build, so
+   a development system never pulls production packages and vice versa;
+3. downloads only if the version is newer than the installed one, to
+   `/system/update/incoming.enu`, aborting past the announced size (max. 32 MiB);
+4. checks the size and SHA-256 against the channel, then the Ed25519 signature
+   and that the package version equals the channel version;
+5. only then copies it to `/system/update/pending.enu`.
+
+At the next start the pre-login updater ([LOGIN_UPDATES.md](LOGIN_UPDATES.md))
+installs the pending package with the usual backup, so `update rollback` keeps
+working. The hash protects against a broken download; the signature is what
+makes a package trusted. A compromised web server can at most withhold updates.
+
+The background thread `updated` checks 2 minutes after boot and then every
+24 hours. With `notify` it prints a notice at login (and in `update`); with
+`auto` it also downloads and stages the package. The live ISO never checks.
+`make test-update-online` covers a wrong hash, a foreign signature, the
+download and the installation after a reboot.
+
 ## Planned
 
-- Online channel (0.7): `update check` downloads a signed index from an
-  EnoaSoft update server over TLS, then the matching `.enu`.
 - A/B kernel slots with automatic fallback when a new kernel fails to boot.
 - Delta packages.
