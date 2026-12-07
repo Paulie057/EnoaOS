@@ -78,3 +78,12 @@ Ctrl+C copies the selected regular file path; Ctrl+V streams a copy into the
 current directory. Directory copying is not supported. Existing targets are
 refused with O_EXCL. An I/O error may leave a partial new copy, clearly reported.
 The preview renderer accepts an optional `files` argument for visual checks.
+
+## 0.6.4: Enoa desktop layout
+
+The full-width taskbar is replaced by a centered rounded dock: Enoa launcher,
+Terminal, Soubory and Nastaveni. Active application indicators and keyboard
+fallbacks remain. Windows reserve the dock area when dragged. The centered
+launcher has three application cards and separate logout/power controls.
+Closing it restores the prior window. The narrow layout keeps text labels.
+No network indicator or other unavailable system feature is simulated.

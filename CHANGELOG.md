@@ -154,3 +154,10 @@ All notable changes to EnoaOS are documented here. The format follows
 - Explorer toolbar, folder/document icons, sidebar and clipped status text.
 - Inline folder creation and streaming file copy with exclusive destination creation.
 - Host tests for window dragging and refusing existing copy destinations.
+
+## 0.6.4
+
+- Centered adaptive app dock and card launcher with separate power controls.
+- Active app indicators, shared icons and reserved space under draggable windows.
+- Launcher dismissal restores the previous window; uncluttered desktop.
+- Responsive dock and launcher tests across nine display sizes.

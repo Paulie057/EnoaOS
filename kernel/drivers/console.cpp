@@ -28,10 +28,11 @@ bool      ready = false;
 utf8::Decoder text_decoder;
 bool      desktop = false, visible = true;
 console::Overlay active_overlay = console::Overlay::None;
+console::Overlay launcher_return = console::Overlay::None;
 unsigned selection;
 int files_x=16,files_y=48;unsigned drag=0;int grab_x,grab_y;
 unsigned files_width(){return fb_w>=800?fb_w-160:fb_w-32;}
-unsigned files_height(){return fb_h>=500?fb_h-180:fb_h-104;}
+unsigned files_height(){return fb_h>=500?fb_h-180:fb_h-128;}
 char file_input[64];bool file_editing;
 
 console::FileRow file_rows[128];unsigned file_count,file_selected,file_offset;
@@ -48,7 +49,7 @@ uint32_t backdrop_scale_x, backdrop_scale_y;
 uint32_t  view_x, view_y;   // terminal text origin; row 0 is reserved
 uint32_t  win_x, win_y, win_w, win_h;
 char status_left[240], status_right[240];
-constexpr uint32_t PANEL_H = 40, TITLE_H = 32, TERM_BG = 0x101722;
+constexpr uint32_t PANEL_H = 72, TITLE_H = 32, TERM_BG = 0x101722;
 
 void paint_desktop();
 void paint_status();
@@ -268,7 +269,7 @@ void paint_terminal() {
     round_rect(win_x + 1, win_y + 1, win_w - 2, win_h - 2, 9, TERM_BG);
     console::fill_rect(win_x + 1, win_y + 1, win_w - 2, TITLE_H - 1, 0x20324A);
     text(win_x + 12, win_y + 8, "Enoa Terminal", 0xE6EDF7, 0x20324A);
-    if (win_w >= 560)
+    if (win_w >= 240)
         text(win_x + win_w - 68, win_y + 8, "_    x", 0x9EB3CF, 0x20324A);
     redraw_rows(1, nrows);
 }
@@ -279,16 +280,42 @@ void menu_item(uint32_t x, uint32_t y, uint32_t width, const char* label, unsign
     text(x + 12, y + 6, label, selection == index ? 0xFFFFFF : 0xB8C9DE, bg);
 }
 
+struct Surface { int x,y,w,h;bool contains(int xx,int yy)const{return xx>=x&&yy>=y&&xx<x+w&&yy<y+h;} };
+Surface dock_box(){int w=fb_w>=640?544:fb_w-32;return {(int(fb_w)-w)/2,int(fb_h)-64,w,52};}
+Surface launcher_box(){int w=fb_w>=640?560:fb_w-32,h=fb_h>=500?248:188;int y=int(fb_h)-72-h-12;if(y<32)y=32;return {(int(fb_w)-w)/2,y,w,h};}
+void app_icon(unsigned x,unsigned y,unsigned id,unsigned size){
+ uint32_t bg=id==0?0x385FAD:id==1?0xA97731:id==2?0x6554A7:0x287F85;
+ round_rect(x,y,size,size,9,bg);
+ if(id==0)text(x+size/2-8,y+size/2-8,">_",0xFFFFFF,bg);
+ else if(id==1){round_rect(x+size/2-12,y+size/2-8,12,7,2,0xF5C974);round_rect(x+size/2-12,y+size/2-3,25,15,3,0xF5C974);}
+ else if(id==2){round_rect(x+size/2-10,y+size/2-10,20,20,6,0xDED8FF);round_rect(x+size/2-4,y+size/2-4,8,8,3,bg);}
+ else {for(unsigned i=0;i<4;i++)round_rect(x+8+(i%2)*14,y+8+(i/2)*14,10,10,2,0xD6FCFF);}
+}
+void paint_dock(){
+ auto b=dock_box();shadow(b.x,b.y,b.w,b.h);round_rect(b.x,b.y,b.w,b.h,16,0x344259);round_rect(b.x+1,b.y+1,b.w-2,b.h-2,15,0x142034);
+ const char* labels[]={"Enoa","Terminal","Soubory","Nastaveni"};unsigned ids[]={3,0,1,2};
+ unsigned step=(b.w-16)/4;
+ for(unsigned i=0;i<4;i++){
+ unsigned x=b.x+8+i*step;bool active=i==0?active_overlay==console::Overlay::Start:i==1?visible&&active_overlay==console::Overlay::None:i==2?active_overlay==console::Overlay::Files:active_overlay==console::Overlay::Settings;
+ uint32_t bg=active?0x2A405E:0x142034;round_rect(x,b.y+5,step-4,42,10,bg);
+ if(step>=110){app_icon(x+6,b.y+11,ids[i],30);text(x+42,b.y+19,labels[i],0xE2ECFA,bg);}
+ else text(x+(step-4-strlen(labels[i])*8)/2,b.y+18,labels[i],0xE2ECFA,bg);
+ if(active)round_rect(x+step/2-10,b.y+45,20,2,1,0x91CEFF);
+ }
+}
 void paint_start() {
-    uint32_t x = 12, w = fb_w > 440 ? 384 : fb_w - 24;
-    uint32_t y = fb_h - PANEL_H - 204;
-    shadow(x, y, w, 196);
-    round_rect(x, y, w, 196, 12, 0x20324A);
-    text(x + 16, y + 12, "EnoaOS | Start", 0xFFFFFF, 0x20324A);
-    console::fill_rect(x + 1, y + 40, w - 2, 155, TERM_BG);
-    const char* items[] = {"Enoa Terminal", "Nastaveni", "Odhlasit uzivatele", "Vypnout pocitac"};
-    for (unsigned i = 0; i < 4; i++) menu_item(x + 8, y + 46 + i * 30, w - 16, items[i], i);
-    text(x + 12, y + 174, "Sipky / Enter | Esc zavrit", 0x8FA6C4, TERM_BG);
+ auto b=launcher_box();unsigned x=b.x,y=b.y,w=b.w;bool large=b.h>200;
+ shadow(x,y,w,b.h);round_rect(x,y,w,b.h,18,0x31435E);round_rect(x+1,y+1,w-2,b.h-2,17,0x121E32);
+ scaled_text(x+24,y+16,"EnoaOS",0xF1F6FF,large?2:1);
+ if(large)text(x+24,y+52,"Tvoje aplikace, jeden prostor.",0x91A7C6,0x121E32);
+ unsigned cy=y+(large?84:48),cw=(w-48)/3,ch=large?92:66;
+ unsigned indices[]={0,4,1},icons[]={0,1,2};const char* labels[]={"Terminal","Soubory","Nastaveni"};
+ for(unsigned i=0;i<3;i++){unsigned xx=x+16+i*(cw+8);uint32_t bg=selection==indices[i]?0x2C466C:0x1B2B43;
+ round_rect(xx,cy,cw,ch,10,bg);app_icon(xx+cw/2-20,cy+8,icons[i],40);
+ if(large)text(xx+(cw-strlen(labels[i])*8)/2,cy+64,labels[i],0xDDEAFF,bg);
+ else text(xx+(cw-strlen(labels[i])*8)/2,cy+48,labels[i],0xDDEAFF,bg);
+ }
+ unsigned fy=y+b.h-44;menu_item(x+16,fy,(w-40)/2,"Odhlasit",2);menu_item(x+24+(w-40)/2,fy,(w-40)/2,"Vypnout",3);
 }
 
 void paint_settings() {
@@ -391,13 +418,9 @@ void paint_desktop() {
         paint_auth();
         return;
     }
-    // The launcher remains visible with the terminal minimized.
-    console::fill_rect(32, 64, 48, 40, 0x20324A);
-    text(40, 76, ">_", 0x7CCBFF, 0x20324A);
-    scaled_text(24, 116, "Terminal", 0xD4DEEC, 1);
-    if (!visible && active_overlay == console::Overlay::None) {
-        scaled_text(32, 164, "Vitej v EnoaOS", 0xE6EDF7, 1);
-        scaled_text(32, 188, "Enter / Ctrl+T: otevrit terminal", 0x9EB3CF, 1);
+    if(!visible && active_overlay==console::Overlay::None && fb_w>=800) {
+        scaled_text(fb_w/2-184,fb_h/2-48,"Prostor pro tvoje napady.",0xE2ECFA,2);
+        scaled_text(fb_w/2-184,fb_h/2+8,"Otevri aplikaci z docku nebo klavesou Win.",0x8FA6C4,1);
     }
     // Keep the license notice on the desktop, outside the terminal contents.
     blend_watermark(0, 0, fb_w, fb_h);
@@ -405,14 +428,7 @@ void paint_desktop() {
     else if (active_overlay == console::Overlay::Settings) paint_settings();
     else if(active_overlay==console::Overlay::Files)paint_files();
     else paint_terminal();
-    uint32_t py = fb_h - PANEL_H;
-    console::fill_rect(0, py, fb_w, PANEL_H, 0x0B1019);
-    console::fill_rect(12, py + 7, 88, 26, 0x294D70);
-    text(24, py + 12, "Start", 0xFFFFFF, 0x294D70);
-    text(120, py + 12, visible ? "[ Terminal ]" : "  Terminal  ", 0x7CCBFF, 0x0B1019);
-    if (fb_w >= 800)
-        text(400, py + 12, "F2 Nastaveni", 0x8FA6C4, 0x0B1019);
-    text(240,fb_h-28,"Soubory [F3]",0x8ABFFF,0x0B1019);
+    paint_dock();
     paint_status();
 }
 
@@ -509,7 +525,8 @@ void show_update(const char* message) {
 
 void toggle_start() {
     if (!desktop) return;
-    active_overlay = active_overlay == Overlay::Start ? Overlay::None : Overlay::Start;
+    if(active_overlay==Overlay::Start)active_overlay=launcher_return;
+    else {launcher_return=active_overlay;active_overlay=Overlay::Start;}
     selection = 0;
     repaint();
 }
@@ -528,7 +545,7 @@ void show_settings(const char* layout, const char* wallpaper, const char* editio
 
 void select_item(unsigned index) {
     if (active_overlay == Overlay::None) return;
-    selection = index % (active_overlay == Overlay::Start ? 4 : 2);
+    selection = index % (active_overlay == Overlay::Start ? 5 : 2);
     repaint();
 }
 
@@ -603,11 +620,12 @@ int pointer_event(int dx,int dy,uint8_t b){
  bool click=(b&1)&&!(buttons&1);buttons=b;int key=0;
  if(!(b&1))drag=0;
  if(drag){int w=drag==1?win_w:files_width(),h=drag==1?win_h:files_height();int x=mx-grab_x,y=my-grab_y;
- if(x<0)x=0;if(y<32)y=32;if(x+w>int(fb_w))x=fb_w-w;if(y+h>int(fb_h)-40)y=fb_h-40-h;
+ if(x<0)x=0;if(y<32)y=32;if(x+w>int(fb_w))x=fb_w-w;if(y+h>int(fb_h)-int(PANEL_H))y=fb_h-PANEL_H-h;
  if(drag==1){win_x=x;win_y=y;view_x=win_x+8;view_y=win_y+TITLE_H+8-CH;}else{files_x=x;files_y=y;}repaint();return 0;}
 
  if(click&&active_overlay!=Overlay::Login&&active_overlay!=Overlay::Update){
- if(my>=int(fb_h)-40){if(mx<108)key=31;else if(mx<232)key=20;else key=28;}
+ auto dock=dock_box();
+ if(dock.contains(mx,my)){unsigned cell=(mx-dock.x-8)/((dock.w-16)/4);const int keys[]={31,20,28,30};if(cell<4)key=keys[cell];}
  else if(active_overlay==Overlay::Files){
  int x=files_x,y=files_y,w=files_width(),h=files_height();
  if(mx>=x&&mx<x+w&&my>=y&&my<y+h){
@@ -616,7 +634,10 @@ int pointer_event(int dx,int dy,uint8_t b){
  else if(w>=640&&mx<x+152&&my>=y+144&&my<y+216)key=my<y+180?23:24;
  else if(my>=y+108&&my<y+h-42&&!file_preview[0]&&!file_editing){unsigned row=(my-y-108)/28+file_offset;if(row<file_count){if(row==file_selected)key='\n';else{file_selected=row;key=25;}}}
  }
- }else if(active_overlay==Overlay::Start){unsigned yy=fb_h-40-204;if(mx<396&&my>=int(yy+46)&&my<int(yy+166)){selection=(my-yy-46)/30;key='\n';}}
+ }else if(active_overlay==Overlay::Start){auto b=launcher_box();int cy=b.y+(b.h>200?84:48),cw=(b.w-48)/3,ch=b.h>200?92:66;
+ if(b.contains(mx,my)){if(my>=cy&&my<cy+ch){for(unsigned i=0;i<3;i++)if(mx>=b.x+16+int(i)*(cw+8)&&mx<b.x+16+int(i)*(cw+8)+cw){unsigned order[]={0,4,1};selection=order[i];key='\n';}}
+ else if(my>=b.y+b.h-44&&my<b.y+b.h-16){selection=mx<b.x+b.w/2?2:3;key='\n';}}
+ else {active_overlay=launcher_return;repaint();}}
  else if(active_overlay==Overlay::Settings){unsigned x=(fb_w-(fb_w>=800?640:fb_w-32))/2,y=fb_h>=320?44:36;if(mx>=int(x)&&mx<int(fb_w-x)){if(my>=int(y+72)&&my<int(y+100)){selection=0;key='\n';}if(my>=int(y+136)&&my<int(y+164)){selection=1;key='\n';}}}
  else if(active_overlay==Overlay::None&&visible&&my>=int(win_y)&&my<int(win_y+32)&&mx>=int(win_x)&&mx<int(win_x+win_w)){
  if(mx>int(win_x+win_w)-80)show_terminal(false);else{drag=1;grab_x=mx-win_x;grab_y=my-win_y;}}

@@ -126,7 +126,7 @@ int desktop_input(uint8_t c) {
     if (view == console::Overlay::None || c == 4 || c == 20) return 0;
     if (c == 27) { IrqGuard g; console::toggle_start(); return 1; }
     unsigned index = console::selected_item();
-    unsigned count = view == console::Overlay::Start ? 4 : 2;
+    unsigned count = view == console::Overlay::Start ? 5 : 2;
     if (c == 16 || c == 14 || c == '\t') {
         IrqGuard g;
         console::select_item((index + (c == 16 ? count - 1 : 1)) % count);
@@ -139,6 +139,7 @@ int desktop_input(uint8_t c) {
         case 1: settings_window(); return 1;
         case 2: return 2;
         case 3: acpi::shutdown(); return 1;
+        case 4: cmd_files(""); return 1;
         }
     } else if (index == 0) {
         bool cz = keyboard::layout() != keyboard::Layout::CZ;

@@ -250,3 +250,8 @@ test-windows: $(FONT_INC)
 	$(BUILD)/tests/window_test
 	$(CXX) -std=c++20 -O2 tests/exclusive_test.cpp kernel/fs/vfs.cpp -o $(BUILD)/tests/exclusive_test
 	$(BUILD)/tests/exclusive_test
+
+test-dock: $(FONT_INC)
+	@mkdir -p $(BUILD)/tests
+	$(CXX) -std=c++20 -O2 -I$(BUILD)/gen tests/dock_test.cpp kernel/drivers/console.cpp -o $(BUILD)/tests/dock_test
+	$(BUILD)/tests/dock_test

@@ -13,10 +13,11 @@ int main(int argc, char** argv) {
     fb.pitch=W*4; fb.bpp=32; fb.format=enoa::FB_BGRX;
     console::init(fb); console::set_desktop(true);
     if(argc>2){
-        console::set_status("EnoaOS 0.6.3 | Free","CZ QWERTZ");console::show_terminal(false);
+        console::set_status("EnoaOS 0.6.4 | Free","CZ QWERTZ");console::show_terminal(false);
         console::FileRow rows[4]{};const char* labels[]={"Dokumenty","Projekty","Stazene","README.txt"};
         for(unsigned i=0;i<4;i++){std::snprintf(rows[i].name,128,"%s",labels[i]);rows[i].dir=i<3;}
         console::show_files("/home/paulie",rows,4,1,"","Ctrl+O slozka | Ctrl+C kopie | Ctrl+V vlozit");
+        if(argc>3)console::toggle_start();
     }else console::show_login("vyvojar",6,true,"Prihlaste se heslem");
     FILE* out=std::fopen(argv[1],"wb"); if (!out) return 1;
     std::fprintf(out,"P6\n%u %u\n255\n",W,H);

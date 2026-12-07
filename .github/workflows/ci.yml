@@ -37,7 +37,7 @@ jobs:
         run: make test
 
       - name: Desktop and keyboard tests
-        run: make test-desktop test-keymap test-mouse test-windows
+        run: make test-desktop test-keymap test-mouse test-windows test-dock
 
       - name: Install from ISO, update, rollback (QEMU, like VirtualBox)
         run: make test-install
