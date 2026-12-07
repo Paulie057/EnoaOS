@@ -63,7 +63,7 @@ user programs and has local user accounts.
 | **CPU & interrupts** | GDT/TSS with IST stack for double faults · 256-vector IDT · ACPI (MADT, FADT, S5 power-off) · Local APIC timer · IOAPIC · legacy PIC disabled · FPU/SSE state saved on every switch |
 | **Scheduling** | Preemptive round-robin (50 ms slices) · kernel threads · sleep · wait queues · mutexes · dead-thread reaper |
 | **Userspace** | Ring 3 processes · `syscall`/`sysret` · ELF loader · arguments + working directory · file descriptors · a crashing process never takes the kernel down · Ctrl+C / `kill` |
-| **Real PCs** | USB 3 (xHCI) keyboards and mice with hot-plug, NVMe SSDs, AHCI port spin-up, Intel I21x / Realtek RTL8111 Ethernet, native resolution, firmware boot entry, reset without PS/2 · [hardware guide](docs/HARDWARE.md) |
+| **Real PCs** | USB 3 (xHCI) with hubs, keyboards, mice and flash drives (mounted under `/media`), hot-plug, NVMe SSDs, AHCI port spin-up, Intel I21x / Realtek RTL8111 Ethernet, native resolution, firmware boot entry, reset without PS/2 · [hardware guide](docs/HARDWARE.md) |
 | **Storage** | PCI enumeration · AHCI SATA and NVMe drivers · GPT and MBR partitions · FAT32 **read and write** with long file names and timestamps · VFS |
 | **System** | CMOS real-time clock · SHA-256/SHA-512 · RDRAND entropy · local user accounts (`/etc/passwd`, salted and stretched hashes) · first-boot setup · login |
 | **Install & update** | Installer/live ISO for VirtualBox and USB · live system from a RAM disk · GPT + FAT32 formatting · clean install or in-place upgrade keeping user data · signed `.enu` update packages with backup and rollback · online update channel over HTTPS |
@@ -120,9 +120,9 @@ Write the ISO to a USB flash drive (Rufus in DD mode, or `dd`), turn Secure
 Boot off and pick the drive's UEFI entry in the boot menu. EnoaOS starts as a
 live system and `install` puts it on an NVMe or SATA disk.
 
-USB keyboards and mice, NVMe and SATA disks and Intel (I217/I218/I219,
-82574L) and Realtek (RTL8111/8168) Ethernet are supported; Wi-Fi, USB hubs,
-touchpads and multiple CPU cores are not yet. Details, tips and how to report
+USB keyboards, mice, hubs and flash drives, NVMe and SATA disks and Intel
+(I217/I218/I219, 82574L) and Realtek (RTL8111/8168) Ethernet are supported;
+Wi-Fi, touchpads and multiple CPU cores are not yet. Details, tips and how to report
 a machine: [docs/HARDWARE.md](docs/HARDWARE.md).
 
 More options (debugging with GDB, custom OVMF paths, toolchain notes) are in
@@ -233,10 +233,11 @@ period, background renewal) against the [activation server](server/activation/RE
 - [x] **0.7.1** Online update channel: HTTPS download, hash + signature check, install at next start
 - [x] **0.7.2** Network system calls (TCP/TLS sockets, DNS, ICMP), `ping` and `fetch`
 - [x] **0.7.3** Real PCs: USB keyboards/mice (xHCI), NVMe, Intel I219 and Realtek Ethernet, boot from a USB drive
-- [ ] **0.7.x** virtio-net, TLS 1.3, USB hubs and mass storage
+- [x] **0.7.4** USB hubs and USB flash drives (FAT32 under `/media`)
+- [ ] **0.7.x** virtio-net, TLS 1.3
 - [ ] **0.8** Desktop (first steps): mouse, compositor, windows, EnoaOS Terminal
 - [ ] **0.9** libc, pipes, `fork`/`exec`
-- [ ] **0.10** SMP, USB hubs and mass storage, Wi-Fi, graphical installer
+- [ ] **0.10** SMP, exFAT, Wi-Fi, graphical installer
 - [ ] **1.0** Developer toolchain on EnoaOS: compiler, git, editor, Enoa Engine
 
 The full plan is in [docs/ROADMAP.md](docs/ROADMAP.md).

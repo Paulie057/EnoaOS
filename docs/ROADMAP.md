@@ -47,7 +47,8 @@ dependencies and acceptance criteria; these applications are not yet supported.
 ### 0.10 Hardware and installer
 - Done early (0.7.3): xHCI with USB keyboards and mice, NVMe, Intel I21x and
   Realtek Ethernet, AHCI spin-up, native resolution, firmware boot entry.
-- SMP, USB hubs and mass storage, I²C touchpads, Wi-Fi, SMAP/SMEP.
+- Done (0.7.4): USB hubs, USB flash drives and disks mounted under /media.
+- SMP, exFAT, I²C touchpads, Wi-Fi, SMAP/SMEP.
 - Graphical installer; own journaling file system (EnoaFS) with permissions.
 
 ### 1.0 Developer platform

@@ -20,15 +20,19 @@ does not work.
 | Area | Supported | Not yet |
 |---|---|---|
 | Graphics | UEFI GOP framebuffer on any GPU; native resolution up to 1920×1200 | GPU acceleration, resolution change at runtime, external monitor hot-plug |
-| Keyboard / mouse | USB keyboards and mice on xHCI root ports (USB 3 controllers, all PCs since ~2015); PS/2 keyboard and mouse, including the internal keyboard of most laptops | devices behind a USB hub (also hubs built into monitors and some keyboards), I²C touchpads |
-| Storage | NVMe SSDs (512 B and 4 KiB sectors), SATA disks (AHCI) | installing onto 4 KiB-sector disks (rare; data access works), USB flash drives as data disks, RAID / Intel RST mode |
+| USB | xHCI (USB 3) controllers, all PCs since ~2015; hubs (USB 2 and USB 3, nested up to 5 levels, hubs in monitors and keyboards); hot-plug | older EHCI/OHCI-only machines, USB audio, webcams, Bluetooth |
+| Keyboard / mouse | USB keyboards and mice, also behind hubs; PS/2 keyboard and mouse, including the internal keyboard of most laptops | I²C touchpads |
+| Storage | NVMe SSDs (512 B and 4 KiB sectors), SATA disks (AHCI), USB flash drives and USB disks (FAT32 partitions mounted under `/media`) | installing onto 4 KiB-sector or USB disks, exFAT / NTFS drives (most new 64 GB+ sticks ship as exFAT), RAID / Intel RST mode |
 | Network | Intel I217/I218/I219, 82574L, PRO/1000; Realtek RTL8111/8168/8169/8101; AMD PCnet | Wi-Fi, Realtek RTL8125 (2.5 GbE), Intel I225/I226 |
 | CPU | one core | other cores (SMP) |
 | Power | ACPI power-off, reset | sleep, battery status, CPU frequency scaling |
 
 Tested in QEMU on emulated modern hardware (`make test-pc`, `make test-usb`):
-xHCI, NVMe, Intel 82574L, a machine without a PS/2 controller and a boot from
-a USB flash drive. **Realtek** and **Intel I219** drivers are written from the
+xHCI, nested USB hubs, USB keyboards, mice and drives (512 B and 4 KiB sectors,
+unplugged at runtime), NVMe, Intel 82574L, a machine without a PS/2
+controller and a boot from a USB flash drive. QEMU only emulates full-speed
+USB 1.1 hubs; high-speed hubs with transaction translators and USB 3 hubs
+follow the specification but are verified on real hardware only. **Realtek** and **Intel I219** drivers are written from the
 datasheets: they cannot be emulated, so reports from real machines are welcome.
 
 ## Trying it from a USB flash drive
@@ -61,7 +65,8 @@ resolution=native        # the largest mode, even above 1920x1200
 |---|---|
 | The machine does not boot the USB drive | Secure Boot off; choose the **UEFI:** entry; rewrite the drive in DD mode |
 | "EnoaBoot" appears, then the screen stays black | write down the last line; try `resolution=1280x720` in `boot.cfg` |
-| Keyboard does nothing | the keyboard may sit behind a hub (monitor, KVM, keyboard with built-in hub): plug it straight into the PC; on laptops the internal keyboard is PS/2 and should work |
+| Keyboard does nothing | try another port, or plug it straight into the PC instead of a monitor or KVM switch; `usb` lists what was found (also usable from a PS/2 or laptop keyboard) |
+| A USB stick is not in `/media` | only FAT32 is supported: format it as FAT32 (on Windows for sticks over 32 GB use a tool such as Rufus); `disks` shows whether the stick itself was found |
 | `install` finds no disk | firmware SATA mode is RAID/RST: switch to AHCI (Windows needs preparation before that) |
 | `net` says the adapter is not supported | it prints the PCI ID of the network chip: please report it |
 

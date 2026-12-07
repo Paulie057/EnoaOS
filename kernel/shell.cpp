@@ -1023,12 +1023,16 @@ void cmd_disktest(const char* arg) {
 
 void cmd_usb(const char*) {
     if (!xhci::controllers()) { kprintf("  zadny USB 3 (xHCI) radic nenalezen\n"); return; }
-    xhci::DeviceInfo list[16];
-    int n = xhci::devices(list, 16);
+    static xhci::DeviceInfo list[32];
+    int n = xhci::devices(list, 32);
     kprintf("  %d radic(u) xHCI, %d zarizeni\n", xhci::controllers(), n);
-    for (int i = 0; i < n; i++)
-        kprintf("  radic %u port %-2u  %04x:%04x  %-11s %-13s %u hlaseni\n", list[i].controller, list[i].port, list[i].vendor,
-                list[i].product, xhci::speed_name(list[i].speed), list[i].role, list[i].reports);
+    for (int i = 0; i < n; i++) {
+        char at[24];
+        xhci::path(list[i], at, sizeof(at));
+        char indent[12] = ""; for (int k = 0; k < list[i].depth && k < 5; k++) { indent[2 * k] = ' '; indent[2 * k + 1] = ' '; indent[2 * k + 2] = 0; }
+        kprintf("  radic %u port %-8s %s%04x:%04x  %-11s %-13s %s\n", list[i].controller, at, indent,
+                list[i].vendor, list[i].product, xhci::speed_name(list[i].speed), list[i].role, list[i].detail);
+    }
 }
 
 struct Cmd { const char* name; void (*fn)(const char*); const char* desc; };

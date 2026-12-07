@@ -65,8 +65,8 @@ Podrobný návod a skript, který virtuál vytvoří: [docs/VIRTUALBOX.md](docs/
 účty, licence a data zůstanou. Viz [docs/UPDATES.md](docs/UPDATES.md).
 
 **Skutečné PC a notebooky:** ISO zapiš na flashku (Rufus v režimu DD), vypni Secure Boot a nabootuj
-z položky UEFI. Funguje USB klávesnice a myš, NVMe i SATA disky a síť Intel I219 / Realtek RTL8111;
-Wi-Fi, USB huby, touchpady a více jader zatím ne. Viz [docs/HARDWARE.md](docs/HARDWARE.md).
+z položky UEFI. Funguje USB klávesnice, myš, huby i flashky (FAT32 v `/media`), NVMe i SATA disky a síť Intel I219 /
+Realtek RTL8111; Wi-Fi, touchpady a více jader zatím ne. Viz [docs/HARDWARE.md](docs/HARDWARE.md).
 
 **Síť pro programy:** `ping enoasoft.cz`, `fetch https://enoasoft.cz/ index.html`. Programy z `/bin`
 se spouští i bez `run`. Vlastní programy mají TCP i HTTPS spojení přes systémová volání,

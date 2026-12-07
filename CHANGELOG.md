@@ -4,6 +4,25 @@ All notable changes to EnoaOS are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/) (pre-1.0: minor versions may change the ABI).
 
+## [0.7.4] - 2026-12-07
+
+### Added
+- USB hubs: USB 2 and USB 3 hubs, nested up to five levels, route strings,
+  transaction translators for low/full-speed devices behind high-speed hubs,
+  port power, reset and hot-plug, recursive removal of everything behind an
+  unplugged hub.
+- USB mass storage (bulk-only transport, SCSI): flash drives and USB disks as
+  block devices `usbN`, 512 B to 4 KiB sectors, READ/WRITE(10) and (16), stall
+  and reset recovery; FAT32 partitions are mounted under `/media/<partition>`
+  and unmounted when the drive is pulled.
+- `usb` shows the device tree (`port 5.3.2`) with the disk name or hub size.
+- `make test-usb` covers a hub tree with keyboard, mouse, nested hub and flash
+  drive, writing to the drive, a 4 KiB-sector drive and unplugging at runtime.
+
+### Changed
+- The xHCI driver keeps a per-controller lock: block I/O runs in the caller's
+  thread while the usbd thread handles enumeration and input.
+
 ## [0.7.3] - 2026-12-07
 
 Real PCs and laptops.

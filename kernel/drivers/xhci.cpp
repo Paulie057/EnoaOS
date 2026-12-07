@@ -2,16 +2,27 @@
 // Copyright (c) 2026 EnoaSoft. All rights reserved.
 //
 // xHCI host controller driver (eXtensible Host Controller Interface 1.2).
-// Everything is polled from one kernel thread: the command ring, one event
-// ring per controller and one transfer ring per endpoint. Supported devices:
-// HID boot-protocol keyboards and mice on root ports (hubs are recognised,
-// not yet enumerated). Keys are translated to PS/2 set-1 scancodes so USB and
-// PS/2 keyboards share the layout and shortcut logic in keyboard.cpp.
+//
+// Polled: one command ring and one event ring per controller, one transfer
+// ring per endpoint. The "usbd" thread owns enumeration; block I/O for USB
+// drives runs in the caller's thread. Both take the controller lock, and
+// whoever holds it drains the event ring.
+//
+// Device classes:
+//   hubs      USB 2 and USB 3 hubs, nested, with transaction translators
+//   HID       boot-protocol keyboards (translated to PS/2 set-1 scancodes, so
+//             layouts and shortcuts are shared with keyboard.cpp) and mice
+//   storage   bulk-only transport + SCSI, as block devices usbN; FAT32
+//             partitions are mounted under /media
 #include "xhci.h"
+#include "block.h"
 #include "keyboard.h"
 #include "mouse.h"
 #include "pci.h"
 #include "serial.h"
+#include "../fs/fat32.h"
+#include "../fs/vfs.h"
+#include "../lib/mutex.h"
 #include "../lib/print.h"
 #include "../lib/string.h"
 #include "../mm/pmm.h"
@@ -32,6 +43,7 @@ enum : uint32_t {
     T_TRANSFER_EVENT = 32, T_COMMAND_DONE = 33, T_PORT_CHANGE = 34,
 };
 enum : uint32_t { CC_SUCCESS = 1, CC_STALL = 6, CC_SHORT = 13 };
+enum : uint32_t { TRB_ISP = 1 << 2, TRB_CH = 1 << 4, TRB_IOC = 1 << 5 };
 
 inline void barrier() { asm volatile("" ::: "memory"); }
 
@@ -63,7 +75,7 @@ struct Ring {
         t.control = (control & ~1u) | cycle;                    // cycle bit last: hands the TRB over
         if (++enq == RING - 1) {
             volatile Trb& link = trb[RING - 1];
-            link.control = (link.control & ~1u) | cycle;
+            link.control = (link.control & ~(1u | TRB_CH)) | cycle | (control & TRB_CH);   // keep a TD chained across the link
             cycle ^= 1;
             enq = 0;
         }
@@ -72,7 +84,7 @@ struct Ring {
 };
 
 // ------------------------------------------------------------------ state
-constexpr int MAX_HC = 4, MAX_DEV = 16;
+constexpr int MAX_HC = 4, MAX_DEV = 32, MAX_DISKS = 8;
 
 struct Controller {
     pci::Device pci;
@@ -87,32 +99,66 @@ struct Controller {
     volatile bool cmd_done; uint32_t cmd_code, cmd_slot; uint64_t cmd_trb;
     uint8_t major[256];                   // USB major revision per port (2 or 3), from protocol caps
     bool changed[256];
+    Mutex lock;
     int index;
 };
 
-enum Kind { K_NONE, K_KEYBOARD, K_MOUSE, K_HUB, K_OTHER };
+enum Kind { K_NONE, K_KEYBOARD, K_MOUSE, K_HUB, K_STORAGE, K_OTHER };
+
+struct Device;
+struct Disk {
+    BlockDevice dev;
+    Device* usb;                          // null once unplugged
+    uint32_t block;                       // logical block size
+    uint64_t blocks;
+    bool registered, removed;
+    char mounted[8][32];                  // /media paths mounted from this disk
+};
 
 struct Device {
     bool used;
     Controller* hc;
-    uint8_t slot, port, speed;
-    Ring ep0, intr;
+    uint8_t slot, speed;
+    // topology
+    Device* parent;                       // hub, or null on a root port
+    uint8_t port;                         // port on the parent hub, or root port
+    uint8_t root_port, depth;
+    uint32_t route;
+    uint8_t tt_slot, tt_port;             // transaction translator for LS/FS behind a HS hub
+    // control
+    Ring ep0;
     uint64_t in_phys, out_phys, buf_phys;
-    uint8_t* buf;                         // control transfer data (one page)
+    uint8_t* buf;                         // control data 0..2047, HID reports at 2048, CBW/CSW at 3072
     uint16_t vendor, product;
-    uint8_t cls, sub, proto, iface, dci;
+    uint8_t cls, sub, proto, iface, config;
     Kind kind;
+    volatile bool xfer_done; uint32_t xfer_code, xfer_left;
+    // HID
+    uint8_t dci; Ring intr;
     uint16_t report_len;
     uint8_t last[8];
     uint8_t repeat_key; uint64_t repeat_at;
     bool active;
     uint32_t reports;
-    volatile bool xfer_done; uint32_t xfer_code;
+    // hub
+    uint8_t hub_ports; bool hub_ss;
+    uint32_t hub_attached;                // bitmap of ports with a child
+    uint64_t hub_poll_at;
+    // storage
+    uint8_t in_dci, out_dci, in_addr, out_addr;
+    uint16_t in_mps, out_mps;
+    Ring bin, bout;
+    volatile bool bulk_done; uint32_t bulk_code, bulk_left; uint8_t bulk_dci;
+    uint64_t data_phys;                   // 64 KiB DMA buffer
+    uint32_t tag;
+    Disk* disk;
 };
 
 Controller hcs[MAX_HC];
 int hc_count;
 Device devs[MAX_DEV];
+Disk disks[MAX_DISKS];
+int disk_names;
 
 uint32_t r32(volatile uint8_t* b, uint32_t off) { return *(volatile uint32_t*)(b + off); }
 void w32(volatile uint8_t* b, uint32_t off, uint32_t v) { *(volatile uint32_t*)(b + off) = v; }
@@ -127,7 +173,20 @@ void log(const char* fmt, ...) {
     serial::write("[usb] "); serial::write(line); serial::write("\r\n");
 }
 
-// ------------------------------------------------------------------ ports
+// "5" on a root port, "5.3.2" behind hubs
+void path_of(uint8_t root, uint32_t route, uint8_t depth, char* out, size_t size) {
+    size_t n = (size_t)ksnprintf(out, size, "%u", root);
+    for (uint8_t i = 0; i < depth && n < size; i++) n += (size_t)ksnprintf(out + n, size - n, ".%u", (route >> (4 * i)) & 0xF);
+}
+
+const char* where(const Device& d) {
+    static char text[40], path[24];
+    path_of(d.root_port, d.route, d.depth, path, sizeof(path));
+    ksnprintf(text, sizeof(text), "port %s", path);
+    return text;
+}
+
+// ------------------------------------------------------------------ root ports
 constexpr uint32_t PORTSC = 0x400;
 constexpr uint32_t P_CCS = 1, P_PED = 2, P_PR = 1 << 4, P_PP = 1 << 9, P_PRC = 1 << 21, P_WPR = 1u << 31;
 constexpr uint32_t P_CHANGES = 0x7Fu << 17;
@@ -138,7 +197,7 @@ void port_set(Controller& c, uint32_t p, uint32_t bits) {
     w32(c.op, PORTSC + 0x10 * (p - 1), (portsc(c, p) & P_KEEP) | bits);
 }
 
-// ------------------------------------------------------------------ events
+// ------------------------------------------------------------------ events (controller lock held)
 Device* device_of(Controller& c, uint32_t slot) {
     for (auto& d : devs) if (d.used && d.hc == &c && d.slot == slot) return &d;
     return nullptr;
@@ -162,12 +221,24 @@ void process_events(Controller& c) {
             Device* d = device_of(c, control >> 24);
             uint32_t ep = (control >> 16) & 0x1F;
             if (!d) continue;
-            if (ep == 1) { d->xfer_code = status >> 24; d->xfer_done = true; }
-            else if (ep == d->dci) handle_report(*d, status >> 24, status & 0xFFFFFF);
+            if (ep == 1) { d->xfer_code = status >> 24; d->xfer_left = status & 0xFFFFFF; d->xfer_done = true; }
+            else if (d->kind == K_STORAGE && (ep == d->in_dci || ep == d->out_dci)) {
+                d->bulk_code = status >> 24; d->bulk_left = status & 0xFFFFFF; d->bulk_dci = (uint8_t)ep; d->bulk_done = true;
+            } else if (ep == d->dci && d->kind != K_HUB) handle_report(*d, status >> 24, status & 0xFFFFFF);
         } else if (type == T_PORT_CHANGE) {
             uint32_t port = (uint32_t)(param >> 24) & 0xFF;
             if (port && port <= c.ports) c.changed[port] = true;
         }
+    }
+}
+
+bool wait_flag(Controller& c, volatile bool& flag, uint64_t ms) {
+    uint64_t end = timer::uptime_ms() + ms;
+    for (;;) {
+        process_events(c);
+        if (flag) return true;
+        if (timer::uptime_ms() > end) return false;
+        sched::sleep_ms(1);
     }
 }
 
@@ -191,11 +262,37 @@ uint32_t* in_ctx(Device& d, int index) {           // 0 = input control, 1 = slo
     return (uint32_t*)((uint8_t*)pmm::phys_to_virt(d.in_phys) + index * d.hc->ctx);
 }
 uint32_t* out_ctx(Device& d, int dci) { return (uint32_t*)((uint8_t*)pmm::phys_to_virt(d.out_phys) + dci * d.hc->ctx); }
-
 void clear_input(Device& d) { memset(pmm::phys_to_virt(d.in_phys), 0, 4096); }
 
+uint32_t interval_for(const Device& d, uint8_t interval) {
+    uint32_t ival;
+    if (d.speed >= 3) ival = interval ? interval - 1u : 0;     // HS/SS: 2^(bInterval-1) microframes
+    else { ival = 3; while ((1u << (ival + 1)) <= (uint32_t)interval * 8 && ival < 10) ival++; }   // FS/LS: ms
+    return ival > 15 ? 15 : ival;
+}
+
+// Endpoint context for an input context being built (A0 must already be set)
+void add_endpoint(Device& d, uint8_t dci, uint32_t type, uint16_t mps, uint32_t interval, Ring& ring) {
+    in_ctx(d, 0)[1] |= 1u << dci;
+    uint32_t* e = in_ctx(d, dci + 1);
+    e[0] = interval << 16;
+    e[1] = (3 << 1) | (type << 3) | ((uint32_t)mps << 16);
+    e[2] = (uint32_t)ring.phys | 1; e[3] = (uint32_t)(ring.phys >> 32);
+    e[4] = type == 2 || type == 6 ? 3072 : (mps | ((uint32_t)mps << 16));   // bulk: average TRB length; interrupt: max ESIT
+    uint32_t* slot = in_ctx(d, 1);
+    if (dci > ((slot[0] >> 27) & 0x1F)) slot[0] = (slot[0] & ~(0x1Fu << 27)) | ((uint32_t)dci << 27);
+}
+
+// start a Configure Endpoint input context from the current slot context
+void begin_configure(Device& d) {
+    clear_input(d);
+    in_ctx(d, 0)[1] = 1;
+    memcpy(in_ctx(d, 1), out_ctx(d, 0), 32);
+    in_ctx(d, 1)[3] = 0;                                       // slot state etc. are output-only
+}
+
 // ------------------------------------------------------------------ control transfers
-enum : uint8_t { D_IN = 0x80, D_CLASS = 0x20, D_IFACE = 0x01 };
+enum : uint8_t { D_IN = 0x80, D_CLASS = 0x20, D_IFACE = 0x01, D_OTHER = 0x03, D_ENDPOINT = 0x02 };
 
 bool reset_ep(Device& d, uint32_t dci, Ring& ring) {
     Controller& c = *d.hc;
@@ -211,15 +308,9 @@ int control(Device& d, uint8_t type, uint8_t req, uint16_t value, uint16_t index
     d.xfer_done = false;
     d.ep0.push(setup, 8, (T_SETUP << 10) | (1 << 6) | (trt << 16));
     if (len) d.ep0.push(d.buf_phys, len, (T_DATA << 10) | (in ? 1u << 16 : 0));
-    d.ep0.push(0, 0, (T_STATUS << 10) | (1 << 5) | ((len && in) ? 0 : 1u << 16));
+    d.ep0.push(0, 0, (T_STATUS << 10) | TRB_IOC | ((len && in) ? 0 : 1u << 16));
     c.db[d.slot] = 1;
-    uint64_t end = timer::uptime_ms() + 1000;
-    while (!d.xfer_done) {
-        process_events(c);
-        if (d.xfer_done) break;
-        if (timer::uptime_ms() > end) return -1;
-        sched::sleep_ms(1);
-    }
+    if (!wait_flag(c, d.xfer_done, 1000)) return -1;
     if (d.xfer_code == CC_SUCCESS || d.xfer_code == CC_SHORT) return 0;
     if (d.xfer_code == CC_STALL) reset_ep(d, 1, d.ep0);      // xHCI halts EP0 on a stall
     return -(int)d.xfer_code;
@@ -274,14 +365,14 @@ void release_all(Device& d) {
 }
 
 void queue_report(Device& d) {
-    d.intr.push(d.buf_phys + 2048, d.report_len, (T_NORMAL << 10) | (1 << 5) | (1 << 2));
+    d.intr.push(d.buf_phys + 2048, d.report_len, (T_NORMAL << 10) | TRB_IOC | TRB_ISP);
     d.hc->db[d.slot] = d.dci;
 }
 
 void handle_report(Device& d, uint32_t code, uint32_t left) {
     if (!d.active) return;
     if (code != CC_SUCCESS && code != CC_SHORT) {
-        log("port %u: prenos skoncil kodem %u", d.port, code);
+        log("%s: prenos skoncil kodem %u", where(d), code);
         d.active = false;                                      // re-armed on reconnect
         release_all(d);
         return;
@@ -294,30 +385,239 @@ void handle_report(Device& d, uint32_t code, uint32_t left) {
     queue_report(d);
 }
 
-// ------------------------------------------------------------------ enumeration
-const char* SPEEDS[] = {"?", "Full 12M", "Low 1.5M", "High 480M", "Super 5G", "Super+ 10G", "Super+ 20G"};
+// ------------------------------------------------------------------ storage (bulk-only + SCSI)
+constexpr uint32_t DATA_BYTES = 64 * 1024;
 
-void free_device(Device& d) {
-    d.ep0.release(); d.intr.release();
-    if (d.in_phys) pmm::free_page(d.in_phys);
-    if (d.out_phys) pmm::free_page(d.out_phys);
-    if (d.buf_phys) pmm::free_page(d.buf_phys);
-    memset(&d, 0, sizeof(d));
+// One bulk transfer on the data buffer (or the CBW/CSW area). Lock held.
+int bulk(Device& d, bool in, uint64_t phys, uint32_t len, uint32_t* got = nullptr) {
+    Controller& c = *d.hc;
+    Ring& ring = in ? d.bin : d.bout;
+    uint8_t dci = in ? d.in_dci : d.out_dci;
+    d.bulk_done = false;
+    // one TRB per 4 KiB page: a TRB must not cross a 64 KiB boundary
+    uint32_t done = 0;
+    do {
+        uint32_t n = 4096 - (uint32_t)((phys + done) & 4095);
+        if (n > len - done) n = len - done;
+        bool last = done + n >= len;
+        ring.push(phys + done, n, (T_NORMAL << 10) | TRB_ISP | (last ? TRB_IOC : TRB_CH));
+        done += n;
+    } while (done < len);
+    c.db[d.slot] = dci;
+    if (!wait_flag(c, d.bulk_done, 10000)) { log("%s: bulk prenos vyprsel", where(d)); return -1; }
+    if (got) *got = len > d.bulk_left ? len - d.bulk_left : 0;
+    if (d.bulk_code == CC_SUCCESS || d.bulk_code == CC_SHORT) return 0;
+    if (d.bulk_code == CC_STALL) {                             // clear the halt on both sides
+        reset_ep(d, dci, ring);
+        control(d, D_ENDPOINT, 1, 0, in ? d.in_addr : d.out_addr, 0);
+        return -2;
+    }
+    return -(int)d.bulk_code;
 }
 
-void detach(Controller& c, uint32_t port) {
-    for (auto& d : devs) {
-        if (!d.used || d.hc != &c || d.port != port) continue;
-        log("port %u: odpojeno (%s)", port, d.kind == K_KEYBOARD ? "klavesnice" : d.kind == K_MOUSE ? "mys" : "zarizeni");
-        d.active = false;
-        release_all(d);
-        command(c, 0, (T_DISABLE_SLOT << 10) | (d.slot << 24));
-        c.dcbaa[d.slot] = 0;
-        free_device(d);
+// SCSI command through BOT; data in/out of d.data_phys. Returns 0, 1 (check condition) or < 0.
+int scsi(Device& d, const uint8_t* cdb, uint8_t cdb_len, bool in, uint32_t len) {
+    uint8_t* cbw = d.buf + 3072;
+    memset(cbw, 0, 31);
+    *(uint32_t*)cbw = 0x43425355;
+    *(uint32_t*)(cbw + 4) = ++d.tag;
+    *(uint32_t*)(cbw + 8) = len;
+    cbw[12] = in ? 0x80 : 0;
+    cbw[14] = cdb_len;
+    memcpy(cbw + 15, cdb, cdb_len);
+    if (bulk(d, false, d.buf_phys + 3072, 31) < 0) return -1;
+    if (len) {
+        int r = bulk(d, in, d.data_phys, len);
+        if (r == -1) return -1;                                // a stall here still has a CSW to read
+    }
+    uint8_t* csw = d.buf + 3200;
+    uint32_t got = 0;
+    int r = bulk(d, true, d.buf_phys + 3200, 13, &got);
+    if (r == -2) r = bulk(d, true, d.buf_phys + 3200, 13, &got);   // spec: retry the CSW once after a stall
+    if (r < 0 || got != 13 || *(uint32_t*)csw != 0x53425355 || *(uint32_t*)(csw + 4) != d.tag) {
+        control(d, D_CLASS | D_IFACE, 0xFF, 0, d.iface, 0);       // bulk-only mass storage reset
+        reset_ep(d, d.in_dci, d.bin); reset_ep(d, d.out_dci, d.bout);
+        control(d, D_ENDPOINT, 1, 0, d.in_addr, 0);
+        control(d, D_ENDPOINT, 1, 0, d.out_addr, 0);
+        return -1;
+    }
+    return csw[12] == 0 ? 0 : 1;
+}
+
+bool disk_io(Disk& k, bool write, uint64_t lba, uint32_t blocks) {     // on the DMA buffer, lock held
+    Device& d = *k.usb;
+    uint8_t cdb[16] = {};
+    uint8_t len;
+    if (k.blocks <= 0xFFFFFFFFULL) {
+        cdb[0] = write ? 0x2A : 0x28;
+        cdb[2] = (uint8_t)(lba >> 24); cdb[3] = (uint8_t)(lba >> 16); cdb[4] = (uint8_t)(lba >> 8); cdb[5] = (uint8_t)lba;
+        cdb[7] = (uint8_t)(blocks >> 8); cdb[8] = (uint8_t)blocks;
+        len = 10;
+    } else {
+        cdb[0] = write ? 0x8A : 0x88;
+        for (int i = 0; i < 8; i++) cdb[2 + i] = (uint8_t)(lba >> (56 - 8 * i));
+        cdb[10] = (uint8_t)(blocks >> 24); cdb[11] = (uint8_t)(blocks >> 16); cdb[12] = (uint8_t)(blocks >> 8); cdb[13] = (uint8_t)blocks;
+        len = 16;
+    }
+    for (int attempt = 0; attempt < 3; attempt++)
+        if (scsi(d, cdb, len, !write, blocks * k.block) == 0) return true;
+    log("%s: %s LBA %lu selhalo", k.dev.name, write ? "zapis" : "cteni", lba);
+    return false;
+}
+
+bool disk_rw(BlockDevice* dev, uint64_t lba, uint32_t count, void* buf, bool write) {
+    Disk& k = *(Disk*)dev->driver;
+    if (k.removed || !k.usb) return false;
+    Controller& c = *k.usb->hc;
+    MutexGuard g(c.lock);
+    if (k.removed || !k.usb) return false;
+    Device& d = *k.usb;
+    auto* data = (uint8_t*)pmm::phys_to_virt(d.data_phys);
+    uint32_t per = k.block / 512;
+    auto* p = (uint8_t*)buf;
+    while (count) {
+        uint64_t dlba = lba / per;
+        uint32_t skip = (uint32_t)(lba % per);
+        uint32_t blocks = (skip + count + per - 1) / per;
+        if (blocks > DATA_BYTES / k.block) blocks = DATA_BYTES / k.block;
+        uint32_t n = blocks * per - skip;
+        if (n > count) n = count;
+        bool partial = skip || (skip + n) % per;
+        if (write) {
+            if (partial && !disk_io(k, false, dlba, blocks)) return false;
+            memcpy(data + skip * 512, p, n * 512);
+            if (!disk_io(k, true, dlba, blocks)) return false;
+        } else {
+            if (!disk_io(k, false, dlba, blocks)) return false;
+            memcpy(p, data + skip * 512, n * 512);
+        }
+        lba += n; count -= n; p += n * 512;
+    }
+    return true;
+}
+bool disk_read(BlockDevice* d, uint64_t lba, uint32_t c, void* b)        { return disk_rw(d, lba, c, b, false); }
+bool disk_write(BlockDevice* d, uint64_t lba, uint32_t c, const void* b) { return disk_rw(d, lba, c, (void*)b, true); }
+
+bool storage_start(Device& d) {
+    auto* data = (uint8_t*)pmm::phys_to_virt(d.data_phys);
+    uint8_t inquiry[6] = {0x12, 0, 0, 0, 36, 0};
+    if (scsi(d, inquiry, 6, true, 36) != 0) { log("%s: INQUIRY selhalo", where(d)); return false; }
+    char model[41]; int n = 0;
+    for (int i = 8; i < 36 && n < 40; i++) model[n++] = (char)(data[i] >= 32 && data[i] < 127 ? data[i] : ' ');
+    while (n && model[n - 1] == ' ') n--;
+    model[n] = 0;
+    if ((data[0] & 0x1F) != 0) { log("%s: SCSI typ %u neni disk", where(d), data[0] & 0x1F); return false; }
+
+    uint64_t end = timer::uptime_ms() + 8000;                 // card readers report "not ready" for a while
+    for (;;) {
+        uint8_t tur[6] = {};
+        int r = scsi(d, tur, 6, false, 0);
+        if (r == 0) break;
+        uint8_t sense[6] = {0x03, 0, 0, 0, 18, 0};
+        scsi(d, sense, 6, true, 18);
+        if (timer::uptime_ms() > end) { log("%s: medium neni pripraveno (sense %x/%x)", where(d), data[2] & 0xF, data[12]); return false; }
+        sched::sleep_ms(100);
+    }
+    uint8_t cap10[10] = {0x25};
+    if (scsi(d, cap10, 10, true, 8) != 0) return false;
+    uint64_t last = (uint32_t)(data[0] << 24 | data[1] << 16 | data[2] << 8 | data[3]);
+    uint32_t block = (uint32_t)(data[4] << 24 | data[5] << 16 | data[6] << 8 | data[7]);
+    if (last == 0xFFFFFFFF) {
+        uint8_t cap16[16] = {0x9E, 0x10}; cap16[13] = 32;
+        if (scsi(d, cap16, 16, true, 32) != 0) return false;
+        last = 0; for (int i = 0; i < 8; i++) last = last << 8 | data[i];
+        block = (uint32_t)(data[8] << 24 | data[9] << 16 | data[10] << 8 | data[11]);
+    }
+    if (block != 512 && block != 1024 && block != 2048 && block != 4096) { log("%s: blok %u B nepodporovan", where(d), block); return false; }
+
+    Disk* k = nullptr;
+    for (auto& x : disks) if (!x.usb && (!x.registered || x.removed)) { k = &x; break; }
+    if (!k) return false;
+    memset((void*)k, 0, sizeof(*k));
+    k->usb = &d; k->block = block; k->blocks = last + 1;
+    ksnprintf(k->dev.name, sizeof(k->dev.name), "usb%d", disk_names++);
+    ksnprintf(k->dev.model, sizeof(k->dev.model), "%s", model);
+    k->dev.sectors = k->blocks * (block / 512);
+    k->dev.read = disk_read; k->dev.write = disk_write;
+    k->dev.driver = k;
+    k->dev.logical_block = block;
+    d.disk = k;
+    log("%s: disk %s \"%s\", %lu MiB, blok %u B", where(d), k->dev.name, model, k->dev.sectors >> 11, block);
+    return true;                                               // registered by the worker without the lock
+}
+
+// Outside the controller lock: partitions are read through disk_rw.
+void register_disks() {
+    for (auto& k : disks) {
+        if (!k.usb || k.registered) continue;
+        k.registered = true;
+        block::add(&k.dev);
+        vfs::mkdir("/media");
+        int mounted = 0;
+        for (int i = 0; i < block::count(); i++) {
+            BlockDevice* b = block::get(i);
+            if (b != &k.dev && b->parent != &k.dev) continue;
+            if (!fat32::probe(b)) continue;
+            auto* fs = fat32::mount(b);
+            if (!fs) continue;
+            char path[32]; ksnprintf(path, sizeof(path), "/media/%s", b->name);
+            vfs::mkdir(path);
+            if (!vfs::mount(path, fs, b->name)) { delete fs; continue; }
+            if (mounted < 8) ksnprintf(k.mounted[mounted++], 32, "%s", path);
+            log("%s pripojen do %s", b->name, path);
+        }
     }
 }
 
-bool reset_port(Controller& c, uint32_t p) {
+void unregister_disks() {
+    for (auto& k : disks) {
+        if (!k.registered || k.removed || k.usb) continue;
+        k.removed = true;
+        for (auto& m : k.mounted)
+            if (m[0]) { delete vfs::unmount(m); vfs::unlink(m); log("%s odpojen", m); m[0] = 0; }   // drop the empty mount point
+        block::remove(&k.dev);
+    }
+}
+
+// ------------------------------------------------------------------ enumeration
+const char* SPEEDS[] = {"?", "Full 12M", "Low 1.5M", "High 480M", "Super 5G", "Super+ 10G", "Super+ 20G"};
+const char* kind_name(Kind k) {
+    switch (k) {
+    case K_KEYBOARD: return "klavesnice";
+    case K_MOUSE: return "mys";
+    case K_HUB: return "hub";
+    case K_STORAGE: return "disk";
+    default: return "nepodporovano";
+    }
+}
+
+void free_device(Device& d) {
+    d.ep0.release(); d.intr.release(); d.bin.release(); d.bout.release();
+    if (d.in_phys) pmm::free_page(d.in_phys);
+    if (d.out_phys) pmm::free_page(d.out_phys);
+    if (d.buf_phys) pmm::free_page(d.buf_phys);
+    if (d.data_phys) pmm::free_pages(d.data_phys, DATA_BYTES / 4096);
+    memset((void*)&d, 0, sizeof(d));
+}
+
+void detach_device(Device& d) {
+    Controller& c = *d.hc;
+    for (auto& child : devs) if (child.used && child.parent == &d) detach_device(child);
+    log("%s: odpojeno (%s)", where(d), kind_name(d.kind));
+    d.active = false;
+    release_all(d);
+    if (d.disk) { d.disk->usb = nullptr; d.disk = nullptr; }  // block device dropped by unregister_disks()
+    command(c, 0, (T_DISABLE_SLOT << 10) | (d.slot << 24));
+    c.dcbaa[d.slot] = 0;
+    free_device(d);
+}
+
+void detach_at(Controller& c, Device* parent, uint32_t port) {
+    for (auto& d : devs)
+        if (d.used && d.hc == &c && d.parent == parent && d.port == port) detach_device(d);
+}
+
+bool reset_root_port(Controller& c, uint32_t p) {
     uint32_t v = portsc(c, p);
     if (!(v & P_CCS)) return false;
     if (c.major[p] == 3 && (v & P_PED)) return true;           // USB 3 ports enable themselves after link training
@@ -332,19 +632,33 @@ bool reset_port(Controller& c, uint32_t p) {
     return portsc(c, p) & P_PED;
 }
 
-void enumerate(Controller& c, uint32_t port) {
-    if (!reset_port(c, port)) { log("port %u: reset selhal", port); return; }
-    uint32_t speed = (portsc(c, port) >> 10) & 0xF;
+void setup_hub(Device& d, uint8_t int_addr, uint16_t int_mps, uint8_t int_interval);
+void setup_hid(Device& d, uint8_t ep_addr, uint16_t ep_mps, uint8_t interval);
+void setup_storage(Device& d, uint8_t in, uint16_t in_mps, uint8_t out, uint16_t out_mps);
+
+// A device that was just reset on a root port (parent == null) or a hub port.
+void enumerate(Controller& c, Device* parent, uint32_t port, uint32_t speed) {
     uint32_t slot = 0;
-    if (command(c, 0, T_ENABLE_SLOT << 10, &slot) != CC_SUCCESS || !slot) { log("port %u: zadny volny slot", port); return; }
+    if (command(c, 0, T_ENABLE_SLOT << 10, &slot) != CC_SUCCESS || !slot) { log("zadny volny slot"); return; }
     Device* dp = nullptr;
     for (auto& d : devs) if (!d.used) { dp = &d; break; }
     if (!dp) { command(c, 0, (T_DISABLE_SLOT << 10) | (slot << 24)); return; }
     Device& d = *dp;
-    memset(&d, 0, sizeof(d));
-    d.used = true; d.hc = &c; d.slot = (uint8_t)slot; d.port = (uint8_t)port; d.speed = (uint8_t)speed;
+    memset((void*)&d, 0, sizeof(d));
+    d.used = true; d.hc = &c; d.slot = (uint8_t)slot; d.speed = (uint8_t)speed;
+    d.parent = parent; d.port = (uint8_t)port;
+    if (parent) {
+        d.root_port = parent->root_port;
+        d.depth = (uint8_t)(parent->depth + 1);
+        d.route = parent->route | ((port > 15 ? 15 : port) << (4 * parent->depth));
+        if (speed <= 2) {                                      // LS/FS: find the HS hub that translates
+            if (parent->speed == 3) { d.tt_slot = parent->slot; d.tt_port = (uint8_t)port; }
+            else { d.tt_slot = parent->tt_slot; d.tt_port = parent->tt_port; }
+        }
+    } else d.root_port = (uint8_t)port;
+
     d.in_phys = pmm::alloc_page(); d.out_phys = pmm::alloc_page(); d.buf_phys = pmm::alloc_page();
-    if (!d.in_phys || !d.out_phys || !d.buf_phys || !d.ep0.init()) { free_device(d); return; }
+    if (!d.in_phys || !d.out_phys || !d.buf_phys || !d.ep0.init()) { command(c, 0, (T_DISABLE_SLOT << 10) | (slot << 24)); free_device(d); return; }
     d.buf = (uint8_t*)pmm::phys_to_virt(d.buf_phys);
     c.dcbaa[slot] = d.out_phys;
 
@@ -352,16 +666,17 @@ void enumerate(Controller& c, uint32_t port) {
     clear_input(d);
     in_ctx(d, 0)[1] = 0b11;                                    // add slot + EP0
     uint32_t* sl = in_ctx(d, 1);
-    sl[0] = (speed << 20) | (1u << 27);
-    sl[1] = port << 16;
+    sl[0] = d.route | (speed << 20) | (1u << 27);
+    sl[1] = (uint32_t)d.root_port << 16;
+    sl[2] = d.tt_slot | ((uint32_t)d.tt_port << 8);
     uint32_t* ep = in_ctx(d, 2);
     ep[1] = (3 << 1) | (4 << 3) | (mps << 16);                 // CErr 3, control
     ep[2] = (uint32_t)d.ep0.phys | 1; ep[3] = (uint32_t)(d.ep0.phys >> 32);
     ep[4] = 8;
     uint32_t cc = command(c, d.in_phys, (T_ADDRESS << 10) | (slot << 24));
-    if (cc != CC_SUCCESS) { log("port %u: Address Device selhal (%u)", port, cc); detach(c, port); return; }
+    if (cc != CC_SUCCESS) { log("%s: Address Device selhal (%u)", where(d), cc); detach_device(d); return; }
 
-    if (control(d, D_IN, 6, 0x0100, 0, 8)) { log("port %u: deskriptor nelze precist", port); detach(c, port); return; }
+    if (control(d, D_IN, 6, 0x0100, 0, 8)) { log("%s: deskriptor nelze precist", where(d)); detach_device(d); return; }
     uint32_t real = speed >= 4 ? (1u << d.buf[7]) : d.buf[7];
     if (real && real != mps) {                                 // full-speed devices may use 16/32/64
         clear_input(d);
@@ -371,82 +686,177 @@ void enumerate(Controller& c, uint32_t port) {
         e[1] = (e[1] & 0xFFFF) | (real << 16);
         command(c, d.in_phys, (T_EVALUATE << 10) | (slot << 24));
     }
-    if (control(d, D_IN, 6, 0x0100, 0, 18)) { detach(c, port); return; }
+    if (control(d, D_IN, 6, 0x0100, 0, 18)) { detach_device(d); return; }
     d.vendor = (uint16_t)(d.buf[8] | d.buf[9] << 8);
     d.product = (uint16_t)(d.buf[10] | d.buf[11] << 8);
     d.cls = d.buf[4];
-    if (d.cls == 9) {
-        d.kind = K_HUB;
-        log("port %u: USB hub %04x:%04x (%s) - zarizeni za hubem zatim nejsou podporovana", port, d.vendor, d.product, SPEEDS[speed < 7 ? speed : 0]);
-        return;
-    }
-    if (control(d, D_IN, 6, 0x0200, 0, 9)) { detach(c, port); return; }
+    if (control(d, D_IN, 6, 0x0200, 0, 9)) { detach_device(d); return; }
     uint16_t total = (uint16_t)(d.buf[2] | d.buf[3] << 8);
     if (total > 2048) total = 2048;
-    uint8_t config = d.buf[5];
-    if (control(d, D_IN, 6, 0x0200, 0, total)) { detach(c, port); return; }
+    d.config = d.buf[5];
+    if (control(d, D_IN, 6, 0x0200, 0, total)) { detach_device(d); return; }
 
-    // first HID boot interface with an interrupt IN endpoint
-    uint8_t ep_addr = 0, interval = 0; uint16_t ep_mps = 0;
-    bool in_hid = false;
-    for (uint32_t off = 0; off + 2 <= total && d.buf[off];) {
+    // Walk the configuration; the first interface we can drive wins.
+    struct Iface { uint8_t num, cls, sub, proto, int_addr, int_ival, in_addr, out_addr; uint16_t int_mps, in_mps, out_mps; };
+    Iface best{}; bool have = false;
+    Iface cur{}; bool open = false;
+    auto consider = [&](const Iface& f) {
+        if (have) return;
+        bool hub = f.cls == 9 && f.int_addr;
+        bool hid = f.cls == 3 && f.sub == 1 && (f.proto == 1 || f.proto == 2) && f.int_addr;
+        bool msc = f.cls == 8 && f.sub == 6 && f.proto == 0x50 && f.in_addr && f.out_addr;   // SCSI, bulk-only
+        if (hub || hid || msc) { best = f; have = true; }
+    };
+    for (uint32_t off = 0; off + 2 <= total && d.buf[off] >= 2; off += d.buf[off]) {
         const uint8_t* x = d.buf + off;
-        if (x[1] == 4 && !ep_addr) {
-            in_hid = x[5] == 3 && x[6] == 1 && (x[7] == 1 || x[7] == 2);
-            if (in_hid) { d.iface = x[2]; d.sub = x[6]; d.proto = x[7]; }
-        } else if (x[1] == 5 && in_hid && !ep_addr && (x[2] & 0x80) && (x[3] & 3) == 3) {
-            ep_addr = x[2]; ep_mps = (uint16_t)((x[4] | x[5] << 8) & 0x7FF); interval = x[6];
+        if (x[1] == 4) {                                       // interface
+            if (open) consider(cur);
+            cur = {}; open = true;
+            cur.num = x[2]; cur.cls = x[5]; cur.sub = x[6]; cur.proto = x[7];
+        } else if (x[1] == 5 && open) {                        // endpoint
+            uint8_t addr = x[2], attr = x[3] & 3; uint16_t mx = (uint16_t)((x[4] | x[5] << 8) & 0x7FF);
+            if (attr == 3 && (addr & 0x80) && !cur.int_addr) { cur.int_addr = addr; cur.int_mps = mx; cur.int_ival = x[6]; }
+            if (attr == 2 && (addr & 0x80) && !cur.in_addr) { cur.in_addr = addr; cur.in_mps = mx; }
+            if (attr == 2 && !(addr & 0x80) && !cur.out_addr) { cur.out_addr = addr; cur.out_mps = mx; }
         }
-        off += x[0];
     }
-    if (!ep_addr) {
+    if (open) consider(cur);
+    if (!have) {
         d.kind = K_OTHER;
-        log("port %u: %04x:%04x trida %02x - nepodporovane zarizeni", port, d.vendor, d.product, d.cls);
+        log("%s: %04x:%04x trida %02x - nepodporovane zarizeni", where(d), d.vendor, d.product, d.cls);
         return;
     }
-    d.cls = 3;
+    d.iface = best.num; d.cls = best.cls; d.sub = best.sub; d.proto = best.proto;
+    if (control(d, 0, 9, d.config, 0, 0)) { log("%s: SET_CONFIGURATION selhal", where(d)); return; }
+    if (best.cls == 9) setup_hub(d, best.int_addr, best.int_mps, best.int_ival);
+    else if (best.cls == 3) setup_hid(d, best.int_addr, best.int_mps, best.int_ival);
+    else setup_storage(d, best.in_addr, best.in_mps, best.out_addr, best.out_mps);
+}
+
+void setup_hid(Device& d, uint8_t ep_addr, uint16_t ep_mps, uint8_t interval) {
+    Controller& c = *d.hc;
     d.kind = d.proto == 1 ? K_KEYBOARD : K_MOUSE;
-    if (control(d, 0, 9, config, 0, 0)) { log("port %u: SET_CONFIGURATION selhal", port); return; }
     control(d, D_CLASS | D_IFACE, 0x0B, 0, d.iface, 0);       // SET_PROTOCOL boot
     if (d.kind == K_KEYBOARD) control(d, D_CLASS | D_IFACE, 0x0A, 0, d.iface, 0);   // SET_IDLE: reports on change only
-
     d.dci = (uint8_t)((ep_addr & 0xF) * 2 + 1);
     if (!d.intr.init()) return;
-    uint32_t ival;
-    if (speed >= 3) ival = interval ? interval - 1 : 0;
-    else { ival = 3; while ((1u << (ival + 1)) <= (uint32_t)interval * 8 && ival < 10) ival++; }
-    if (ival > 15) ival = 15;
-    clear_input(d);
-    in_ctx(d, 0)[1] = 1u | (1u << d.dci);
-    memcpy(in_ctx(d, 1), out_ctx(d, 0), 32);
-    uint32_t* slot_ctx = in_ctx(d, 1);
-    uint32_t entries = (slot_ctx[0] >> 27) & 0x1F;
-    if (d.dci > entries) slot_ctx[0] = (slot_ctx[0] & ~(0x1Fu << 27)) | ((uint32_t)d.dci << 27);
-    slot_ctx[3] = 0;
-    uint32_t* e = in_ctx(d, d.dci + 1);
-    e[0] = ival << 16;
-    e[1] = (3 << 1) | (7 << 3) | ((uint32_t)ep_mps << 16);    // interrupt IN
-    e[2] = (uint32_t)d.intr.phys | 1; e[3] = (uint32_t)(d.intr.phys >> 32);
-    e[4] = ep_mps | ((uint32_t)ep_mps << 16);
-    cc = command(c, d.in_phys, (T_CONFIGURE << 10) | (slot << 24));
-    if (cc != CC_SUCCESS) { log("port %u: Configure Endpoint selhal (%u)", port, cc); return; }
+    begin_configure(d);
+    add_endpoint(d, d.dci, 7, ep_mps, interval_for(d, interval), d.intr);
+    uint32_t cc = command(c, d.in_phys, (T_CONFIGURE << 10) | (d.slot << 24));
+    if (cc != CC_SUCCESS) { log("%s: Configure Endpoint selhal (%u)", where(d), cc); return; }
     d.report_len = d.kind == K_KEYBOARD ? 8 : (ep_mps < 8 ? ep_mps : 8);
     d.active = true;
     queue_report(d);
-    log("port %u: %s %04x:%04x, %s", port, d.kind == K_KEYBOARD ? "klavesnice" : "mys", d.vendor, d.product,
-        SPEEDS[speed < 7 ? speed : 0]);
+    log("%s: %s %04x:%04x, %s", where(d), kind_name(d.kind), d.vendor, d.product, SPEEDS[d.speed < 7 ? d.speed : 0]);
 }
 
-void scan_ports(Controller& c) {
+void setup_hub(Device& d, uint8_t int_addr, uint16_t int_mps, uint8_t int_interval) {
+    Controller& c = *d.hc;
+    d.kind = K_HUB;
+    d.hub_ss = d.speed >= 4;
+    if (d.depth >= 5) { log("%s: hub je prilis hluboko ve strome", where(d)); return; }
+    if (d.hub_ss) control(d, D_CLASS, 12, d.depth, 0, 0);     // SET_HUB_DEPTH
+    if (control(d, D_IN | D_CLASS, 6, d.hub_ss ? 0x2A00 : 0x2900, 0, 12)) { log("%s: deskriptor hubu nelze precist", where(d)); return; }
+    d.hub_ports = d.buf[2] > 15 ? 15 : d.buf[2];
+    uint16_t chars = (uint16_t)(d.buf[3] | d.buf[4] << 8);
+    uint32_t power_ms = d.buf[5] * 2u;
+    // tell the controller this slot is a hub, so it can route and translate for children
+    d.dci = (uint8_t)((int_addr & 0xF) * 2 + 1);
+    if (!d.intr.init()) return;
+    begin_configure(d);
+    uint32_t* sl = in_ctx(d, 1);
+    sl[0] |= 1u << 26;                                         // Hub
+    if (d.speed == 3 && d.proto == 2) sl[0] |= 1u << 25;       // multi-TT
+    sl[1] = (sl[1] & 0x00FFFFFF) | ((uint32_t)d.hub_ports << 24);
+    if (d.speed == 3) sl[2] = (sl[2] & ~(3u << 16)) | ((uint32_t)((chars >> 5) & 3) << 16);
+    add_endpoint(d, d.dci, 7, int_mps, interval_for(d, int_interval), d.intr);
+    uint32_t cc = command(c, d.in_phys, (T_CONFIGURE << 10) | (d.slot << 24));
+    if (cc != CC_SUCCESS) { log("%s: hub Configure Endpoint selhal (%u)", where(d), cc); return; }
+    for (uint32_t p = 1; p <= d.hub_ports; p++) control(d, D_CLASS | D_OTHER, 3, 8, (uint16_t)p, 0);   // PORT_POWER
+    sched::sleep_ms(power_ms < 100 ? 100 : power_ms);
+    d.hub_poll_at = 0;
+    log("%s: %s hub %04x:%04x, %u portu, %s", where(d), d.hub_ss ? "USB 3" : "USB 2", d.vendor, d.product, d.hub_ports,
+        SPEEDS[d.speed < 7 ? d.speed : 0]);
+}
+
+void setup_storage(Device& d, uint8_t in, uint16_t in_mps, uint8_t out, uint16_t out_mps) {
+    Controller& c = *d.hc;
+    d.kind = K_STORAGE;
+    d.in_addr = in; d.out_addr = out; d.in_mps = in_mps; d.out_mps = out_mps;
+    d.in_dci = (uint8_t)((in & 0xF) * 2 + 1);
+    d.out_dci = (uint8_t)((out & 0xF) * 2);
+    d.data_phys = pmm::alloc_pages(DATA_BYTES / 4096);
+    if (!d.data_phys || !d.bin.init() || !d.bout.init()) { d.kind = K_OTHER; return; }
+    begin_configure(d);
+    add_endpoint(d, d.in_dci, 6, in_mps, 0, d.bin);           // bulk IN
+    add_endpoint(d, d.out_dci, 2, out_mps, 0, d.bout);        // bulk OUT
+    uint32_t cc = command(c, d.in_phys, (T_CONFIGURE << 10) | (d.slot << 24));
+    if (cc != CC_SUCCESS) { log("%s: Configure Endpoint selhal (%u)", where(d), cc); d.kind = K_OTHER; return; }
+    d.active = true;
+    if (!storage_start(d)) d.kind = K_OTHER;
+}
+
+// ------------------------------------------------------------------ hub ports
+enum : uint16_t { HUB_CONNECTION = 1, HUB_ENABLE = 2, HUB_RESET = 1 << 4, HUB_LOW = 1 << 9, HUB_HIGH = 1 << 10 };
+
+bool hub_port_status(Device& h, uint32_t p, uint16_t& status, uint16_t& change) {
+    if (control(h, D_IN | D_CLASS | D_OTHER, 0, 0, (uint16_t)p, 4)) return false;
+    status = (uint16_t)(h.buf[0] | h.buf[1] << 8);
+    change = (uint16_t)(h.buf[2] | h.buf[3] << 8);
+    return true;
+}
+
+void hub_clear_changes(Device& h, uint32_t p, uint16_t change) {
+    for (int bit = 0; bit < 6; bit++)                         // C_CONNECTION .. C_RESET (16 + bit); SS: bit 5 = C_BH_RESET (29)
+        if (change & (1 << bit)) control(h, D_CLASS | D_OTHER, 1, (uint16_t)(bit == 5 ? 29 : 16 + bit), (uint16_t)p, 0);
+    if (change & (1 << 6)) control(h, D_CLASS | D_OTHER, 1, 25, (uint16_t)p, 0);   // C_PORT_LINK_STATE
+    if (change & (1 << 7)) control(h, D_CLASS | D_OTHER, 1, 26, (uint16_t)p, 0);   // C_PORT_CONFIG_ERROR
+}
+
+void poll_hub(Device& h) {
+    Controller& c = *h.hc;
+    for (uint32_t p = 1; p <= h.hub_ports; p++) {
+        uint16_t st, ch;
+        if (!h.used || !hub_port_status(h, p, st, ch)) return;
+        if (ch) hub_clear_changes(h, p, ch);
+        bool attached = h.hub_attached & (1u << p);
+        bool connected = st & HUB_CONNECTION;
+        if (attached && (!connected || (ch & 1))) {            // gone, or replaced
+            detach_at(c, &h, p);
+            h.hub_attached &= ~(1u << p);
+            attached = false;
+        }
+        if (!connected || attached) continue;
+        sched::sleep_ms(100);                                  // debounce (USB 2.0 7.1.7.3)
+        control(h, D_CLASS | D_OTHER, 3, 4, (uint16_t)p, 0);   // PORT_RESET
+        uint64_t end = timer::uptime_ms() + 500;
+        bool reset_done = false;
+        while (timer::uptime_ms() < end) {
+            sched::sleep_ms(10);
+            if (!hub_port_status(h, p, st, ch)) return;
+            if (ch & (HUB_RESET | (1 << 5))) { reset_done = true; break; }
+        }
+        hub_clear_changes(h, p, ch);
+        if (!reset_done || !(st & HUB_ENABLE)) { log("%s: port %u hubu se neresetoval", where(h), p); continue; }
+        sched::sleep_ms(20);
+        uint32_t speed = h.hub_ss ? 4 : (st & HUB_LOW) ? 2 : (st & HUB_HIGH) ? 3 : 1;
+        h.hub_attached |= 1u << p;
+        enumerate(c, &h, p, speed);
+    }
+}
+
+void scan_root(Controller& c) {
     for (uint32_t p = 1; p <= c.ports; p++) {
         if (!c.changed[p]) continue;
         c.changed[p] = false;
         uint32_t v = portsc(c, p);
         port_set(c, p, v & P_CHANGES);                          // acknowledge
         bool attached = false;
-        for (auto& d : devs) if (d.used && d.hc == &c && d.port == p) attached = true;
-        if ((v & P_CCS) && !attached) enumerate(c, p);
-        else if (!(v & P_CCS) && attached) detach(c, p);
+        for (auto& d : devs) if (d.used && d.hc == &c && !d.parent && d.port == p) attached = true;
+        if ((v & P_CCS) && !attached) {
+            if (!reset_root_port(c, p)) { log("port %u: reset selhal", p); continue; }
+            enumerate(c, nullptr, p, (portsc(c, p) >> 10) & 0xF);
+        } else if (!(v & P_CCS) && attached) detach_at(c, nullptr, p);
     }
 }
 
@@ -456,16 +866,25 @@ void worker(void*) {
         for (uint32_t p = 1; p <= hcs[i].ports; p++) hcs[i].changed[p] = true;
     }
     for (;;) {
-        for (int i = 0; i < hc_count; i++) {
-            process_events(hcs[i]);
-            scan_ports(hcs[i]);
-        }
         uint64_t now = timer::uptime_ms();
-        for (auto& d : devs)
-            if (d.used && d.active && d.repeat_key && now >= d.repeat_at) {
-                key(USAGE[d.repeat_key], true);
-                d.repeat_at = now + 33;
-            }
+        for (int i = 0; i < hc_count; i++) {
+            Controller& c = hcs[i];
+            MutexGuard g(c.lock);
+            process_events(c);
+            scan_root(c);
+            for (auto& d : devs)
+                if (d.used && d.hc == &c && d.kind == K_HUB && d.hub_ports && now >= d.hub_poll_at) {
+                    d.hub_poll_at = now + 250;
+                    poll_hub(d);
+                }
+            for (auto& d : devs)
+                if (d.used && d.hc == &c && d.active && d.repeat_key && now >= d.repeat_at) {
+                    key(USAGE[d.repeat_key], true);
+                    d.repeat_at = now + 33;
+                }
+        }
+        if (vfs::root_fs()) register_disks();                   // lock free for the block layer; /media needs a root
+        unregister_disks();
         sched::sleep_ms(2);
     }
 }
@@ -521,7 +940,7 @@ bool bring_up(Controller& c, const pci::Device& dev) {
     c.db = (volatile uint32_t*)(c.cap + dboff);
     c.ports = (hcs1 >> 24) & 0xFF;
     c.ctx = (hcc1 & 4) ? 64 : 32;
-    c.slots = slots > MAX_DEV * 2 ? MAX_DEV * 2 : slots;
+    c.slots = slots > MAX_DEV ? MAX_DEV : slots;
 
     read_extended_caps(c);
 
@@ -584,7 +1003,7 @@ int init() {
         const pci::Device* d = pci::find_class(0x0C, 0x03, 0x30, i);
         if (!d) break;
         Controller& c = hcs[hc_count];
-        memset(&c, 0, sizeof(c));
+        memset((void*)&c, 0, sizeof(c));
         c.index = hc_count;
         if (bring_up(c, *d)) hc_count++;
     }
@@ -594,15 +1013,20 @@ int init() {
 
 int controllers() { return hc_count; }
 
+void path(const DeviceInfo& i, char* out, size_t size) { path_of(i.port, i.route, i.depth, out, size); }
+
 const char* speed_name(uint8_t s) { return SPEEDS[s < 7 ? s : 0]; }
 
 int devices(DeviceInfo* out, int max) {
     int n = 0;
     for (auto& d : devs) {
         if (!d.used || n >= max) continue;
-        out[n++] = {(uint8_t)d.hc->index, d.port, d.speed, d.slot, d.vendor, d.product, d.cls, d.sub, d.proto,
-                    d.kind == K_KEYBOARD ? "klavesnice" : d.kind == K_MOUSE ? "mys" : d.kind == K_HUB ? "hub" : "nepodporovano",
-                    d.reports};
+        DeviceInfo& i = out[n++];
+        i = {(uint8_t)d.hc->index, d.root_port, d.speed, d.slot, d.vendor, d.product, d.cls, d.sub, d.proto,
+             kind_name(d.kind), d.reports, d.route, d.depth, ""};
+        if (d.kind == K_STORAGE && d.disk) ksnprintf(i.detail, sizeof(i.detail), "%s", d.disk->dev.name);
+        else if (d.kind == K_HUB) ksnprintf(i.detail, sizeof(i.detail), "%u portu", d.hub_ports);
+        else if (d.kind == K_KEYBOARD || d.kind == K_MOUSE) ksnprintf(i.detail, sizeof(i.detail), "%u hlaseni", d.reports);
     }
     return n;
 }

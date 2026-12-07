@@ -18,6 +18,9 @@ ap.add_argument("--no-ps2", action="store_true", help="machine without an i8042 
 ap.add_argument("--nvme", action="append", default=[], help="attach a raw image as an NVMe disk")
 ap.add_argument("--nvme4k", action="append", default=[], help="attach a raw image as an NVMe disk with 4 KiB sectors")
 ap.add_argument("--usb-stick", help="raw image (e.g. the ISO) as a bootable USB flash drive; implies --usb")
+ap.add_argument("--device", action="append", default=[], help="extra -device (repeatable)")
+ap.add_argument("--qdrive", action="append", default=[], help="extra -drive (repeatable)")
+ap.add_argument("--usb-bare", action="store_true", help="xHCI controller only, devices come from --device")
 ap.add_argument("--vars-persist", help="use this UEFI variable store directly (kept between runs)")
 ap.add_argument("--mem", default="512"); ap.add_argument("--boot-wait", type=float, default=8)
 ap.add_argument("--end-wait", type=float, default=2); ap.add_argument("script", nargs="*")
@@ -45,10 +48,13 @@ for i, d in enumerate(a.nvme4k):
     cmd += ["-drive", "if=none,id=nvk%d,format=raw,file=%s" % (i, d), "-device",
             "nvme,serial=ENOK%04d,drive=nvk%d,logical_block_size=4096,physical_block_size=4096" % (i, i)]
 if a.usb_stick: a.usb = True
+if a.usb_bare: cmd += ["-device", "qemu-xhci,id=xhci"]
 if a.usb: cmd += ["-device", "qemu-xhci,id=xhci", "-device", "usb-kbd,bus=xhci.0,id=ukbd", "-device", "usb-mouse,bus=xhci.0,id=umouse"]
 if a.usb_stick:
     cmd += ["-drive", "if=none,id=stick,format=raw,file=" + a.usb_stick, "-device", "usb-storage,bus=xhci.0,drive=stick,bootindex=0"]
 if a.cdrom: cmd += ["-cdrom", a.cdrom, "-boot", "order=d"]
+for d in a.qdrive: cmd += ["-drive", d]          # after the built-in controllers, so their buses exist
+for d in a.device: cmd += ["-device", d]
 q = subprocess.Popen(cmd)
 time.sleep(a.boot_wait)
 def mon(c):

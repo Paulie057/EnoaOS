@@ -108,6 +108,12 @@ void rescan(BlockDevice* disk) {
     scan(disk);
 }
 
+void remove(BlockDevice* disk) {
+    int w = 0;
+    for (int i = 0; i < n; i++) if (devs[i] != disk && devs[i]->parent != disk) devs[w++] = devs[i];
+    n = w;                              // objects stay allocated: open files may still reference them
+}
+
 int count() { return n; }
 BlockDevice* get(int i) { return i < n ? devs[i] : nullptr; }
 
