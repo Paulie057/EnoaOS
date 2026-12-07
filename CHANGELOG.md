@@ -4,6 +4,13 @@ All notable changes to EnoaOS are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/) (pre-1.0: minor versions may change the ABI).
 
+## [0.6.5]
+
+- Redesigned the desktop header with live network details, keyboard layout and UTC clock.
+- Added antialiased Enoa icons and four launchable desktop shortcuts.
+- Added the Intel 82540EM driver, DHCP, DNS and an HTTP text browser with links and history.
+- Added a guest-to-host HTTP transfer test and browser/desktop interaction tests.
+
 ## [Unreleased]
 
 ### Added

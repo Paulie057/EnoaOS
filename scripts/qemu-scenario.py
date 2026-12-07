@@ -11,6 +11,7 @@ still running at the end, OUT.png (screenshot).
 import argparse, os, socket, subprocess, sys, time
 ap = argparse.ArgumentParser()
 ap.add_argument("out"); ap.add_argument("--disk", action="append", default=[]); ap.add_argument("--cdrom")
+ap.add_argument("--e1000",action="store_true")
 ap.add_argument("--mem", default="512"); ap.add_argument("--boot-wait", type=float, default=8)
 ap.add_argument("--end-wait", type=float, default=2); ap.add_argument("script", nargs="*")
 ap.add_argument("--ovmf-code", default="/usr/share/OVMF/OVMF_CODE_4M.fd")
@@ -24,6 +25,7 @@ cmd = ["qemu-system-x86_64", "-machine", "q35", "-m", a.mem, "-no-reboot", "-dis
        "-drive", "if=pflash,format=raw,readonly=on,file=" + a.ovmf_code,
        "-drive", "if=pflash,format=raw,file=" + vars_fd, "-serial", "file:" + a.out + ".serial.txt",
        "-monitor", "unix:%s,server,nowait" % sock]
+if a.e1000: cmd += ["-nic", "user,model=e1000"]
 for d in a.disk: cmd += ["-drive", "format=raw,file=" + d]
 if a.cdrom: cmd += ["-cdrom", a.cdrom, "-boot", "order=d"]
 q = subprocess.Popen(cmd)

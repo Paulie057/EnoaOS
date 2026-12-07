@@ -9,8 +9,19 @@ int main(){for(unsigned w:{400u,800u,1280u})for(unsigned h:{300u,600u,800u}){
  console::init(fb);console::set_desktop(true);console::pointer_enable();int dockw=w>=640?544:w-32,x=(w-dockw)/2,step=(dockw-16)/4;
  for(int i=0;i<4;i++){console::pointer_event(-2000,-2000,0);int keys[]={31,20,28,30};assert(console::pointer_event(x+8+i*step+step/2,h-38,1)==keys[i]);console::pointer_event(0,0,0);}
  console::FileRow rows[1]{};console::show_files("/",rows,1,0,"","test");console::toggle_start();assert(console::overlay()==console::Overlay::Start);
- int lw=w>=640?560:w-32,lh=h>=500?248:188,ly=int(h)-72-lh-12;if(ly<32)ly=32;int lx=(w-lw)/2,cw=(lw-48)/3,cy=ly+(lh>200?84:48);
+ int lw=w>=640?560:w-32,lh=h>=500?248:188,ly=int(h)-72-lh-12;if(ly<32)ly=32;int lx=(w-lw)/2,cw=(lw-56)/4,cy=ly+(lh>200?84:48);
  console::pointer_event(-2000,-2000,0);assert(console::pointer_event(lx+16+cw+8+cw/2,cy+20,1)=='\n');assert(console::selected_item()==4);console::pointer_event(0,0,0);
  console::toggle_start();assert(console::overlay()==console::Overlay::Files);
+ console::show_terminal(false);
+ auto click=[](int x,int y) {console::pointer_event(-2000,-2000,0);return console::pointer_event(x,y,1);};
+ int shortcut_rows=(h-44-72)/88, shortcuts[]={28,20,2,30};
+ for(int i=0;i<4;i++)assert(click(56+(i/shortcut_rows)*92,70+(i%shortcut_rows)*88)==shortcuts[i]);
+ assert(click(w-200,14)==29);assert(click(w-128,14)==30);assert(click(28,14)==31);
+ console::show_browser("enoa:start","Test","Ctrl+L",false,0);
+ assert(console::overlay()==console::Overlay::Browser);
+ int bw=w>=920?840:w-32,bx=(w-bw)/2;
+ assert(click(bx+100,90)==12);assert(click(bx+bw-32,90)=='\n');
+ console::show_login("paulie",0,false,"");
+ assert(click(w-200,14)==0 && click(56,70)==0);
  for(int i=0;i<16;i++){assert(p[i]==0);assert(p[w*h+16+i]==0);}
  }puts("PASS: responsive dock actions, launcher file card, return to previous window, framebuffer bounds");}

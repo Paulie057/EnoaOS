@@ -222,7 +222,8 @@ across machines needs online activation (planned for 0.7). Full design:
 - [x] **0.4** FAT32 write, real-time clock, user accounts, first-boot setup, login
 - [x] **0.5** Licensing: Ed25519 keys, editions, watermark, wallpapers, app bundles
 - [x] **0.6** Installer/live ISO for VirtualBox, in-place upgrade, signed updates with rollback
-- [ ] **0.7** Networking: e1000/PCnet/virtio-net, ARP, IPv4, ICMP, UDP, DHCP, DNS, TCP
+- [x] **0.6.5** Intel 82540EM networking, DHCP/DNS and Enoa Web (HTTP text reader)
+- [ ] **0.7** Additional adapters, TLS and general-purpose application sockets
 - [ ] **0.8** Desktop (first steps): mouse, compositor, windows, EnoaOS Terminal
 - [ ] **0.9** TLS, online activation and online updates; libc, pipes, `fork`/`exec`
 - [ ] **0.10** SMP, NVMe, USB (xHCI, HID, mass storage), graphical installer
@@ -250,3 +251,5 @@ Copyright © 2026 EnoaSoft. All rights reserved.
 EnoaOS is distributed under the [EnoaSoft Source-Available License](LICENSE).
 Third-party notices are in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 "EnoaOS" and "EnoaSoft" are trademarks of EnoaSoft.
+
+The first kernel build uses Git to fetch the pinned lwIP sources. See [VirtualBox networking](docs/VIRTUALBOX.md) for adapter settings and browser controls.

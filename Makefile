@@ -33,6 +33,14 @@ KERNEL_CPP := $(shell find kernel -name '*.cpp')
 KERNEL_ASM := $(shell find kernel -name '*.asm')
 KERNEL_OBJ := $(KERNEL_CPP:%.cpp=$(BUILD)/%.o) $(KERNEL_ASM:%.asm=$(BUILD)/%.asm.o)
 KERNEL_ELF := $(BUILD)/kernel.elf
+# Freestanding IPv4 stack, pinned to the lwIP 2.2.1 release commit.
+LWIP := $(BUILD)/lwip
+LWIP_REV := 77dcd25a72509eb83f72b033d219b1d40cd8eb95
+LWIP_STAMP := $(LWIP)/.enoa-$(LWIP_REV)
+LWIP_UNITS := core/init core/def core/dns core/inet_chksum core/ip core/mem core/memp core/netif core/pbuf core/sys core/tcp core/tcp_in core/tcp_out core/timeouts core/udp core/ipv4/acd core/ipv4/dhcp core/ipv4/etharp core/ipv4/icmp core/ipv4/ip4 core/ipv4/ip4_addr core/ipv4/ip4_frag netif/ethernet
+LWIP_INCLUDES := -Ikernel/net/port -I$(LWIP)/src/include
+LWIP_OBJ := $(addprefix $(BUILD)/lwip-obj/,$(addsuffix .o,$(LWIP_UNITS)))
+KERNEL_OBJ += $(LWIP_OBJ)
 FONT_INC   := $(BUILD)/gen/font8x16.inc
 FONT_TTF   ?= /usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf
 
@@ -56,10 +64,33 @@ IMG := $(BUILD)/enoaos.img
 .PHONY: all run run-iso debug test test-crypto test-license test-install test-desktop test-keymap iso vdi update clean help
 all: $(IMG)
 
+$(LWIP_STAMP):
+	@mkdir -p $(LWIP)
+	git -C $(LWIP) init -q
+	git -C $(LWIP) fetch --depth 1 https://github.com/lwip-tcpip/lwip.git $(LWIP_REV)
+	git -C $(LWIP) checkout -q --detach $(LWIP_REV)
+	touch $@
+
+LWIP_CC ?= clang
+LWIP_TARGET ?= -target x86_64-unknown-none-elf
+$(LWIP_OBJ): $(BUILD)/lwip-obj/%.o: $(LWIP_STAMP) kernel/net/port/lwipopts.h
+	@mkdir -p $(dir $@)
+	$(LWIP_CC) $(LWIP_TARGET) -std=c11 -O2 -ffreestanding -fno-stack-protector -mno-red-zone -mgeneral-regs-only -mcmodel=kernel -fno-pic -fno-pie $(LWIP_INCLUDES) -MMD -MP -c $(LWIP)/src/$*.c -o $@
+
+$(BUILD)/kernel/net/network.o: $(LWIP_STAMP)
+$(BUILD)/kernel/net/network.o: KERNEL_CXXFLAGS += $(LWIP_INCLUDES)
+
 $(BOOT_EFI): $(BOOT_SRC) boot/efi.h common/bootinfo.h
 	@mkdir -p $(dir $@)
 	$(CXX) $(BOOT_CXXFLAGS) -c $(BOOT_SRC) -o $(BUILD)/boot.obj
 	$(LLDLINK) /subsystem:efi_application /entry:efi_main /nodefaultlib /out:$@ $(BUILD)/boot.obj
+
+ICON_INC := $(BUILD)/gen/desktop-icons.inc
+$(BUILD)/kernel/drivers/console.o test-desktop test-windows test-dock: $(ICON_INC)
+
+$(ICON_INC): tools/mkicons.py
+	@mkdir -p $(dir $@)
+	python3 tools/mkicons.py $@
 
 $(FONT_INC): tools/mkfont.py
 	@mkdir -p $(dir $@)
@@ -100,6 +131,7 @@ STAGE := $(BUILD)/stage
 $(STAGE)/.done: $(BOOT_EFI) $(KERNEL_ELF) $(USER_ELFS) $(shell find rootfs -type f) VERSION
 	rm -rf $(STAGE) && mkdir -p $(STAGE)/EFI/BOOT $(STAGE)/EnoaOS $(STAGE)/bin $(STAGE)/etc
 	cp -r rootfs/. $(STAGE)/
+	cp $(LWIP)/COPYING $(STAGE)/system/lwip-license.txt
 	cp $(BOOT_EFI) $(STAGE)/EFI/BOOT/BOOTX64.EFI
 	cp $(KERNEL_ELF) $(STAGE)/EnoaOS/kernel.elf
 	for p in $(USER_PROGS); do cp $(BUILD)/user/$$p.elf $(STAGE)/bin/$$p; done
@@ -255,3 +287,12 @@ test-dock: $(FONT_INC)
 	@mkdir -p $(BUILD)/tests
 	$(CXX) -std=c++20 -O2 -I$(BUILD)/gen tests/dock_test.cpp kernel/drivers/console.cpp -o $(BUILD)/tests/dock_test
 	$(BUILD)/tests/dock_test
+
+.PHONY: test-web test-network
+test-web:
+	@mkdir -p $(BUILD)/tests
+	$(CXX) -std=c++20 -O2 tests/web_test.cpp kernel/net/web.cpp -o $(BUILD)/tests/web_test
+	$(BUILD)/tests/web_test
+
+test-network: $(ISO)
+	python3 scripts/network-test.py $(ISO)

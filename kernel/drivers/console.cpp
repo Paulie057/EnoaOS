@@ -41,6 +41,13 @@ bool pointer_on=false,pointer_drawn=false,input_cz=true;int mx,my,oldx,oldy;uint
 uint32_t saved_pointer[16*22],painted_pointer[16*22];
 void hide_pointer();void draw_pointer();void paint_files();
 
+char net_label[20]="Offline",clock_label[16]="--:-- UTC";
+const char* browser_address="";
+const char* browser_body="";
+const char* browser_footer="";
+bool browser_edit=false,more_lines=false;
+unsigned browser_scroll=0;
+
 char settings_layout[32], settings_wallpaper[32], settings_edition[32];
 char login_name[32], auth_message[128];
 unsigned password_chars;
@@ -185,12 +192,13 @@ uint32_t desktop_pixel(uint32_t x, uint32_t y, uint32_t base) {
     // Integer-only aurora ribbons: no FPU, external texture or GPU dependency.
     int nx = (int)((uint64_t)x * backdrop_scale_x >> 10);
     int ny = (int)((uint64_t)y * backdrop_scale_y >> 10);
-    int ribbon = nx + ny - 820;
-    if (ribbon < 0) ribbon = -ribbon;
-    if (ribbon < 240) base = mix(base, 0x304C82, (240 - ribbon) * 112 / 240, 255);
-    int glow = nx - ny / 2 - 180;
-    if (glow < 0) glow = -glow;
-    if (glow < 340) base = mix(base, 0x3E2975, (340 - glow) * 88 / 340, 255);
+    // Two sweeping, asymmetric ridges. Screen-normalized integer math also works without SSE.
+    int curve = 580 - nx / 4 - ((nx-490)*(nx-490))/1400;
+    int ridge = ny - curve;
+    if (ridge < 0 && ridge > -270) base=mix(base,0x366C91,(270+ridge)*160/270,255);
+    if (ridge >= 0 && ridge < 145) base=mix(base,0x609AB1,(145-ridge)*146/145,255);
+    int fold = ny - (735 - nx/2 - nx*nx/5700);
+    if (fold >= 0 && fold < 180) base=mix(base,0x716C9F,(180-fold)*160/180,255);
     return base;
 }
 
@@ -243,16 +251,38 @@ void layout() {
     layout_watermark();
 }
 
+void app_icon(unsigned x,unsigned y,unsigned id,unsigned size);
+constexpr int HEADER_NETWORK_RIGHT=150, HEADER_NETWORK_W=118;
 void paint_status() {
     if (!ready) return;
     if (desktop) {
-        console::fill_rect(0, 0, fb_w, 32, 0x0B1019);
-        text(16, 8, status_left, 0xE6EDF7, 0x0B1019);
-        uint32_t len = (uint32_t)strlen(status_right);
-        uint32_t x = fb_w > len * CW + 16 ? fb_w - len * CW - 16 : 0;
-        // On narrow displays prefer the system title to overlapping labels.
-        if (x >= strlen(status_left) * CW + 32)
-            text(x, 8, status_right, 0x8FA6C4, 0x0B1019);
+        constexpr unsigned bg=0x141E2A, chip=0x243343;
+        console::fill_rect(0,0,fb_w,31,bg);
+        console::fill_rect(0,31,fb_w,1,0x435769);
+        app_icon(10,4,3,23);
+        text(42,8,"EnoaOS",0xEDFAFF,bg);
+        if(fb_w>=640) {
+            const char* title="Plocha";
+            switch(active_overlay) {
+            case console::Overlay::Files: title="Soubory"; break;
+            case console::Overlay::Browser: title="Web"; break;
+            case console::Overlay::Settings: title="Nastavení"; break;
+            case console::Overlay::Start: title="Aplikace"; break;
+            default: if(visible) title="Terminál"; break;
+            }
+            console::fill_rect(106,8,1,16,0x506273);
+            text(122,8,title,0xAFBFCD,bg);
+        }
+        unsigned x=fb_w-HEADER_NETWORK_RIGHT-HEADER_NETWORK_W;
+        round_rect(x,4,HEADER_NETWORK_W,23,8,chip);
+        uint32_t signal=!strcmp(net_label,"Ethernet")?0x74DCC0:0xA6B7CC;
+        console::fill_rect(x+9,9,15,10,signal);
+        console::fill_rect(x+11,11,11,6,chip);
+        console::fill_rect(x+15,19,3,3,signal);
+        text(x+30,8,net_label,0xDFEAF4,chip);
+        text(fb_w-136,8,input_cz?"CZ":"US",0xB9CCDD,bg);
+        console::fill_rect(fb_w-107,8,1,16,0x435769);
+        text(fb_w-92,8,clock_label,0xECF6FA,bg);
         return;
     }
     console::fill_rect(0, 0, fb_w, CH, 0x2A2F3A);
@@ -284,12 +314,55 @@ struct Surface { int x,y,w,h;bool contains(int xx,int yy)const{return xx>=x&&yy>
 Surface dock_box(){int w=fb_w>=640?544:fb_w-32;return {(int(fb_w)-w)/2,int(fb_h)-64,w,52};}
 Surface launcher_box(){int w=fb_w>=640?560:fb_w-32,h=fb_h>=500?248:188;int y=int(fb_h)-72-h-12;if(y<32)y=32;return {(int(fb_w)-w)/2,y,w,h};}
 void app_icon(unsigned x,unsigned y,unsigned id,unsigned size){
- uint32_t bg=id==0?0x385FAD:id==1?0xA97731:id==2?0x6554A7:0x287F85;
- round_rect(x,y,size,size,9,bg);
- if(id==0)text(x+size/2-8,y+size/2-8,">_",0xFFFFFF,bg);
- else if(id==1){round_rect(x+size/2-12,y+size/2-8,12,7,2,0xF5C974);round_rect(x+size/2-12,y+size/2-3,25,15,3,0xF5C974);}
- else if(id==2){round_rect(x+size/2-10,y+size/2-10,20,20,6,0xDED8FF);round_rect(x+size/2-4,y+size/2-4,8,8,3,bg);}
- else {for(unsigned i=0;i<4;i++)round_rect(x+8+(i%2)*14,y+8+(i/2)*14,10,10,2,0xD6FCFF);}
+    static constexpr uint32_t art[][64*64]={
+#include "desktop-icons.inc"
+    };
+    for(unsigned dy=0;dy<size && y+dy<fb_h;++dy) {
+        auto* line=line_ptr(y+dy);
+        for(unsigned dx=0;dx<size && x+dx<fb_w;++dx) {
+            uint32_t sample=art[id][(dy*64/size)*64+dx*64/size], alpha=sample>>24;
+            if(alpha==255) line[x+dx]=px(sample&0xffffff);
+            else if(alpha) line[x+dx]=px(mix(unpx(line[x+dx]),sample,alpha,255));
+        }
+    }
+}
+const char* shortcut_names[]={"Soubory","Terminál","Web","Nastavení"};
+constexpr unsigned shortcut_icons[]={1,0,4,2};
+constexpr int shortcut_keys[]={28,20,2,30};
+Surface shortcut_box(unsigned i) {
+    unsigned rows=(fb_h-44-PANEL_H)/88;
+    if(!rows) rows=1;
+    return {12+int(i/rows)*92,44+int(i%rows)*88,88,84};
+}
+Surface browser_box();
+int exposed_shortcut(int x,int y) {
+    using console::Overlay;
+    Surface window{};
+    switch(active_overlay) {
+    case Overlay::None:
+        if(visible) window={int(win_x),int(win_y),int(win_w),int(win_h)};
+        break;
+    case Overlay::Files: window={files_x,files_y,int(files_width()),int(files_height())}; break;
+    case Overlay::Browser: window=browser_box();break;
+    case Overlay::Settings: {
+        int w=fb_w>=800?640:fb_w-32;
+        window={(int(fb_w)-w)/2,fb_h>=320?44:36,w,fb_h>=320?232:224};break;
+    }
+    default: return 0;
+    }
+    if(!window.contains(x,y))
+        for(unsigned i=0;i<4;i++) if(shortcut_box(i).contains(x,y)) return shortcut_keys[i];
+    return 0;
+}
+void paint_shortcuts() {
+    for(unsigned i=0;i<4;i++) {
+        auto b=shortcut_box(i);
+        app_icon(b.x+18,b.y+2,shortcut_icons[i],52);
+        unsigned chars=i==3?9:i==1?8:strlen(shortcut_names[i]);
+        int x=b.x+(b.w-int(chars)*8)/2;
+        scaled_text(x+1,b.y+61,shortcut_names[i],0x162334,1);
+        scaled_text(x,b.y+60,shortcut_names[i],0xEEF4FF,1);
+    }
 }
 void paint_dock(){
  auto b=dock_box();shadow(b.x,b.y,b.w,b.h);round_rect(b.x,b.y,b.w,b.h,16,0x344259);round_rect(b.x+1,b.y+1,b.w-2,b.h-2,15,0x142034);
@@ -299,7 +372,7 @@ void paint_dock(){
  unsigned x=b.x+8+i*step;bool active=i==0?active_overlay==console::Overlay::Start:i==1?visible&&active_overlay==console::Overlay::None:i==2?active_overlay==console::Overlay::Files:active_overlay==console::Overlay::Settings;
  uint32_t bg=active?0x2A405E:0x142034;round_rect(x,b.y+5,step-4,42,10,bg);
  if(step>=110){app_icon(x+6,b.y+11,ids[i],30);text(x+42,b.y+19,labels[i],0xE2ECFA,bg);}
- else text(x+(step-4-strlen(labels[i])*8)/2,b.y+18,labels[i],0xE2ECFA,bg);
+ else app_icon(x+(step-32)/2,b.y+10,ids[i],32);
  if(active)round_rect(x+step/2-10,b.y+45,20,2,1,0x91CEFF);
  }
 }
@@ -307,10 +380,10 @@ void paint_start() {
  auto b=launcher_box();unsigned x=b.x,y=b.y,w=b.w;bool large=b.h>200;
  shadow(x,y,w,b.h);round_rect(x,y,w,b.h,18,0x31435E);round_rect(x+1,y+1,w-2,b.h-2,17,0x121E32);
  scaled_text(x+24,y+16,"EnoaOS",0xF1F6FF,large?2:1);
- if(large)text(x+24,y+52,"Tvoje aplikace, jeden prostor.",0x91A7C6,0x121E32);
- unsigned cy=y+(large?84:48),cw=(w-48)/3,ch=large?92:66;
- unsigned indices[]={0,4,1},icons[]={0,1,2};const char* labels[]={"Terminal","Soubory","Nastaveni"};
- for(unsigned i=0;i<3;i++){unsigned xx=x+16+i*(cw+8);uint32_t bg=selection==indices[i]?0x2C466C:0x1B2B43;
+ if(large)text(x+24,y+52,"Aplikace",0x91A7C6,0x121E32);
+ unsigned cy=y+(large?84:48),cw=(w-56)/4,ch=large?92:66;
+ unsigned indices[]={0,4,5,1},icons[]={0,1,4,2};const char* labels[]={"Terminal","Soubory","Web","Nastaveni"};
+ for(unsigned i=0;i<4;i++){unsigned xx=x+16+i*(cw+8);uint32_t bg=selection==indices[i]?0x2C466C:0x1B2B43;
  round_rect(xx,cy,cw,ch,10,bg);app_icon(xx+cw/2-20,cy+8,icons[i],40);
  if(large)text(xx+(cw-strlen(labels[i])*8)/2,cy+64,labels[i],0xDDEAFF,bg);
  else text(xx+(cw-strlen(labels[i])*8)/2,cy+48,labels[i],0xDDEAFF,bg);
@@ -318,6 +391,42 @@ void paint_start() {
  unsigned fy=y+b.h-44;menu_item(x+16,fy,(w-40)/2,"Odhlasit",2);menu_item(x+24+(w-40)/2,fy,(w-40)/2,"Vypnout",3);
 }
 
+Surface browser_box() {
+    int w=fb_w>=920?840:fb_w-32;
+    return {(int(fb_w)-w)/2,42,w,int(fb_h)-42-int(PANEL_H)-12};
+}
+void paint_browser() {
+    auto b=browser_box(); unsigned x=b.x,y=b.y,w=b.w,h=b.h;
+    constexpr uint32_t bg=0x152334,bar=0x223447,field=0x101D2D;
+    shadow(x,y,w,h);round_rect(x,y,w,h,12,bg);
+    app_icon(x+12,y+5,4,23);text(x+44,y+8,"Enoa Web",0xECF6FA,bg);
+    text(x+w-30,y+8,"x",0xBDCAD8,bg);
+    round_rect(x+10,y+36,40,33,7,bar);text(x+20,y+44,"<-",0xC5DBED,bar);
+    round_rect(x+56,y+36,w-122,33,7,browser_edit?0x72BBDA:bar);
+    round_rect(x+57,y+37,w-124,31,6,field);
+    const char* addr=browser_address; unsigned len=strlen(addr),cap=(w-144)/8;
+    if(len>cap)addr+=len-cap;
+    text(x+65,y+44,addr,0xDAEAFA,field);
+    round_rect(x+w-60,y+36,49,33,7,bar);text(x+w-51,y+44,"Jít",0xCCECEE,bar);
+    unsigned columns=(w-40)/8,lines=(h-125)/18,row=0,col=0;
+    utf8::Decoder dec;
+    const char* t=browser_body;
+    for(;*t && row<browser_scroll+lines;t++) {
+        uint32_t cp; if(!dec.feed(uint8_t(*t),cp))continue;
+        if(cp=='\n'){row++;col=0;continue;}
+        if(col==columns){row++;col=0;}
+        if(row>=browser_scroll && row<browser_scroll+lines) {
+            char encoded[5]{};utf8::encode(cp,encoded);
+            text(x+20+col*8,y+88+(row-browser_scroll)*18,encoded,0xE3EDF5,bg);
+        }
+        col++;
+    }
+    more_lines=*t || (row>=browser_scroll+lines && col);
+    console::fill_rect(x+1,y+h-35,w-2,1,bar);
+    unsigned n=0,limit=(w-32)/8;char footer[128];
+    while(browser_footer[n]&&n<limit&&n+1<sizeof(footer)){footer[n]=browser_footer[n];n++;}
+    footer[n]=0;text(x+16,y+h-26,footer,0x95BECE,bg);
+}
 void paint_settings() {
     uint32_t w = fb_w >= 800 ? 640 : fb_w - 32;
     uint32_t h = fb_h >= 320 ? 232 : 224;
@@ -418,15 +527,13 @@ void paint_desktop() {
         paint_auth();
         return;
     }
-    if(!visible && active_overlay==console::Overlay::None && fb_w>=800) {
-        scaled_text(fb_w/2-184,fb_h/2-48,"Prostor pro tvoje napady.",0xE2ECFA,2);
-        scaled_text(fb_w/2-184,fb_h/2+8,"Otevri aplikaci z docku nebo klavesou Win.",0x8FA6C4,1);
-    }
+    paint_shortcuts();
     // Keep the license notice on the desktop, outside the terminal contents.
     blend_watermark(0, 0, fb_w, fb_h);
     if (active_overlay == console::Overlay::Start) paint_start();
     else if (active_overlay == console::Overlay::Settings) paint_settings();
     else if(active_overlay==console::Overlay::Files)paint_files();
+    else if(active_overlay==console::Overlay::Browser) paint_browser();
     else paint_terminal();
     paint_dock();
     paint_status();
@@ -545,7 +652,7 @@ void show_settings(const char* layout, const char* wallpaper, const char* editio
 
 void select_item(unsigned index) {
     if (active_overlay == Overlay::None) return;
-    selection = index % (active_overlay == Overlay::Start ? 5 : 2);
+    selection = index % (active_overlay == Overlay::Start ? 6 : 2);
     repaint();
 }
 
@@ -576,7 +683,7 @@ void set_status(const char* left, const char* right) {
     for (; right[i] && i + 1 < sizeof(status_right); i++) status_right[i] = right[i];
     status_right[i] = 0;
     if (active_overlay == Overlay::Login || active_overlay == Overlay::Update) return;
-    paint_status();
+    hide_pointer(); paint_status(); draw_pointer();
 }
 
 void draw_cursor(bool on) {
@@ -606,6 +713,18 @@ void putc(char byte) {
     draw_pointer();
 }
 
+bool browser_can_scroll(){return more_lines;}
+void set_indicators(const char* net,const char* clock) {
+    unsigned n=0;
+    while(net[n] && n+1<sizeof(net_label)){net_label[n]=net[n];++n;} net_label[n]=0;
+    n=0;while(clock[n] && n+1<sizeof(clock_label)){clock_label[n]=clock[n];++n;} clock_label[n]=0;
+}
+void show_browser(const char* address,const char* body,const char* footer,bool editing,unsigned scroll) {
+    if(!desktop) return;
+    browser_address=address;browser_body=body;browser_footer=footer;
+    browser_edit=editing;browser_scroll=scroll;active_overlay=Overlay::Browser;
+    repaint();
+}
 void set_input_layout(bool cz){if(input_cz==cz)return;input_cz=cz;if(ready&&active_overlay==Overlay::Login){hide_pointer();paint_auth();draw_pointer();}}
 void pointer_enable(){pointer_on=true;mx=fb_w/2;my=fb_h/2;draw_pointer();}
 unsigned picked_file(){return file_selected;}
@@ -625,7 +744,13 @@ int pointer_event(int dx,int dy,uint8_t b){
 
  if(click&&active_overlay!=Overlay::Login&&active_overlay!=Overlay::Update){
  auto dock=dock_box();
- if(dock.contains(mx,my)){unsigned cell=(mx-dock.x-8)/((dock.w-16)/4);const int keys[]={31,20,28,30};if(cell<4)key=keys[cell];}
+ if(my<32) {
+    if(mx<100) key=31;
+    else if(mx>=int(fb_w)-HEADER_NETWORK_RIGHT-HEADER_NETWORK_W && mx<int(fb_w)-HEADER_NETWORK_RIGHT) key=29;
+    else if(mx>=int(fb_w)-145 && mx<int(fb_w)-110) key=30;
+ }
+ else if(dock.contains(mx,my)){unsigned cell=(mx-dock.x-8)/((dock.w-16)/4);const int keys[]={31,20,28,30};if(cell<4)key=keys[cell];}
+ else if((key=exposed_shortcut(mx,my))!=0) { /* launch on uncovered desktop */ }
  else if(active_overlay==Overlay::Files){
  int x=files_x,y=files_y,w=files_width(),h=files_height();
  if(mx>=x&&mx<x+w&&my>=y&&my<y+h){
@@ -634,13 +759,22 @@ int pointer_event(int dx,int dy,uint8_t b){
  else if(w>=640&&mx<x+152&&my>=y+144&&my<y+216)key=my<y+180?23:24;
  else if(my>=y+108&&my<y+h-42&&!file_preview[0]&&!file_editing){unsigned row=(my-y-108)/28+file_offset;if(row<file_count){if(row==file_selected)key='\n';else{file_selected=row;key=25;}}}
  }
- }else if(active_overlay==Overlay::Start){auto b=launcher_box();int cy=b.y+(b.h>200?84:48),cw=(b.w-48)/3,ch=b.h>200?92:66;
- if(b.contains(mx,my)){if(my>=cy&&my<cy+ch){for(unsigned i=0;i<3;i++)if(mx>=b.x+16+int(i)*(cw+8)&&mx<b.x+16+int(i)*(cw+8)+cw){unsigned order[]={0,4,1};selection=order[i];key='\n';}}
+ }else if(active_overlay==Overlay::Start){auto b=launcher_box();int cy=b.y+(b.h>200?84:48),cw=(b.w-56)/4,ch=b.h>200?92:66;
+ if(b.contains(mx,my)){if(my>=cy&&my<cy+ch){for(unsigned i=0;i<4;i++)if(mx>=b.x+16+int(i)*(cw+8)&&mx<b.x+16+int(i)*(cw+8)+cw){unsigned order[]={0,4,5,1};selection=order[i];key='\n';}}
  else if(my>=b.y+b.h-44&&my<b.y+b.h-16){selection=mx<b.x+b.w/2?2:3;key='\n';}}
  else {active_overlay=launcher_return;repaint();}}
  else if(active_overlay==Overlay::Settings){unsigned x=(fb_w-(fb_w>=800?640:fb_w-32))/2,y=fb_h>=320?44:36;if(mx>=int(x)&&mx<int(fb_w-x)){if(my>=int(y+72)&&my<int(y+100)){selection=0;key='\n';}if(my>=int(y+136)&&my<int(y+164)){selection=1;key='\n';}}}
  else if(active_overlay==Overlay::None&&visible&&my>=int(win_y)&&my<int(win_y+32)&&mx>=int(win_x)&&mx<int(win_x+win_w)){
  if(mx>int(win_x+win_w)-80)show_terminal(false);else{drag=1;grab_x=mx-win_x;grab_y=my-win_y;}}
+ else if(active_overlay==Overlay::Browser) {
+    auto w=browser_box();
+    if(w.contains(mx,my)) {
+        if(my<w.y+30 && mx>w.x+w.w-44) show_terminal(false);
+        else if(my>=w.y+36 && my<w.y+72) key=mx<w.x+56?6:mx>=w.x+w.w-62?'\n':12;
+        else if(my>=w.y+w.h-34) key=mx<w.x+w.w/2?'\t':'\n';
+    }
+ }
+
  }draw_pointer();return key;
 }
 

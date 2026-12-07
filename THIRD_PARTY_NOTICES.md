@@ -48,3 +48,11 @@ Clang/LLVM (Apache-2.0 WITH LLVM-exception), NASM (BSD-2-Clause),
 mtools (GPL-3.0), dosfstools (GPL-3.0), gdisk (GPL-2.0), QEMU (GPL-2.0)
 and OVMF/EDK II (BSD-2-Clause-Patent) are used only as tools and are not
 part of EnoaOS.
+
+
+## lwIP 2.2.1
+
+The kernel links the lwIP IPv4 stack, fetched on first build from upstream
+commit `77dcd25a72509eb83f72b033d219b1d40cd8eb95`. The source keeps its
+original BSD notices. The image includes the upstream license in
+`/system/lwip-license.txt`.

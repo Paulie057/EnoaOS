@@ -39,7 +39,7 @@ DateTime now() {
         a.s = bcd(a.s); a.m = bcd(a.m); a.h = bcd(a.h); a.d = bcd(a.d); a.mo = bcd(a.mo); a.y = bcd(a.y);
         a.c = bcd(a.c);
     }
-    if (!(regb & 0x02) && pm) a.h = (a.h + 12) % 24;   // 12h mode
+    if (!(regb & 0x02)) a.h = a.h % 12 + (pm ? 12 : 0);   // 12h mode
     uint16_t year = (a.c >= 19 && a.c <= 21) ? a.c * 100 + a.y : 2000 + a.y;
     return DateTime{year, a.mo, a.d, a.h, a.m, a.s};
 }

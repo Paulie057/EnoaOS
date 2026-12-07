@@ -52,7 +52,7 @@ log is written to that file.
   and `/apps` stay.
 - **From an update package:** copy `enoaos-X.Y.Z.enu` onto the disk and run
   `update apply /enoaos-X.Y.Z.enu`, then `reboot`. See [UPDATES.md](UPDATES.md).
-  Until networking lands (0.7), the easiest way to get a file into the VM is to
+  To get a binary file into the VM, you can
   put it on the ISO, or to write it with `mcopy` while the VM is off:
   `VBoxManage clonemedium disk EnoaOS.vdi /tmp/enoaos.img --format RAW`, then
   `mcopy -i /tmp/enoaos.img@@1M file.enu ::/` and convert back.
@@ -72,3 +72,19 @@ log is written to that file.
 | Panic "IOAPIC nenalezen" | Enable I/O APIC |
 | Very small text or wrong resolution | Use VMSVGA; EnoaOS picks the largest mode up to 1280×800 |
 | Keyboard does not react | Click into the VM window; keep the PS/2 keyboard |
+
+
+### Networking and Enoa Web (0.6.5)
+
+With the VM powered off, enable Adapter 1, choose NAT and Intel PRO/1000 MT
+Desktop (82540EM), and enable Cable Connected. The VM creation script sets these
+options. The guest uses Ethernet even when the host uses Wi-Fi. Select the network
+indicator in the top panel or run `net` to see the DHCP address, gateway and DNS.
+`Ethernet` means link up with an IPv4 lease. Internet reachability depends on the host.
+
+Open Web on the desktop and use Ctrl+L to enter an `http://` URL. The reader
+supports IPv4, DNS, HTTP/1.0 GET, plain text, basic HTML, and up to twelve links.
+Tab chooses a link, Enter opens it, arrows scroll, and Backspace goes back.
+The combined response headers and body must fit in 16 KiB. TLS, automatic
+redirects, compressed/chunked responses, JavaScript, and native WLAN hardware
+are currently unsupported. Updates continue to require signed packages.

@@ -33,7 +33,7 @@ void set_desktop(bool enabled);
 bool desktop_enabled();
 void show_terminal(bool visible);
 bool terminal_visible();
-enum class Overlay { None, Start, Settings, Login, Update, Files };
+enum class Overlay { None, Start, Settings, Login, Update, Files, Browser };
 Overlay overlay();
 void toggle_start();
 void show_settings(const char* layout, const char* wallpaper, const char* edition);
@@ -55,4 +55,8 @@ unsigned picked_file();
 int pointer_event(int dx,int dy,uint8_t buttons);
 void pointer_enable();
 void set_input_layout(bool cz);
+bool browser_can_scroll();
+void set_indicators(const char* network,const char* clock);
+void show_browser(const char* address,const char* body,const char* footer,bool editing,unsigned scroll);
+
 }

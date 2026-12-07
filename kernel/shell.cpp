@@ -3,6 +3,7 @@
 #include "shell.h"
 #include "../common/utf8.h"
 #include "version.h"
+#include "net/network.h"
 #include "arch/x86_64/acpi.h"
 #include "arch/x86_64/apic.h"
 #include "arch/x86_64/cpu.h"
@@ -116,8 +117,83 @@ bool browse_key(uint8_t c){
  return true;
 }
 
+web::Page page;
+char web_url[web::url_size], address_bar[web::url_size], web_footer[320];
+char back_stack[8][web::url_size];
+unsigned back_count, page_scroll;
+int active_link=-1;
+bool address_focus,replace_address;
+
+void web_paint() {
+    IrqGuard guard;
+    console::show_browser(address_bar,page.text,web_footer,address_focus,page_scroll);
+}
+void web_hint() {
+    if(address_focus) ksnprintf(web_footer,sizeof(web_footer),"Zadej HTTP adresu  |  Enter otevřít  |  Esc zrušit");
+    else if(active_link>=0) ksnprintf(web_footer,sizeof(web_footer),"Tab: další  |  Enter: %s",page.links[active_link]);
+    else ksnprintf(web_footer,sizeof(web_footer),page.count?"Tab: vybrat odkaz  |  Ctrl+L: adresa":"Ctrl+L: adresa  |  šipky: posun  |  Backspace: zpět");
+}
+void navigate(const char* target,bool remember=true) {
+    char next[web::url_size];
+    ksnprintf(next,sizeof(next),"%s",target);
+    if(remember && *web_url && strcmp(next,web_url)) {
+        if(back_count==8) { memmove(back_stack,back_stack+1,7*sizeof(back_stack[0])); --back_count; }
+        memcpy(back_stack[back_count++],web_url,strlen(web_url)+1);
+    }
+    memcpy(web_url,next,strlen(next)+1); memcpy(address_bar,next,strlen(next)+1);
+    active_link=-1; page_scroll=0; address_focus=false; page.count=0;
+    if(!strcmp(next,"enoa:sit")) network::describe(page.text,sizeof(page.text));
+    else if(!strcmp(next,"enoa:start")) {
+        ksnprintf(page.text,sizeof(page.text),"Enoa Web\n\nKlikni do adresního řádku nebo stiskni Ctrl+L.\n\nOtevřeš tu textové stránky přes HTTP. Na stránce s odkazy je procházej klávesou Tab a vybraný odkaz otevři Enterem.\n\nPřipojení najdeš pod ikonou sítě v horním panelu.");
+    } else {
+        ksnprintf(page.text,sizeof(page.text),"Načítám stránku…"); web_footer[0]=0; web_paint();
+        network::fetch(web_url,page);
+    }
+    web_hint(); web_paint();
+}
+void cmd_web(const char* arg) {
+    if(!console::desktop_enabled()) { kprintf("  Zapni plochu prikazem desktop.\n"); return; }
+    if(*arg || !*web_url) navigate(*arg?arg:"enoa:start");
+    else web_paint();
+}
+void cmd_net(const char*) {
+    char details[256]; network::describe(details,sizeof(details)); kprintf("%s\n",details);
+}
+void cmd_http(const char* url) {
+    // Separate storage keeps the open browser tab intact.
+    static web::Page result;
+    network::fetch(url,result); kprintf("%s\n",result.text);
+}
+void browser_key(uint8_t c) {
+    if(c==6) { if(back_count) navigate(back_stack[--back_count],false); return; }
+    if(c==12) { address_focus=true;replace_address=true; }
+    else if(c==27 && address_focus) { memcpy(address_bar,web_url,strlen(web_url)+1); address_focus=false; }
+    else if(c==27) { IrqGuard g; console::show_terminal(false); return; }
+    else if(address_focus) {
+        size_t n=strlen(address_bar);
+        if(c=='\n') { if(n) navigate(address_bar); return; }
+        if(c=='\b' || (c>=33 && c<=126)) {
+            if(replace_address) n=0;
+            if(c=='\b') { if(n) --n; }
+            else if(n+1<sizeof(address_bar)) address_bar[n++]=char(c);
+            address_bar[n]=0;replace_address=false;
+        }
+    } else if(c==8) { if(back_count) navigate(back_stack[--back_count],false); return; }
+    else if(c==18) { navigate(web_url,false); return; }
+    else if(c==14) { if(console::browser_can_scroll()) ++page_scroll; }
+    else if(c==16) { if(page_scroll) --page_scroll; }
+    else if(c=='\t' && page.count) active_link=(active_link+1)%page.count;
+    else if(c=='\n') { if(active_link>=0) navigate(page.links[active_link]); else navigate(web_url,false); return; }
+    web_hint(); web_paint();
+}
+
 // 0 = ordinary shell input, 1 = handled by desktop, 2 = logout requested.
 int desktop_input(uint8_t c) {
+    if(c==2){cmd_web("");return 1;}
+    if(c==29){navigate("enoa:sit");return 1;}
+    if(console::overlay()==console::Overlay::Browser && c!=20 && c!=4 && c!=31 && c!=30 && c!=28) {
+        browser_key(c); return 1;
+    }
     if(c==28){cmd_files("");return 1;}
     if(console::overlay()==console::Overlay::Files&&c!=20&&c!=31&&c!=30){browse_key(c);return 1;}
     if (c == 31) { IrqGuard g; console::toggle_start(); return 1; }
@@ -126,7 +202,7 @@ int desktop_input(uint8_t c) {
     if (view == console::Overlay::None || c == 4 || c == 20) return 0;
     if (c == 27) { IrqGuard g; console::toggle_start(); return 1; }
     unsigned index = console::selected_item();
-    unsigned count = view == console::Overlay::Start ? 5 : 2;
+    unsigned count = view == console::Overlay::Start ? 6 : 2;
     if (c == 16 || c == 14 || c == '\t') {
         IrqGuard g;
         console::select_item((index + (c == 16 ? count - 1 : 1)) % count);
@@ -140,6 +216,7 @@ int desktop_input(uint8_t c) {
         case 2: return 2;
         case 3: acpi::shutdown(); return 1;
         case 4: cmd_files(""); return 1;
+        case 5: cmd_web(""); return 1;
         }
     } else if (index == 0) {
         bool cz = keyboard::layout() != keyboard::Layout::CZ;
@@ -824,6 +901,9 @@ void cmd_keymap(const char* arg) {
 }
 const Cmd CMDS[] = {
     {"help",     cmd_help,     "tento seznam"},
+    {"web",cmd_web,"Enoa Web [http://server/cesta]"},
+    {"net",cmd_net,"sitovy adapter, IPv4, brana a DNS"},
+    {"http",cmd_http,"nacti HTTP stranku do terminalu"},
     {"files",cmd_files,"Enoa Soubory (F3)"},
     {"keymap",   cmd_keymap,   "rozlozeni klavesnice cz|us"},
     {"start",    [](const char*) { IrqGuard g; console::set_desktop(true); console::toggle_start(); }, "nabidka Start (Win / F1)"},
@@ -1069,6 +1149,7 @@ void run(const enoa::BootInfo* bi) {
 }
 
 void session() {
+    web_url[0]=0; back_count=0; browse_clipboard[0]=0;
     logout_requested = false;
     kprintf("\nEnoa Terminal - vlastni prikazovy radek EnoaOS\n");
     kprintf("\nNapis ");

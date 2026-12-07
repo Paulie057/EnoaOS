@@ -12,6 +12,8 @@
 #include "drivers/block.h"
 #include "drivers/console.h"
 #include "drivers/pci.h"
+#include "drivers/rtc.h"
+#include "net/network.h"
 #include "drivers/ramdisk.h"
 #include "sys/system.h"
 #include "fs/fat32.h"
@@ -79,8 +81,12 @@ static void statusd(void*) {
         ksnprintf(right, sizeof(right), "RAM %lu/%lu MiB  |  heap %lu KiB  |  %02lu:%02lu:%02lu",
                   pmm::used_bytes() >> 20, pmm::total_bytes() >> 20, heap::stats().used >> 10,
                   s / 3600, (s / 60) % 60, s % 60);
+        auto now=rtc::now();
+        char clock[16];
+        ksnprintf(clock,sizeof(clock),"%02u:%02u UTC",unsigned(now.hour),unsigned(now.minute));
         {
             IrqGuard g;
+            console::set_indicators(network::status(),clock);
             char left[48];
             ksnprintf(left, sizeof(left), "EnoaOS %s %s | %s", ENOA_VERSION, license::edition_name(license::current().edition),
                       keyboard::layout() == keyboard::Layout::CZ ? "CZ" : "US");
@@ -161,6 +167,7 @@ extern "C" [[noreturn]] void kmain(enoa::BootInfo* bi) {
         else ok("Licence: EnoaOS Free%s%s", li.problem ? " - " : "", li.problem ? li.problem : "");
     }
 
+    network::init();
     sched::spawn_kernel("statusd", statusd, nullptr);
     shell::run(bi);
 }

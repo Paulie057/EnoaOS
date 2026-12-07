@@ -1,0 +1,65 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: LicenseRef-EnoaSoft-Source-Available
+"""Rasterize Enoa's desktop symbols once, with antialiasing and an alpha mask."""
+from pathlib import Path
+import sys
+from PIL import Image, ImageDraw
+
+S = 4
+palettes = [
+    ("4d668f", "283654"), ("ecaa46", "965230"), ("9d8bd6", "5a4895"),
+    ("46aeb7", "216971"), ("559fe8", "404896"),
+]
+
+def icon(index):
+    top, bottom = (bytes.fromhex(c) for c in palettes[index])
+    im = Image.new("RGB", (64*S, 64*S))
+    d = ImageDraw.Draw(im)
+    for y in range(im.height):
+        color = tuple(int(a+(b-a)*y/(im.height-1)) for a,b in zip(top,bottom))
+        d.line((0,y,im.width,y), fill=color)
+    def points(coords):
+        return [v*S for v in coords]
+    def rect(box,r,color):
+        d.rounded_rectangle(points(box),r*S,fill=color)
+    def line(coords,width,color):
+        d.line(points(coords),fill=color,width=width*S,joint="curve")
+    def poly(coords,color):
+        d.polygon(points(coords),fill=color)
+    if index == 0:
+        rect((8,13,56,52),5,"#1b2940"); rect((10,12,54,23),4,"#9eb1ce")
+        rect((10,20,54,49),3,"#202d43")
+        for x in (14,19,24): rect((x,15,x+2,17),1,"#425474")
+        line((17,29,24,35,17,41),3,"#a1f2de"); line((29,41,40,41),3,"#ebf3ff")
+    elif index == 1:
+        rect((7,18,56,50),4,"#925327")
+        poly((8,24,8,17,12,14,26,14,32,20,54,20,56,23,56,45,8,45),"#ffd080")
+        rect((12,22,52,40),2,"#fff0c8")
+        poly((6,29,24,29,29,25,58,25,54,49,51,51,12,51,9,47),"#ffcb64")
+        line((11,30,24,30,30,26,55,26),1,"#fff2bb"); line((39,44,48,44),2,"#af712c")
+    elif index == 2:
+        for x,y in ((17,36),(32,24),(47,39)):
+            rect((x-2,13,x+2,51),2,"#51467b")
+            rect((x-2,13,x+2,y),2,"#e1d9ff")
+            rect((x-6,y-4,x+6,y+5),4,"#4c406d"); rect((x-6,y-6,x+6,y+3),4,"#f1eaff")
+    elif index == 3:
+        for y,w in ((15,36),(29,27),(43,36)):
+            poly((14,y,14+w,y,10+w,y+7,10,y+7), "#e8fffa" if y!=29 else "#9be9df")
+    else:
+        d.ellipse(points((10,10,54,54)),fill="#223e72",outline="#d1f6ff",width=2*S)
+        d.ellipse(points((22,11,42,53)),outline="#89d6ee",width=2*S)
+        line((12,32,52,32),2,"#89d6ee"); line((16,21,48,21),1,"#89d6ee")
+        poly((44,17,35,36,19,47,28,29),"#fff5ce"); poly((44,17,35,36,28,29),"#ffb25d")
+    mask=Image.new("L",im.size)
+    ImageDraw.Draw(mask).rounded_rectangle((0,0,im.width-1,im.height-1),15*S,fill=255)
+    im.putalpha(mask)
+    return im.resize((64,64),Image.Resampling.LANCZOS)
+
+with Path(sys.argv[1]).open("w") as out:
+    for i in range(len(palettes)):
+        out.write("{\n")
+        for y in range(64):
+            if y==0: art=icon(i)
+            row=[art.getpixel((x,y)) for x in range(64)]
+            out.write(",".join(f"0x{a:02x}{r:02x}{g:02x}{b:02x}" for r,g,b,a in row)+",\n")
+        out.write("},\n")
