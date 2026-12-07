@@ -21,7 +21,7 @@ DISK="$BASE/$VM/$VM.vdi"
     --firmware efi \
     --memory 1024 --vram 32 --cpus 1 \
     --ioapic on --pae on --longmode on \
-    --nic1 nat --nictype1 82540EM --cableconnected1 on \
+    --nic1 nat --nictype1 Am79C973 --cableconnected1 on \
     --graphicscontroller vmsvga \
     --keyboard ps2 --mouse ps2 \
     --audio-enabled off --usb off \

@@ -16,10 +16,11 @@ bool fail(web::Page& p,const char* message) {
 void link(web::Page& p,const char* url,const char* begin,const char* end) {
     if(p.count==12 || begin==end || *begin=='#') return;
     size_t base=0,n=end-begin;
-    if(n>=7 && !strncmp(begin,"http://",7)) base=0;
-    else if(*begin=='/' && n>1 && begin[1]=='/') base=5;
+    size_t scheme=!strncmp(url,"https://",8)?8:7;          // length of "http://" or "https://"
+    if((n>=7 && !strncmp(begin,"http://",7)) || (n>=8 && !strncmp(begin,"https://",8))) base=0;
+    else if(*begin=='/' && n>1 && begin[1]=='/') base=scheme-2;
     else {
-        const char* authority=url+7;
+        const char* authority=url+scheme;
         while(*authority && *authority!='/') ++authority;
         base=authority-url;
         if(*begin!='/') {
@@ -28,7 +29,7 @@ void link(web::Page& p,const char* url,const char* begin,const char* end) {
         }
     }
     char* out=p.links[p.count];
-    bool slash=base && url[base-1]!='/' && *begin!='/' && base!=5;
+    bool slash=base && url[base-1]!='/' && *begin!='/' && base!=scheme-2;
     if(base+slash+n>=web::url_size) return;
     memcpy(out,url,base); if(slash) out[base++]='/';
     memcpy(out+base,begin,n); out[base+n]=0;
@@ -38,16 +39,17 @@ void link(web::Page& p,const char* url,const char* begin,const char* end) {
 }
 
 bool web::parse(const char* url,Address& a) {
-    if(strncmp(url,"http://",7) || strlen(url)>=url_size) return false;
+    bool secure=!strncmp(url,"https://",8);
+    if((!secure && strncmp(url,"http://",7)) || strlen(url)>=url_size) return false;
     for(const char* t=url;*t;t++) if((unsigned char)*t<=32 || (unsigned char)*t>=127 || *t=='\\') return false;
-    const char* t=url+7; unsigned n=0;
+    const char* t=url+(secure?8:7); unsigned n=0; a.tls=secure;
     for(;*t && *t!='/' && *t!=':' && *t!='?' && *t!='#';++t) {
         char c=lower(*t);
         if(n+1>=sizeof(a.host) || !((c>='a'&&c<='z')||(c>='0'&&c<='9')||c=='.'||c=='-')) return false;
         a.host[n++]=c;
     }
     if(!n) return false;
-    a.host[n]=0; a.port=80;
+    a.host[n]=0; a.port=secure?443:80;
     if(*t==':') {
         a.port=0; ++t;
         while(*t>='0'&&*t<='9') { a.port=a.port*10+(*t++-'0'); if(a.port>65535) return false; }

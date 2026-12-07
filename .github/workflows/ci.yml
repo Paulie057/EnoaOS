@@ -39,8 +39,11 @@ jobs:
       - name: Desktop and keyboard tests
         run: make test-desktop test-keymap test-mouse test-windows test-dock test-web
 
-      - name: Fetch a page over the emulated Intel NIC
+      - name: Fetch a page over the emulated Intel and AMD PCnet NICs
         run: make test-network
+
+      - name: HTTPS and online activation (two machines, one seat)
+        run: make test-online
 
       - name: Install from ISO, update, rollback (QEMU, like VirtualBox)
         run: make test-install

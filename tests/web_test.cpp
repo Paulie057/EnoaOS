@@ -9,7 +9,8 @@ int main() {
     web::Address addr{};
     assert(web::parse("http://Example.org:8080/a?q=b#here",addr));
     assert(!std::strcmp(addr.host,"example.org") && !std::strcmp(addr.path,"/a?q=b") && addr.port==8080);
-    for(const char* url: {"https://site", "http://host:65536/", "http://h/\r\nX:1", "http://u@h", "http://:80/"})
+    assert(web::parse("https://Example.org/x",addr) && addr.tls && addr.port==443 && !strcmp(addr.host,"example.org"));
+    for(const char* url: {"ftp://site", "http://host:65536/", "http://h/\r\nX:1", "http://u@h", "http://:80/"})
         assert(!web::parse(url,addr));
     char ok[]="HTTP/1.0 200 OK\r\nContent-Type: text/html; charset=utf-8\r\n\r\n<head>ignored</head><h1>A &amp; B</h1><p>Čau <a href='next'>dál</a></p><script>hidden</script>";
     web::Page page{};

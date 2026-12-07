@@ -21,11 +21,12 @@ The product target is a working developer OS, including Enoa Engine and an
 editor such as VS Code. See [DEVELOPER_PLATFORM.md](DEVELOPER_PLATFORM.md) for
 dependencies and acceptance criteria; these applications are not yet supported.
 
-### 0.7 Networking
-- NIC drivers for the common virtual machines: Intel e1000 (QEMU, VirtualBox
-  "Intel PRO/1000"), AMD PCnet (VirtualBox default), virtio-net.
-- Ethernet, ARP, IPv4, ICMP (`ping`), UDP, DHCP client, DNS resolver, TCP.
-- `net`, `ping`, `ifconfig`-like commands; socket syscalls for programs.
+### 0.7 Networking (done: drivers, TLS, activation)
+- Done: Intel e1000 and AMD PCnet drivers, lwIP (DHCP, DNS, TCP), HTTPS with
+  TLS 1.2 (BearSSL) and certificate validation, online license activation
+  with seat counting and the reference activation server.
+- Next: virtio-net, ICMP `ping`, socket syscalls for programs, TLS 1.3,
+  online update channel for `.enu` packages.
 
 ### 0.8 Desktop, first steps
 - Initial keyboard-operated desktop and one retained terminal window are implemented;
@@ -39,8 +40,7 @@ dependencies and acceptance criteria; these applications are not yet supported.
   colours and copy/paste; the console shell remains as a fallback.
 
 ### 0.9 Online services and POSIX-like userspace
-- TLS 1.3 client; online license activation with seat counting; online
-  update channel for `.enu` packages.
+- Online update channel for `.enu` packages (over the 0.7 HTTPS client).
 - libc port, `fork`/`exec`/`wait`, pipes, signals, environment variables.
 
 ### 0.10 Hardware and installer

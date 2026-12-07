@@ -4,6 +4,26 @@ All notable changes to EnoaOS are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/) (pre-1.0: minor versions may change the ABI).
 
+## [0.7.0] - 2026-12-07
+
+### Added
+- AMD PCnet driver (PCnet-PCI II / PCnet-FAST III), the default NIC of
+  VirtualBox; a common NIC interface picks Intel e1000 or PCnet automatically.
+- HTTPS: TLS 1.2 client on BearSSL (pinned upstream commit, MIT), certificate
+  validation against the Mozilla roots in `/system/ssl/ca-bundle.pem` plus
+  `/etc/ssl/extra-ca.pem`; `/etc/hosts`; Enoa Web and `http` open `https://` URLs.
+- Blocking TCP stream API and an HTTP/1.0 client (GET/POST) for kernel services.
+- Online license activation: machine fingerprint, Ed25519-signed activation
+  tokens (`/etc/activation`), 14-day grace period, background renewal
+  (`activationd`), `license online`, seat release on `license remove`.
+- Reference activation server (`server/activation`): seat counting in SQLite,
+  revocation, admin commands, Dockerfile, deployment guide.
+- `make test-online` (HTTPS + two-machine activation over PCnet) and PCnet in
+  `make test-network`; both run in CI.
+
+### Changed
+- Kernel thread stacks grew to 64 KiB for TLS handshakes.
+
 ## [0.6.5]
 
 - Redesigned the desktop header with live network details, keyboard layout and UTC clock.

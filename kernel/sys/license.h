@@ -20,6 +20,12 @@ struct Info {
     uint64_t expires;          // 0 = never
     uint64_t id;
     const char* problem;       // why an installed key is not valid
+
+    // online activation (paid editions)
+    bool     activated;        // valid activation token for this machine
+    uint64_t activated_until;  // token expiry (renewed online in the background)
+    uint16_t seats_used;       // as reported by the activation server
+    int      grace_days;       // days left to activate online, when not activated
 };
 
 void init();                                      // loads /etc/license
@@ -28,6 +34,7 @@ const Info& current();
 bool parse(const char* text, Info& out);          // verify only, no side effects
 int  activate(const char* text, Info* out);       // verify + save; vfs error or -22 if invalid
 int  deactivate();
+void refresh();                                   // re-evaluate after the activation token changed
 
 const char* edition_name(Edition e);
 bool dev_key();                                   // built with the public development key

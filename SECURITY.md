@@ -34,7 +34,9 @@ In scope: privilege escalation from ring 3, kernel memory disclosure,
 syscall argument validation bugs, isolation between processes, file system
 corruption from crafted images, weaknesses in account password storage and
 in license and update verification (forged or modified keys or `.enu`
-packages accepted by an official build, path traversal in update packages).
+packages accepted by an official build, path traversal in update packages),
+TLS certificate validation, activation token forgery and the activation
+server (`server/activation`).
 
 Out of scope: denial of service by a local administrator, physical attacks,
 and findings that require modifying the kernel image.

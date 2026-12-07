@@ -33,7 +33,7 @@ struct WaitQueue {
 
 namespace sched {
 
-constexpr uint64_t KSTACK_SIZE = 16 * 1024;
+constexpr uint64_t KSTACK_SIZE = 64 * 1024;   // TLS handshakes (BearSSL) run on kernel threads
 constexpr uint32_t TIME_SLICE  = 5;      // ticks (50 ms)
 
 void    init();                           // current context becomes thread "kmain"

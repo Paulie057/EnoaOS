@@ -41,6 +41,14 @@ LWIP_UNITS := core/init core/def core/dns core/inet_chksum core/ip core/mem core
 LWIP_INCLUDES := -Ikernel/net/port -I$(LWIP)/src/include
 LWIP_OBJ := $(addprefix $(BUILD)/lwip-obj/,$(addsuffix .o,$(LWIP_UNITS)))
 KERNEL_OBJ += $(LWIP_OBJ)
+# TLS: BearSSL (MIT), pinned commit, built as a static library so only used code is linked.
+BEARSSL     := $(BUILD)/bearssl
+BEARSSL_REV := 7bea48e5e850ab4cafbe68d3765cdaba13a86d6f
+BEARSSL_STAMP := $(BEARSSL)/.enoa-$(BEARSSL_REV)
+BEARSSL_LIB := $(BUILD)/libbearssl.a
+BEARSSL_DEFS := -DBR_AES_X86NI=0 -DBR_SSE2=0 -DBR_POWER8=0 -DBR_RDRAND=0 -DBR_USE_URANDOM=0 -DBR_USE_GETENTROPY=0 \
+                -DBR_USE_UNIX_TIME=0 -DBR_USE_WIN32_RAND=0 -DBR_USE_WIN32_TIME=0 -DBR_INT128=1
+BEARSSL_INCLUDES := -Ikernel/net/port -I$(BEARSSL)/inc
 FONT_INC   := $(BUILD)/gen/font8x16.inc
 FONT_TTF   ?= /usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf
 
@@ -54,6 +62,11 @@ USER_ELFS     := $(USER_ALL:%=$(BUILD)/user/%.elf)
 
 # ---- license verification key (32-byte raw Ed25519 public key) ----
 LICENSE_PUBKEY ?= keys/dev/public.key
+# Root certificates for HTTPS (Mozilla CA list as shipped by the build host)
+CA_BUNDLE      ?= /etc/ssl/certs/ca-certificates.crt
+# Online activation endpoint compiled into the kernel (can be overridden in /etc/activation-server)
+ACTIVATION_URL ?= https://license.enoasoft.cz/v1/activate
+KERNEL_CXXFLAGS += -DENOA_ACTIVATION_URL='"$(ACTIVATION_URL)"'
 PUBKEY_INC     := $(BUILD)/gen/license_pubkey.inc
 ifeq ($(abspath $(LICENSE_PUBKEY)),$(abspath keys/dev/public.key))
 KERNEL_CXXFLAGS += -DENOA_DEV_LICENSE_KEY=1
@@ -71,6 +84,23 @@ $(LWIP_STAMP):
 	git -C $(LWIP) checkout -q --detach $(LWIP_REV)
 	touch $@
 
+$(BEARSSL_STAMP):
+	@mkdir -p $(BEARSSL)
+	git -C $(BEARSSL) init -q
+	git -C $(BEARSSL) fetch -q --depth 1 https://www.bearssl.org/git/BearSSL $(BEARSSL_REV)
+	git -C $(BEARSSL) checkout -q --detach $(BEARSSL_REV)
+	touch $@
+
+$(BEARSSL_LIB): $(BEARSSL_STAMP)
+	@mkdir -p $(BUILD)/bearssl-obj
+	@echo "  CC   BearSSL ($$(find $(BEARSSL)/src -name '*.c' | wc -l) files)"
+	@set -e; for f in $$(find $(BEARSSL)/src -name '*.c'); do \
+	  o=$(BUILD)/bearssl-obj/$$(echo $${f#$(BEARSSL)/src/} | tr / _ | sed 's/\.c$$/.o/'); \
+	  $(LWIP_CC) $(LWIP_TARGET) -std=c11 -O2 -ffreestanding -fno-stack-protector -mno-red-zone -mgeneral-regs-only \
+	    -mcmodel=kernel -fno-pic -fno-pie $(BEARSSL_DEFS) -I$(BEARSSL)/inc -I$(BEARSSL)/src -Ikernel/net/port -c $$f -o $$o; \
+	done
+	rm -f $@ && ar rcs $@ $(BUILD)/bearssl-obj/*.o
+
 LWIP_CC ?= clang
 LWIP_TARGET ?= -target x86_64-unknown-none-elf
 $(LWIP_OBJ): $(BUILD)/lwip-obj/%.o: $(LWIP_STAMP) kernel/net/port/lwipopts.h
@@ -79,6 +109,10 @@ $(LWIP_OBJ): $(BUILD)/lwip-obj/%.o: $(LWIP_STAMP) kernel/net/port/lwipopts.h
 
 $(BUILD)/kernel/net/network.o: $(LWIP_STAMP)
 $(BUILD)/kernel/net/network.o: KERNEL_CXXFLAGS += $(LWIP_INCLUDES)
+$(BUILD)/kernel/net/stream.o: $(LWIP_STAMP)
+$(BUILD)/kernel/net/stream.o: KERNEL_CXXFLAGS += $(LWIP_INCLUDES)
+$(BUILD)/kernel/net/tls.o: $(BEARSSL_STAMP)
+$(BUILD)/kernel/net/tls.o: KERNEL_CXXFLAGS += $(BEARSSL_INCLUDES)
 
 $(BOOT_EFI): $(BOOT_SRC) boot/efi.h common/bootinfo.h
 	@mkdir -p $(dir $@)
@@ -123,8 +157,8 @@ $(BUILD)/user/%.o: user/%.cpp user/lib/enoa.h common/syscalls.h
 $(BUILD)/user/%.elf: $(BUILD)/user/%.o $(USER_LIB_OBJ) user/linker.ld
 	$(LD) -T user/linker.ld -nostdlib -static -z max-page-size=4096 -o $@ $(USER_LIB_OBJ) $<
 
-$(KERNEL_ELF): $(KERNEL_OBJ) kernel/linker.ld
-	$(LD) -T kernel/linker.ld -nostdlib -static -z max-page-size=4096 -o $@ $(KERNEL_OBJ)
+$(KERNEL_ELF): $(KERNEL_OBJ) $(BEARSSL_LIB) kernel/linker.ld
+	$(LD) -T kernel/linker.ld -nostdlib -static -z max-page-size=4096 -o $@ $(KERNEL_OBJ) $(BEARSSL_LIB)
 
 # ---- system tree: everything that ends up on a disk, in the live image and in updates
 STAGE := $(BUILD)/stage
@@ -132,6 +166,8 @@ $(STAGE)/.done: $(BOOT_EFI) $(KERNEL_ELF) $(USER_ELFS) $(shell find rootfs -type
 	rm -rf $(STAGE) && mkdir -p $(STAGE)/EFI/BOOT $(STAGE)/EnoaOS $(STAGE)/bin $(STAGE)/etc
 	cp -r rootfs/. $(STAGE)/
 	cp $(LWIP)/COPYING $(STAGE)/system/lwip-license.txt
+	cp $(BEARSSL)/LICENSE.txt $(STAGE)/system/bearssl-license.txt
+	mkdir -p $(STAGE)/system/ssl && cp $(CA_BUNDLE) $(STAGE)/system/ssl/ca-bundle.pem
 	cp $(BOOT_EFI) $(STAGE)/EFI/BOOT/BOOTX64.EFI
 	cp $(KERNEL_ELF) $(STAGE)/EnoaOS/kernel.elf
 	for p in $(USER_PROGS); do cp $(BUILD)/user/$$p.elf $(STAGE)/bin/$$p; done
@@ -288,7 +324,11 @@ test-dock: $(FONT_INC)
 	$(CXX) -std=c++20 -O2 -I$(BUILD)/gen tests/dock_test.cpp kernel/drivers/console.cpp -o $(BUILD)/tests/dock_test
 	$(BUILD)/tests/dock_test
 
-.PHONY: test-web test-network
+.PHONY: test-web test-network test-online
+# HTTPS (BearSSL) + online activation with seat limits, over the AMD PCnet NIC
+test-online: $(IMG)
+	python3 scripts/online-test.py $(IMG) $(OVMF_CODE) $(OVMF_VARS)
+
 test-web:
 	@mkdir -p $(BUILD)/tests
 	$(CXX) -std=c++20 -O2 tests/web_test.cpp kernel/net/web.cpp -o $(BUILD)/tests/web_test

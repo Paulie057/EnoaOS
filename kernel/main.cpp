@@ -34,6 +34,7 @@
 #include "version.h"
 #include "sys/appearance.h"
 #include "sys/license.h"
+#include "sys/activation.h"
 
 using ctor_fn = void (*)();
 extern "C" ctor_fn __init_array_start[], __init_array_end[];
@@ -168,6 +169,7 @@ extern "C" [[noreturn]] void kmain(enoa::BootInfo* bi) {
     }
 
     network::init();
+    if (!sys_info::live()) activation::start_background();
     sched::spawn_kernel("statusd", statusd, nullptr);
     shell::run(bi);
 }

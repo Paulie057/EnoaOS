@@ -74,17 +74,20 @@ log is written to that file.
 | Keyboard does not react | Click into the VM window; keep the PS/2 keyboard |
 
 
-### Networking and Enoa Web (0.6.5)
+### Networking and Enoa Web
 
-With the VM powered off, enable Adapter 1, choose NAT and Intel PRO/1000 MT
-Desktop (82540EM), and enable Cable Connected. The VM creation script sets these
+With the VM powered off, enable Adapter 1 with NAT and Cable Connected. Both
+the VirtualBox default **PCnet-FAST III (Am79C973)** and **Intel PRO/1000 MT
+Desktop (82540EM)** work (since 0.7; 0.6.5 needed the Intel adapter). The VM creation script sets these
 options. The guest uses Ethernet even when the host uses Wi-Fi. Select the network
 indicator in the top panel or run `net` to see the DHCP address, gateway and DNS.
 `Ethernet` means link up with an IPv4 lease. Internet reachability depends on the host.
 
-Open Web on the desktop and use Ctrl+L to enter an `http://` URL. The reader
+Open Web on the desktop and use Ctrl+L to enter an `http://` or `https://` URL. The reader
 supports IPv4, DNS, HTTP/1.0 GET, plain text, basic HTML, and up to twelve links.
 Tab chooses a link, Enter opens it, arrows scroll, and Backspace goes back.
-The combined response headers and body must fit in 16 KiB. TLS, automatic
-redirects, compressed/chunked responses, JavaScript, and native WLAN hardware
-are currently unsupported. Updates continue to require signed packages.
+The combined response headers and body must fit in 16 KiB. HTTPS uses TLS 1.2
+(BearSSL) and checks certificates against the Mozilla root list in
+`/system/ssl/ca-bundle.pem`; company CAs can be added to `/etc/ssl/extra-ca.pem`
+and host names to `/etc/hosts`. Automatic redirects, compressed/chunked
+responses, JavaScript, TLS 1.3 and native WLAN hardware are currently unsupported. Updates continue to require signed packages.

@@ -50,6 +50,19 @@ and OVMF/EDK II (BSD-2-Clause-Patent) are used only as tools and are not
 part of EnoaOS.
 
 
+## BearSSL
+
+The kernel links BearSSL (TLS 1.2, X.509, crypto primitives), fetched on first
+build from https://www.bearssl.org/git/BearSSL at a pinned commit.
+Copyright (c) 2016 Thomas Pornin. MIT License. The license text ships in
+`/system/bearssl-license.txt`.
+
+## Mozilla CA root certificates
+
+`/system/ssl/ca-bundle.pem` is copied from the build host's CA bundle, which
+is derived from the Mozilla root store (Mozilla Public License 2.0,
+https://www.mozilla.org/MPL/2.0/). It contains certificates only, unmodified.
+
 ## lwIP 2.2.1
 
 The kernel links the lwIP IPv4 stack, fetched on first build from upstream

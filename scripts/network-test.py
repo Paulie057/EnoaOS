@@ -27,13 +27,16 @@ class TestSite(http.server.BaseHTTPRequestHandler):
 
 with http.server.HTTPServer(("127.0.0.1",0),TestSite) as server, tempfile.TemporaryDirectory() as work:
     threading.Thread(target=server.serve_forever,daemon=True).start()
-    out=Path(work)/"net"
     origin=f"http://10.0.2.2:{server.server_port}"
-    subprocess.run([sys.executable,"scripts/qemu-scenario.py",str(out),"--cdrom",sys.argv[1],
-                    "--e1000","--boot-wait","20","--end-wait","15","--",f"net\nhttp {origin}/page\n{{w:2}}web {origin}/browser\n"],check=True,timeout=100)
-    log=out.with_suffix(".serial.txt").read_text(errors="replace")
+    for model in ("e1000","pcnet"):          # Intel PRO/1000 and AMD PCnet (VirtualBox default)
+        TestSite.seen.clear()
+        out=Path(work)/f"net-{model}"
+        subprocess.run([sys.executable,"scripts/qemu-scenario.py",str(out),"--cdrom",sys.argv[1],
+                        "--nic",model,"--boot-wait","20","--end-wait","15","--",f"net\nhttp {origin}/page\n{{w:2}}web {origin}/browser\n"],check=True,timeout=100)
+        log=out.with_suffix(".serial.txt").read_text(errors="replace")
+        if "Enoa network transfer passed" not in log or "10.0.2.15" not in log or "/browser" not in TestSite.seen:
+            sys.exit(f"[{model}]\n"+log)
+        print(f"  ok    {model}: DHCP lease, ARP, TCP GET, rendered HTML")
+        if model=="e1000": shutil.copyfile(out.with_suffix(".png"),"build/enoa-web-qemu.png")
     server.shutdown()
-    if "Enoa network transfer passed" not in log or "10.0.2.15" not in log or "/browser" not in TestSite.seen:
-        sys.exit(log)
-    shutil.copyfile(out.with_suffix(".png"),"build/enoa-web-qemu.png")
-    print("PASS: guest DHCP lease, ARP, TCP GET and rendered HTML from the host fixture")
+    print("PASS: guest DHCP lease, ARP, TCP GET and rendered HTML from the host fixture (e1000 + PCnet)")

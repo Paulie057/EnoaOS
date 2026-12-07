@@ -1,7 +1,7 @@
 # Product licensing design
 
 > Status: **offline licensing implemented in 0.5** (keys, editions, watermark,
-> wallpapers, bundles). Online activation and seat counting are planned for 0.7.
+> wallpapers, bundles) since 0.5; online activation with seat counting since 0.7.
 > This describes how EnoaOS *the product* is licensed to users. The license
 > for the *source code* in this repository is in [LICENSE](../LICENSE).
 
@@ -64,17 +64,38 @@ key = "ENOA-" + base32(payload || signature) in groups of 6
 | upgrade reminder | login in `kernel/shell.cpp` |
 | edition in the status bar and for programs | `statusd` in `kernel/main.cpp`, syscall `LICENSE_INFO` |
 
-## Activation (EnoaSoft edition, planned)
+## Online activation (implemented in 0.7)
 
-Seat limits cannot be enforced offline, so multi-seat editions activate:
+Seat limits cannot be enforced offline, so every paid edition (Osobni and
+EnoaSoft) activates online once and then renews in the background.
 
-1. The machine sends `license_id` and a machine fingerprint (hash of stable
-   hardware identifiers, no personal data) to the EnoaSoft activation server
-   over TLS.
-2. The server checks the seat count and returns a signed activation token
-   bound to the fingerprint and valid for a period (for example 30 days).
-3. The machine renews the token in the background; an expired token falls
-   back to Free behaviour after a grace period.
+1. `license activate KEY` (or the first-boot wizard) stores the key and starts
+   a **14-day grace period**; the edition works fully during it.
+2. The kernel sends the key, a **machine fingerprint** and the host name and
+   version over HTTPS to the activation server (`POST /v1/activate`). The
+   fingerprint is `SHA-256("ENOA-MACHINE-v1" || /etc/machine-id || NIC MAC)`
+   truncated to 16 bytes: a random ID created on first use plus the network
+   card address, so a cloned VM counts as another machine. No personal data.
+3. The server ([server/activation](../server/activation/README.md)) verifies the
+   key, refuses revoked licenses, counts machines per license and, if a seat
+   is free, returns a token:
+
+   ```text
+   payload (48 B)  "ENA1" | u64 license id | 16 B machine | u16 seats | u16 seats used
+                   | u32 issued | u32 valid until | u8 edition | 7 B reserved
+   signature       Ed25519( "ENOA-ACTIVATION-v1" || payload )   (EnoaSoft key)
+   ```
+
+4. The token is stored in `/etc/activation` and checked offline at every boot
+   (signature, license ID, fingerprint, expiry). Tokens are valid for 90 days;
+   the `activationd` kernel thread renews them when fewer than 30 days remain.
+5. Without a valid token after the grace period the system falls back to Free
+   (watermark, default wallpaper) and `license` says why. `license online`
+   retries immediately. `license remove` releases the seat online.
+
+The server URL is compiled in (`make ACTIVATION_URL=…`, default
+`https://license.enoasoft.cz/v1/activate`) and can be overridden per machine
+in `/etc/activation-server` (testing, on-premise servers).
 
 ## Free edition behaviour
 

@@ -6,6 +6,7 @@
 #include "../lib/ed25519.h"
 #include "../lib/string.h"
 #include "../mm/heap.h"
+#include "activation.h"
 
 namespace {
 
@@ -16,7 +17,7 @@ const uint8_t PUBLIC_KEY[32] = {
 constexpr const char* LICENSE_FILE = "/etc/license";
 constexpr int PAYLOAD = 56, SIG = 64, BLOB = PAYLOAD + SIG;
 
-license::Info info{license::FREE, false, false, {}, 1, 0, 0, 0, nullptr};
+license::Info info{license::FREE, false, false, {}, 1, 0, 0, 0, nullptr, false, 0, 0, 0};
 
 uint32_t rd32(const uint8_t* p) { return p[0] | p[1] << 8 | p[2] << 16 | (uint32_t)p[3] << 24; }
 
@@ -68,7 +69,7 @@ const char* edition_name(Edition e) {
 }
 
 bool parse(const char* text, Info& out) {
-    out = Info{FREE, true, false, {}, 0, 0, 0, 0, nullptr};
+    out = Info{FREE, true, false, {}, 0, 0, 0, 0, nullptr, false, 0, 0, 0};
     uint8_t blob[BLOB + 8];
     int n = base32_decode(text, blob, sizeof(blob));
     if (n != BLOB) { out.problem = "neplatny format klice"; return false; }
@@ -95,7 +96,7 @@ bool parse(const char* text, Info& out) {
 }
 
 void init() {
-    info = Info{FREE, false, false, {}, 1, 0, 0, 0, nullptr};
+    info = Info{FREE, false, false, {}, 1, 0, 0, 0, nullptr, false, 0, 0, 0};
     uint8_t* data; uint64_t size;
     if (!vfs::read_all(LICENSE_FILE, &data, &size)) return;
     char* text = (char*)kmalloc(size + 1);
@@ -106,7 +107,10 @@ void init() {
     kfree(text);
     info = parsed;
     if (!info.valid) info.edition = FREE;
+    activation::evaluate(info);
 }
+
+void refresh() { init(); }
 
 const Info& current() { return info; }
 
@@ -121,15 +125,19 @@ int activate(const char* text, Info* out) {
         if (*p != '\n' && *p != '\r' && *p != ' ' && *p != '\t') clean[n++] = *p;
     clean[n++] = '\n';
     vfs::mkdir("/etc");
+    bool same = info.valid && info.id == parsed.id;
     int e = vfs::write_all(LICENSE_FILE, clean, n);
     if (e) return e;
-    info = parsed;
+    if (!same) activation::license_installed();   // starts the grace period, drops a token of an older license
+    init();
+    if (out) *out = info;
     return vfs::OK;
 }
 
 int deactivate() {
+    activation::license_removed();
     int e = vfs::unlink(LICENSE_FILE);
-    info = Info{FREE, false, false, {}, 1, 0, 0, 0, nullptr};
+    info = Info{FREE, false, false, {}, 1, 0, 0, 0, nullptr, false, 0, 0, 0};
     return e == vfs::E_NOENT ? vfs::OK : e;
 }
 

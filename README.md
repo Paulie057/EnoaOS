@@ -211,7 +211,8 @@ python3 tools/enoa-license.py issue --key ~/enoasoft-keys/prod/private.pem \
 
 Builds made without `LICENSE_PUBKEY` use the public **development** key in
 [`keys/dev`](keys/dev/README.md) and say `DEV KEY` in `license`. Seat counting
-across machines needs online activation (planned for 0.7). Full design:
+across machines is enforced by **online activation** (HTTPS, 14-day grace
+period, background renewal) against the [activation server](server/activation/README.md). Full design:
 [docs/LICENSING.md](docs/LICENSING.md).
 
 ## Roadmap
@@ -223,9 +224,10 @@ across machines needs online activation (planned for 0.7). Full design:
 - [x] **0.5** Licensing: Ed25519 keys, editions, watermark, wallpapers, app bundles
 - [x] **0.6** Installer/live ISO for VirtualBox, in-place upgrade, signed updates with rollback
 - [x] **0.6.5** Intel 82540EM networking, DHCP/DNS and Enoa Web (HTTP text reader)
-- [ ] **0.7** Additional adapters, TLS and general-purpose application sockets
+- [x] **0.7** AMD PCnet (VirtualBox default), HTTPS/TLS 1.2 (BearSSL), online license activation + server
+- [ ] **0.7.x** Application sockets, `ping`, online update channel, TLS 1.3
 - [ ] **0.8** Desktop (first steps): mouse, compositor, windows, EnoaOS Terminal
-- [ ] **0.9** TLS, online activation and online updates; libc, pipes, `fork`/`exec`
+- [ ] **0.9** Online updates; libc, pipes, `fork`/`exec`
 - [ ] **0.10** SMP, NVMe, USB (xHCI, HID, mass storage), graphical installer
 - [ ] **1.0** Developer toolchain on EnoaOS: compiler, git, editor, Enoa Engine
 
@@ -252,4 +254,4 @@ EnoaOS is distributed under the [EnoaSoft Source-Available License](LICENSE).
 Third-party notices are in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 "EnoaOS" and "EnoaSoft" are trademarks of EnoaSoft.
 
-The first kernel build uses Git to fetch the pinned lwIP sources. See [VirtualBox networking](docs/VIRTUALBOX.md) for adapter settings and browser controls.
+The first kernel build uses Git to fetch the pinned lwIP and BearSSL sources. See [VirtualBox networking](docs/VIRTUALBOX.md) for adapter settings and browser controls.

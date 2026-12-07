@@ -14,6 +14,8 @@
 #include "drivers/rtc.h"
 #include "sys/users.h"
 #include "sys/license.h"
+#include "sys/activation.h"
+#include "net/stream.h"
 #include "sys/appearance.h"
 #include "sys/installer.h"
 #include "sys/system.h"
@@ -670,6 +672,26 @@ void print_date(uint64_t unix_time) {
     kprintf("%lu.%lu.%ld", d, m, y);
 }
 
+void online_activation_step() {
+    const license::Info& li = license::current();
+    if (!li.valid || li.activated) return;
+    if (!net::online()) {
+        kset_color(color::YELLOW);
+        kprintf("  Online aktivace probehne automaticky po pripojeni k siti (lhuta %d dni).\n", li.grace_days);
+        kreset_color();
+        return;
+    }
+    kprintf("  Online aktivace (%s)...\n", activation::server_url());
+    char msg[200];
+    bool ok = activation::activate_online(msg, sizeof(msg));
+    appearance::refresh_watermark();
+    kset_color(ok ? color::GREEN : color::RED);
+    kprintf("  %s\n", msg);
+    kreset_color();
+    if (!ok && license::current().edition != license::FREE)
+        kprintf("  Licence zatim plati, aktivace se zkusi znovu automaticky (zbyva %d dni).\n", license::current().grace_days);
+}
+
 void show_license() {
     const license::Info& li = license::current();
     kprintf("  edice      : ");
@@ -681,6 +703,20 @@ void show_license() {
         kprintf("\n  platnost   : ");
         if (li.expires) print_date(li.expires); else kprintf("neomezena");
         kprintf("\n  ID licence : %016lx\n", li.id);
+        kprintf("  aktivace   : ");
+        if (li.activated) {
+            kset_color(color::GREEN); kprintf("online aktivovano"); kreset_color();
+            kprintf(" (%u z %u mist, token do ", li.seats_used, li.seats);
+            print_date(li.activated_until);
+            kprintf(", obnovuje se automaticky)\n");
+        } else if (li.edition != license::FREE) {
+            kset_color(color::YELLOW);
+            kprintf("ceka na online aktivaci - zbyva %d dni\n", li.grace_days);
+            kreset_color();
+        } else {
+            kset_color(color::RED); kprintf("%s\n", li.problem ? li.problem : "neaktivovano"); kreset_color();
+        }
+        kprintf("  server     : %s\n", activation::server_url());
     } else if (li.installed) {
         kset_color(color::RED); kprintf("  ulozeny klic neplati: %s\n", li.problem); kreset_color();
     } else {
@@ -694,7 +730,9 @@ void show_license() {
         kprintf("  DEV KEY    : jadro je sestavene s verejnym vyvojovym klicem (keys/dev), jen pro testy\n");
         kreset_color();
     }
-    if (li.edition == license::FREE)
+    if (li.edition == license::FREE && li.installed && li.valid)
+        kprintf("  Aktivace   : license online   (vyzaduje pripojeni k internetu)\n");
+    else if (li.edition == license::FREE)
         kprintf("  Aktivace   : license activate KLIC   nebo   license activate /cesta/k/souboru.lic\n");
 }
 
@@ -723,15 +761,27 @@ void cmd_license(const char* arg) {
         if (e) { err("  aktivace selhala: %s\n", parsed.problem ? parsed.problem : vfs::strerror(e)); return; }
         appearance::refresh_watermark();
         kset_color(color::GREEN);
-        kprintf("  EnoaOS %s aktivovan pro %s. Dekujeme!\n", license::edition_name(parsed.edition), parsed.licensee);
+        kprintf("  Licence EnoaOS %s pro %s je platna.\n", license::edition_name(parsed.edition), parsed.licensee);
         kreset_color();
+        online_activation_step();
+        return;
+    }
+    if (!strcmp(sub, "online")) {
+        if (!users::current()->admin) { err("  jen administrator\n"); return; }
+        if (!license::current().installed) { kprintf("  neni nainstalovana zadna licence\n"); return; }
+        online_activation_step();
         return;
     }
     if (!strcmp(sub, "remove")) {
         if (!users::current()->admin) { err("  jen administrator\n"); return; }
+        bool was_activated = license::current().activated;
         int e = license::deactivate();
         appearance::refresh_watermark();
-        if (e) report(e, "license", "/etc/license"); else kprintf("  licence odebrana, system bezi jako Free\n");
+        if (e) report(e, "license", "/etc/license");
+        else {
+            kprintf("  licence odebrana, system bezi jako Free\n");
+            if (was_activated && !net::online()) kprintf("  (offline: misto na serveru se neuvolnilo, uvolni ho spravce licenci)\n");
+        }
         return;
     }
     if (!strcmp(sub, "editions")) {
@@ -741,7 +791,7 @@ void cmd_license(const char* arg) {
         kprintf("  %-10s %-8s %-8s %-10s %s\n", "EnoaSoft", "ne", "ano", "ano", "ano");
         return;
     }
-    kprintf("  pouziti: license [status|activate KLIC|remove|editions]\n");
+    kprintf("  pouziti: license [status | activate KLIC | online | remove | editions]\n");
 }
 
 void cmd_wallpaper(const char* arg) {
@@ -998,7 +1048,8 @@ void first_boot_setup() {
         }
         license::Info li;
         if (license::activate(text ? text : key, &li) == vfs::OK) {
-            kset_color(color::GREEN); kprintf("  Aktivovano: EnoaOS %s pro %s\n", license::edition_name(li.edition), li.licensee); kreset_color();
+            kset_color(color::GREEN); kprintf("  Licence: EnoaOS %s pro %s\n", license::edition_name(li.edition), li.licensee); kreset_color();
+            online_activation_step();
         } else {
             err("  klic neplati (%s) - pokracuji jako Free, aktivovat lze pozdeji prikazem license\n",
                 li.problem ? li.problem : "chyba");
