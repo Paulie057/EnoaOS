@@ -5,6 +5,7 @@ bits 64
 section .text
 
 extern sched_thread_exit
+extern bkl_unlock
 
 ; void switch_context(uint64_t* save_rsp, uint64_t load_rsp)
 ; Saves callee-saved registers on the current stack, swaps stacks, restores.
@@ -37,7 +38,11 @@ kthread_trampoline:
 ; First run of a user thread: an iretq frame (rip, cs, rflags, rsp, ss) is on the stack.
 global uthread_trampoline
 uthread_trampoline:
-    mov rdi, r12                    ; argument string for crt0
+    cli
+    push r12
+    call bkl_unlock                 ; user code runs without the kernel lock
+    pop rdi                         ; argument string for crt0
+    swapgs                          ; user GS base in, per-CPU pointer parked
     xor eax, eax
     xor ebx, ebx
     xor ecx, ecx

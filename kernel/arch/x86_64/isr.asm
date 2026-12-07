@@ -19,7 +19,13 @@ isr_%1:
     jmp isr_common
 %endmacro
 
+; Frame on entry: vector, error, rip, cs, rflags, rsp, ss. Coming from ring 3
+; the GS base still holds the user value: swap in the per-CPU pointer.
 isr_common:
+    test byte [rsp + 24], 3
+    jz .from_kernel
+    swapgs
+.from_kernel:
     push rax
     push rbx
     push rcx
@@ -54,6 +60,10 @@ isr_common:
     pop rbx
     pop rax
     add rsp, 16             ; vector + error code
+    test byte [rsp + 8], 3  ; returning to ring 3?
+    jz .to_kernel
+    swapgs
+.to_kernel:
     iretq
 
 ; exceptions with an error code: 8, 10-14, 17, 21, 29, 30

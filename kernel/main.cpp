@@ -13,6 +13,7 @@
 #include "drivers/console.h"
 #include "drivers/pci.h"
 #include "drivers/xhci.h"
+#include "arch/x86_64/smp.h"
 #include "drivers/nvme.h"
 #include "drivers/rtc.h"
 #include "net/network.h"
@@ -26,6 +27,7 @@
 #include "lib/print.h"
 #include "lib/sync.h"
 #include "mm/heap.h"
+#include "lib/string.h"
 #include "mm/pmm.h"
 #include "mm/vmm.h"
 #include "panic.h"
@@ -169,6 +171,19 @@ extern "C" [[noreturn]] void kmain(enoa::BootInfo* bi) {
             ok("VFS: / = %s (fat32, %lu MiB)", d->name, fs->total_bytes() >> 20);
         }
     if (!vfs::root_fs()) { kset_color(color::RED); kprintf("  [CHYBA] korenovy souborovy system nenalezen\n"); kreset_color(); }
+
+    // Other CPU cores, unless \EnoaOS\boot.cfg says smp=off (a safety switch for new hardware)
+    {
+        bool off = false;
+        uint8_t* cfg; uint64_t n;
+        if (vfs::read_all("/EnoaOS/boot.cfg", &cfg, &n)) {
+            for (uint64_t i = 0; i + 7 <= n; i++) if (!memcmp(cfg + i, "smp=off", 7)) off = true;
+            kfree(cfg);
+        }
+        int online = off ? 1 : smp::start();
+        ok("SMP: %d z %u jader bezi%s", online, acpi::info().cpu_count,
+           off ? " (smp=off v boot.cfg)" : online > 1 ? " (programy paralelne, jadro pod zamkem)" : "");
+    }
 
     license::init();
     appearance::apply_at_boot();

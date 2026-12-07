@@ -22,9 +22,9 @@ does not work.
 | Graphics | UEFI GOP framebuffer on any GPU; native resolution up to 1920×1200 | GPU acceleration, resolution change at runtime, external monitor hot-plug |
 | USB | xHCI (USB 3) controllers, all PCs since ~2015; hubs (USB 2 and USB 3, nested up to 5 levels, hubs in monitors and keyboards); hot-plug | older EHCI/OHCI-only machines, USB audio, webcams, Bluetooth |
 | Keyboard / mouse | USB keyboards and mice, also behind hubs; PS/2 keyboard and mouse, including the internal keyboard of most laptops | I²C touchpads |
-| Storage | NVMe SSDs (512 B and 4 KiB sectors), SATA disks (AHCI), USB flash drives and USB disks (FAT32 partitions mounted under `/media`) | installing onto 4 KiB-sector or USB disks, exFAT / NTFS drives (most new 64 GB+ sticks ship as exFAT), RAID / Intel RST mode |
+| Storage | NVMe SSDs (512 B and 4 KiB sectors), SATA disks (AHCI), USB flash drives and USB disks (FAT32 and exFAT partitions mounted under `/media`, read and write) | installing onto 4 KiB-sector or USB disks, NTFS drives, RAID / Intel RST mode |
 | Network | Intel I217/I218/I219, 82574L, PRO/1000; Realtek RTL8111/8168/8169/8101; AMD PCnet | Wi-Fi, Realtek RTL8125 (2.5 GbE), Intel I225/I226 |
-| CPU | one core | other cores (SMP) |
+| CPU | all cores (up to 16): programs run in parallel; the kernel itself runs on one core at a time | hyper-threading awareness, CPU frequency scaling |
 | Power | ACPI power-off, reset | sleep, battery status, CPU frequency scaling |
 
 Tested in QEMU on emulated modern hardware (`make test-pc`, `make test-usb`):
@@ -57,6 +57,7 @@ Optional `\EnoaOS\boot.cfg` on the EFI partition:
 ```text
 resolution=1920x1080     # exact mode, if the firmware offers it
 resolution=native        # the largest mode, even above 1920x1200
+smp=off                  # use only the first CPU core
 ```
 
 ## When something does not work
@@ -66,7 +67,8 @@ resolution=native        # the largest mode, even above 1920x1200
 | The machine does not boot the USB drive | Secure Boot off; choose the **UEFI:** entry; rewrite the drive in DD mode |
 | "EnoaBoot" appears, then the screen stays black | write down the last line; try `resolution=1280x720` in `boot.cfg` |
 | Keyboard does nothing | try another port, or plug it straight into the PC instead of a monitor or KVM switch; `usb` lists what was found (also usable from a PS/2 or laptop keyboard) |
-| A USB stick is not in `/media` | only FAT32 is supported: format it as FAT32 (on Windows for sticks over 32 GB use a tool such as Rufus); `disks` shows whether the stick itself was found |
+| A USB stick is not in `/media` | FAT32 and exFAT are supported, NTFS is not; `disks` shows whether the stick itself was found |
+| Freezes or crashes that do not happen in a VM | add `smp=off` to `\EnoaOS\boot.cfg` to run on one core, and report the machine |
 | `install` finds no disk | firmware SATA mode is RAID/RST: switch to AHCI (Windows needs preparation before that) |
 | `net` says the adapter is not supported | it prints the PCI ID of the network chip: please report it |
 

@@ -20,7 +20,7 @@ cp "$OVMF_VARS" "$WORK/vars.fd"
 LOG="$WORK/serial.log"
 : > "$LOG"
 
-qemu-system-x86_64 -machine q35 -m 256M -no-reboot -display none \
+qemu-system-x86_64 -machine q35 -m 256M -smp "${ENOA_SMP:-1}" -no-reboot -display none \
     -drive if=pflash,format=raw,readonly=on,file="$OVMF_CODE" \
     -drive if=pflash,format=raw,file="$WORK/vars.fd" \
     -drive format=raw,file="$WORK/disk.img" \

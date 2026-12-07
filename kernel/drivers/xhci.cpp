@@ -20,6 +20,7 @@
 #include "mouse.h"
 #include "pci.h"
 #include "serial.h"
+#include "../fs/exfat.h"
 #include "../fs/fat32.h"
 #include "../fs/vfs.h"
 #include "../lib/mutex.h"
@@ -557,14 +558,13 @@ void register_disks() {
         for (int i = 0; i < block::count(); i++) {
             BlockDevice* b = block::get(i);
             if (b != &k.dev && b->parent != &k.dev) continue;
-            if (!fat32::probe(b)) continue;
-            auto* fs = fat32::mount(b);
+            vfs::FileSystem* fs = fat32::probe(b) ? fat32::mount(b) : exfat::probe(b) ? exfat::mount(b) : nullptr;
             if (!fs) continue;
             char path[32]; ksnprintf(path, sizeof(path), "/media/%s", b->name);
             vfs::mkdir(path);
             if (!vfs::mount(path, fs, b->name)) { delete fs; continue; }
             if (mounted < 8) ksnprintf(k.mounted[mounted++], 32, "%s", path);
-            log("%s pripojen do %s", b->name, path);
+            log("%s (%s) pripojen do %s", b->name, fs->type(), path);
         }
     }
 }

@@ -4,6 +4,7 @@
 #include <stdint.h>
 
 struct InterruptFrame;
+struct Cpu;
 struct Process;
 
 enum class ThreadState : uint8_t { Ready, Running, Sleeping, Blocked, Dead };
@@ -46,7 +47,8 @@ void yield();
 void sleep_ms(uint64_t ms);
 [[noreturn]] void exit();
 
-void on_tick(uint64_t tick);              // timer IRQ
+void on_tick(uint64_t tick);              // timer IRQ (every CPU)
+[[noreturn]] void run_ap(Cpu* c);         // an application processor enters its idle loop
 void preempt_point();                     // tail of every interrupt
 [[noreturn]] void kill_current_on_fault(InterruptFrame* f);
 

@@ -6,8 +6,11 @@
 #include "../arch/x86_64/fpu.h"
 #include "../arch/x86_64/gdt.h"
 #include "../arch/x86_64/idt.h"
+#include "../arch/x86_64/percpu.h"
+#include "../lib/bkl.h"
 #include "../lib/print.h"
 #include "../lib/string.h"
+#include "../lib/print.h"
 #include "../lib/sync.h"
 #include "../mm/heap.h"
 #include "../mm/vmm.h"
@@ -17,20 +20,29 @@
 extern "C" void switch_context(uint64_t* save_rsp, uint64_t load_rsp);
 extern "C" void kthread_trampoline();
 extern "C" void uthread_trampoline();
-extern "C" uint64_t syscall_kstack;       // syscall.asm
 
 namespace {
 
-Thread*  cur;
-Thread*  idle_thread;
+// Shared state is protected by the big kernel lock (plus IrqGuard against
+// local interrupts); per-CPU state lives in Cpu (current thread, idle thread,
+// time slice).
 Thread*  all_threads;
 Thread*  rq_head;
 Thread*  rq_tail;
 uint64_t next_id = 1;
-uint32_t slice_left = sched::TIME_SLICE;
-bool     need_resched;
 bool     started;
 uint64_t switches;
+
+inline Thread* me() { return this_cpu()->cur; }
+
+bool is_idle(Thread* t) {
+    for (int i = 0; i < cpu_count; i++) if (cpus[i].idle == t) return true;
+    return false;
+}
+bool running_anywhere(Thread* t) {
+    for (int i = 0; i < cpu_count; i++) if (cpus[i].cur == t) return true;
+    return false;
+}
 
 void enqueue(Thread* t) {
     t->next = nullptr;
@@ -46,24 +58,26 @@ Thread* dequeue() {
 
 void make_ready(Thread* t) {
     t->state = ThreadState::Ready;
-    if (t != idle_thread) enqueue(t);
+    if (!is_idle(t)) enqueue(t);
 }
 
 // Interrupts must be disabled.
+// Interrupts disabled, kernel lock held.
 void schedule() {
-    Thread* prev = cur;
+    Cpu* c = this_cpu();
+    Thread* prev = c->cur;
     if (prev->state == ThreadState::Running) make_ready(prev);
     Thread* next = dequeue();
-    if (!next) next = idle_thread;
-    need_resched = false;
-    slice_left = sched::TIME_SLICE;
+    if (!next) next = c->idle;
+    c->need_resched = false;
+    c->slice_left = sched::TIME_SLICE;
     if (next == prev) { prev->state = ThreadState::Running; return; }
 
     next->state = ThreadState::Running;
-    cur = next;
+    c->cur = next;
     switches++;
     gdt::set_kernel_stack(next->kstack_top);
-    syscall_kstack = next->kstack_top;
+    c->kstack = next->kstack_top;
     vmm::activate(next->proc ? next->proc->as : vmm::kernel_space());
     fpu::save(prev->fpu);
     fpu::restore(next->fpu);
@@ -86,7 +100,7 @@ void reap_dead() {
     IrqGuard g;
     Thread** link = &all_threads;
     while (Thread* t = *link) {
-        if (t->state != ThreadState::Dead || t == cur) { link = &t->all_next; continue; }
+        if (t->state != ThreadState::Dead || running_anywhere(t)) { link = &t->all_next; continue; }
         *link = t->all_next;
         if (t->proc) process::on_reap(t->proc);
         kfree(t->kstack);
@@ -94,12 +108,27 @@ void reap_dead() {
     }
 }
 
-void idle_main(void*) {
+// Each CPU's idle loop: the only kernel code that runs without the lock,
+// between sti and the next interrupt.
+[[noreturn]] void idle_loop() {
+    Cpu* c = this_cpu();
     for (;;) {
-        reap_dead();
-        asm volatile("sti; hlt" ::: "memory");
+        if (c->index == 0) reap_dead();
+        asm volatile("cli");
+        if (rq_head) { schedule(); asm volatile("sti"); continue; }
+        bkl::unlock();
+        for (;;) {
+            asm volatile("sti; hlt; cli" ::: "memory");
+            c->idle_ticks++;
+            if (c->index == 0) { bkl::lock(); break; }       // keeps reaping and time
+            // other cores take the lock only when there is work (unlocked peek)
+            if (__atomic_load_n(&rq_head, __ATOMIC_RELAXED) && bkl::try_lock()) break;
+        }
+        asm volatile("sti");
     }
 }
+
+void idle_main(void*) { idle_loop(); }
 
 } // namespace
 
@@ -107,7 +136,7 @@ extern "C" [[noreturn]] void sched_thread_exit() { sched::exit(); }
 
 // ------------------------------------------------------------------ WaitQueue
 void WaitQueue::wait() {
-    Thread* t = cur;
+    Thread* t = me();
     t->state = ThreadState::Blocked;
     t->next = head;
     head = t;
@@ -120,7 +149,7 @@ void WaitQueue::wake_all() {
         head = t->next;
         if (t->state == ThreadState::Blocked) make_ready(t);
     }
-    if (cur == idle_thread && rq_head) need_resched = true;
+    if (me() == this_cpu()->idle && rq_head) this_cpu()->need_resched = true;
 }
 
 // ------------------------------------------------------------------ API
@@ -128,11 +157,14 @@ namespace sched {
 
 Thread* build_kthread(const char* name, void (*fn)(void*), void* arg);
 
-Thread* current() { return cur; }
+Thread* current() { return started ? me() : nullptr; }
 bool running() { return started; }
 uint64_t context_switches() { return switches; }
 
 void init() {
+    Cpu* c = &cpus[0];
+    c->index = 0; c->online = true; c->slice_left = TIME_SLICE;
+    bkl::lock();                                  // the kernel runs under the lock from here on
     auto* boot = new Thread{};
     boot->id = next_id++;
     memcpy(boot->name, "kmain", 6);
@@ -141,14 +173,35 @@ void init() {
     uint64_t rsp; asm volatile("mov %%rsp, %0" : "=r"(rsp));
     boot->kstack_top = rsp;   // boot stack from the bootloader; kmain never enters ring 3
     boot->all_next = all_threads; all_threads = boot;
-    cur = boot;
+    c->cur = boot;
     gdt::set_kernel_stack(boot->kstack_top);
-    syscall_kstack = boot->kstack_top;
+    c->kstack = boot->kstack_top;
 
-    idle_thread = build_kthread("idle", idle_main, nullptr);   // never sits in the run queue
-    idle_thread->state = ThreadState::Ready;
-    idle_thread->all_next = all_threads; all_threads = idle_thread;
+    c->idle = build_kthread("idle", idle_main, nullptr);   // never sits in the run queue
+    c->idle->state = ThreadState::Ready;
+    c->idle->all_next = all_threads; all_threads = c->idle;
     started = true;
+}
+
+// An application processor: its boot stack becomes its idle thread.
+[[noreturn]] void run_ap(Cpu* c) {
+    auto* t = new Thread{};
+    {
+        IrqGuard g;
+        t->id = next_id++;
+        ksnprintf(t->name, sizeof(t->name), "idle%u", c->index);
+        t->state = ThreadState::Running;
+        fpu::init_state(t->fpu);
+        uint64_t rsp; asm volatile("mov %%rsp, %0" : "=r"(rsp));
+        t->kstack_top = rsp;
+        t->all_next = all_threads; all_threads = t;
+        c->cur = c->idle = t;
+        c->slice_left = TIME_SLICE;
+        c->kstack = rsp;
+        gdt::set_kernel_stack(rsp);
+    }
+    asm volatile("sti");
+    idle_loop();
 }
 
 Thread* spawn_kernel(const char* name, void (*fn)(void*), void* arg) {
@@ -200,15 +253,15 @@ void yield() {
 void sleep_ms(uint64_t ms) {
     if (!started) { while (ms--) cpu::pause(); return; }
     IrqGuard g;
-    cur->wake_tick = timer::ticks() + (ms * timer::HZ + 999) / 1000;
-    if (cur->wake_tick == timer::ticks()) cur->wake_tick++;
-    cur->state = ThreadState::Sleeping;
+    me()->wake_tick = timer::ticks() + (ms * timer::HZ + 999) / 1000;
+    if (me()->wake_tick == timer::ticks()) me()->wake_tick++;
+    me()->state = ThreadState::Sleeping;
     schedule();
 }
 
 void exit() {
     cpu::cli();
-    Thread* t = cur;
+    Thread* t = me();
     t->state = ThreadState::Dead;
     if (t->proc) process::on_thread_exit(t->proc);
     schedule();
@@ -216,21 +269,23 @@ void exit() {
 }
 
 void on_tick(uint64_t tick) {
-    cur->cpu_ticks++;
-    for (Thread* t = all_threads; t; t = t->all_next)
-        if (t->state == ThreadState::Sleeping && t->wake_tick <= tick) make_ready(t);
-    if (slice_left) slice_left--;
-    if (!slice_left || (cur == idle_thread && rq_head)) need_resched = true;
+    Cpu* c = this_cpu();
+    c->cur->cpu_ticks++;
+    if (c->index == 0)                            // global time and sleepers: bootstrap CPU only
+        for (Thread* t = all_threads; t; t = t->all_next)
+            if (t->state == ThreadState::Sleeping && t->wake_tick <= tick) make_ready(t);
+    if (c->slice_left) c->slice_left--;
+    if (!c->slice_left || (c->cur == c->idle && rq_head)) c->need_resched = true;
 }
 
 void preempt_point() {
-    if (started && need_resched) schedule();
+    if (started && this_cpu()->need_resched) schedule();
 }
 
 void kill_current_on_fault(InterruptFrame* f) {
     static const char* names[] = {"#DE deleni nulou", "#DB", "NMI", "#BP", "#OF", "#BR", "#UD neplatna instrukce",
         "#NM", "#DF", "?", "#TS", "#NP", "#SS", "#GP general protection", "#PF page fault"};
-    Process* p = cur->proc;
+    Process* p = me()->proc;
     kset_color(color::RED);
     kprintf("\n[%s:%d] %s na RIP=0x%lx", p ? p->name : "?", p ? p->pid : 0,
             f->vector < 15 ? names[f->vector] : "vyjimka", f->rip);

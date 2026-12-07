@@ -16,6 +16,7 @@ using IntHandler = void (*)(InterruptFrame*);
 
 namespace idt {
 void init();
+void load();                     // application processors share the IDT
 // Exceptions (<32) without a handler panic (kernel) or kill the process (user).
 // Vectors >= 32 get an automatic LAPIC EOI after the handler.
 void set_handler(uint8_t vector, IntHandler h);

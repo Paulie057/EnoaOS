@@ -53,7 +53,7 @@ FONT_INC   := $(BUILD)/gen/font8x16.inc
 FONT_TTF   ?= /usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf
 
 # ---- user programs: static ELF64, installed to /bin on the disk ----
-USER_PROGS    := hello bounce primes crash spawner cat ls mandel fputest note ping fetch
+USER_PROGS    := hello bounce primes crash spawner cat ls mandel fputest note ping fetch par
 BUNDLE_PROGS  := enoa
 USER_ALL      := $(USER_PROGS) $(BUNDLE_PROGS)
 USER_CXXFLAGS := $(COMMON_FLAGS) -target x86_64-unknown-none-elf -fno-pic -fno-pie
@@ -329,7 +329,15 @@ test-dock: $(FONT_INC)
 	$(CXX) -std=c++20 -O2 -I$(BUILD)/gen tests/dock_test.cpp kernel/drivers/console.cpp -o $(BUILD)/tests/dock_test
 	$(BUILD)/tests/dock_test
 
-.PHONY: test-web test-network test-online test-update-online test-sockets test-usb test-pc
+.PHONY: test-web test-network test-online test-update-online test-sockets test-usb test-pc test-exfat test-smp
+# four CPU cores: start-up, parallel user programs, kernel work alongside
+test-smp: $(IMG)
+	python3 scripts/smp-test.py $(IMG) $(OVMF_CODE) $(OVMF_VARS)
+
+# exFAT USB stick: read, write, append, copy, mkdir, grow, delete; checked by fsck.exfat
+test-exfat: $(IMG)
+	python3 scripts/exfat-test.py $(IMG) $(OVMF_CODE) $(OVMF_VARS)
+
 # modern PC: no PS/2, USB keyboard, install from ISO to NVMe next to a foreign FAT32 disk
 test-pc: iso
 	scripts/pc-test.sh $(ISO) $(OVMF_CODE) $(OVMF_VARS)

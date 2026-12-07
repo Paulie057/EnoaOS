@@ -26,7 +26,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             clang lld nasm python3-pil fonts-dejavu-core \
-            mtools dosfstools gdisk qemu-system-x86 qemu-utils ovmf xorriso python3-cryptography
+            mtools dosfstools gdisk qemu-system-x86 qemu-utils ovmf xorriso python3-cryptography exfatprogs
 
       - name: Build disk image, ISO and update package
         run: |
@@ -56,6 +56,15 @@ jobs:
 
       - name: Modern PC - USB-stick boot, install onto NVMe, boot entry, reboot
         run: make test-pc
+
+      - name: exFAT USB stick (checked by fsck.exfat)
+        run: make test-exfat
+
+      - name: Four CPU cores (SMP)
+        run: make test-smp
+
+      - name: Desktop and USB tests on two CPU cores
+        run: ENOA_SMP=2 make test-desktop test-usb
 
       - name: Install from ISO, update, rollback (QEMU, like VirtualBox)
         run: make test-install

@@ -91,13 +91,37 @@ else gets a LAPIC EOI and then a possible reschedule (`preempt_point`).
 
 ## Scheduling (`kernel/sched/`)
 
-- A `Thread` owns a 16 KiB kernel stack and a 512-byte FXSAVE area.
+- A `Thread` owns a 64 KiB kernel stack and a 512-byte FXSAVE area.
 - `switch_context` (switch.asm) saves callee-saved registers and swaps
   stacks; the scheduler swaps FPU state, CR3, TSS.RSP0 and the syscall
   stack around it.
 - Round-robin run queue with 50 ms slices; sleeping threads are woken from
   the timer tick; `WaitQueue` blocks threads until an event; `Mutex` is
-  built on top. An idle thread halts the CPU and reaps dead threads.
+  built on top. Each CPU has an idle thread that halts it; the bootstrap
+  CPU's idle thread also reaps dead threads.
+
+## Multiple CPUs (`arch/x86_64/smp.cpp`, `lib/bkl.cpp`)
+
+- `smp::start` wakes every CPU from the ACPI MADT with INIT-SIPI-SIPI. The
+  trampoline (`ap_trampoline.asm`, copied to 0x8000) goes from real mode to
+  long mode on temporary page tables and enters `ap_entry`, which loads the
+  kernel page tables, its own GDT/TSS, the shared IDT, FPU, syscall MSRs and
+  LAPIC timer. `smp=off` in `\EnoaOS\boot.cfg` keeps one CPU.
+- Per-CPU data (`percpu.h`) is reached through GS; `swapgs` on every ring
+  change keeps the user value in `KERNEL_GS_BASE`. It holds the current and
+  idle thread, the time slice and the GDT/TSS.
+- **Big kernel lock.** A CPU holds it whenever it runs kernel code and drops it
+  when it returns to ring 3 or halts in its idle loop. Kernel code therefore
+  still runs on one CPU at a time, so every `IrqGuard` section keeps its
+  single-CPU meaning, while user programs run on all CPUs in parallel.
+  Ownership belongs to the CPU: a thread switched in inherits the lock.
+  Interrupts from ring 3 or the idle loop take it; timer ticks on other CPUs
+  only try, so a busy kernel is not hammered by spinning cores.
+- One shared run queue; only the bootstrap CPU keeps global time and wakes
+  sleepers. After the first second `uptime_ms` comes from the TSC, so
+  busy-wait timeouts on any CPU never depend on another CPU's interrupts.
+- Next steps: finer-grained locks for the scheduler, VFS and drivers, and
+  wake-up IPIs instead of the 10 ms tick of idle CPUs.
 
 ## Processes and system calls (`kernel/proc/`)
 

@@ -72,7 +72,7 @@ expect("ci@hub-pc /home/ci >" in log, "setup and login typed on a USB keyboard b
 expect("port 5.3: USB 2 hub" in log or ".3: USB 2 hub" in log, "nested hub enumerated")
 expect(" mys " in log.split("radic(u) xHCI,")[1], "mouse behind a hub")
 expect("port 5.3.2: disk usb1" in log, "flash drive behind two hubs")
-expect("usb1p1 pripojen do /media/usb1p1" in log, "its FAT32 partition mounted under /media")
+expect("usb1p1 (fat32) pripojen do /media/usb1p1" in log, "its FAT32 partition mounted under /media")
 expect("Ahoj z flashky" in log, "file read from the flash drive")
 out = subprocess.run(["mtype", "-i", f"{flash}@@1M", "::/novy.txt"], capture_output=True, text=True).stdout
 expect("z_EnoaOS" in out, "file written to the flash drive (checked on the host)")

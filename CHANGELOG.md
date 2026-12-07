@@ -4,6 +4,29 @@ All notable changes to EnoaOS are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/) (pre-1.0: minor versions may change the ABI).
 
+## [0.7.5] - 2026-12-07
+
+### Added
+- **All CPU cores.** Application processors start through INIT-SIPI-SIPI and
+  a real-mode-to-long-mode trampoline; each core gets its own GDT/TSS,
+  double-fault stack, LAPIC timer, syscall MSRs and per-CPU data reached
+  through GS (`swapgs` on every ring change). A big kernel lock keeps kernel
+  code on one core at a time while user programs run in parallel; idle cores
+  and their timer ticks only try the lock. `cpu` lists the cores and their
+  load; `smp=off` in `\EnoaOS\boot.cfg` keeps one core.
+- **exFAT** read and write (`kernel/fs/exfat.cpp`): allocation bitmap, FAT
+  chains and contiguous files, entry-set checksums, name hashes through the
+  volume's up-case table, Unicode names, growing directories. USB drives with
+  exFAT are mounted under `/media` like FAT32.
+- `par N` benchmark (parallel speed-up), `tools/exfat-image.py` (independent
+  exFAT writer/checker for tests), `make test-exfat` (checked by fsck.exfat)
+  and `make test-smp` (four cores), both in CI. All QEMU tests accept
+  `ENOA_SMP=N`.
+
+### Changed
+- `timer::uptime_ms` uses the TSC after the first second.
+- Kernel thread stacks are documented as 64 KiB (since 0.7.0).
+
 ## [0.7.4] - 2026-12-07
 
 ### Added

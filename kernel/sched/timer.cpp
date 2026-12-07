@@ -5,6 +5,7 @@
 #include "../arch/x86_64/apic.h"
 #include "../arch/x86_64/idt.h"
 #include "../arch/x86_64/cpu.h"
+#include "../arch/x86_64/percpu.h"
 
 namespace {
 volatile uint64_t tick_count;
@@ -14,6 +15,8 @@ volatile uint64_t tsc_hz;
 uint64_t tsc_start;
 
 void on_tick(InterruptFrame*) {
+    this_cpu()->ticks++;
+    if (this_cpu()->index != 0) { sched::on_tick(tick_count); return; }   // global time: bootstrap CPU
     tick_count = tick_count + 1;
     if (tick_count == 1) tsc_start = cpu::rdtsc();
     else if (tick_count == 1 + timer::HZ) {
@@ -34,10 +37,13 @@ void init() {
 }
 
 uint64_t ticks()     { return tick_count; }
-uint64_t uptime_ms() { return tick_count * (1000 / HZ); }
+// After the first second the clock comes from the TSC: it advances even while
+// the bootstrap CPU waits for the kernel lock, so busy-wait timeouts on other
+// CPUs cannot stall.
+uint64_t uptime_ms() { return tsc_hz ? uptime_us() / 1000 : tick_count * (1000 / HZ); }
 uint64_t uptime_us() {
     uint64_t hz = tsc_hz;
-    if (!hz) return uptime_ms() * 1000;
+    if (!hz) return tick_count * (1000000 / HZ);
     uint64_t d = cpu::rdtsc() - tsc_base;
     return tsc_base_us + d / hz * 1000000 + (d % hz) * 1000000 / hz;
 }

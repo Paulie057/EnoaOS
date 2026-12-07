@@ -22,6 +22,8 @@
 #include "sys/updater.h"
 #include "sys/update_channel.h"
 #include "drivers/xhci.h"
+#include "arch/x86_64/percpu.h"
+#include "lib/bkl.h"
 #include "drivers/keyboard.h"
 #include "lib/print.h"
 #include "lib/string.h"
@@ -363,8 +365,14 @@ void cmd_cpu(const char*) {
     }
     cpu::cpuid(1, a, b, c, d);
     kprintf("  vendor : %s\n  model  : %s\n", vendor, brand[0] ? brand : "(nezname)");
-    kprintf("  CPU v systemu: %u (zatim bezi jen BSP), LAPIC timer %u tiku/ms\n",
-            acpi::info().cpu_count, lapic::timer_ticks_per_ms());
+    kprintf("  jader: %d bezi z %u v ACPI, LAPIC timer %u tiku/ms\n", cpu_count, acpi::info().cpu_count,
+            lapic::timer_ticks_per_ms());
+    for (int i = 0; i < cpu_count; i++) {
+        uint64_t t = cpus[i].ticks ? cpus[i].ticks : 1;
+        uint64_t busy = cpus[i].idle_ticks >= t ? 0 : 100 - cpus[i].idle_ticks * 100 / t;
+        kprintf("  CPU %d  APIC %-3u %s  vytizeni od startu ~%lu %%\n", i, cpus[i].apic_id, i ? "AP " : "BSP", busy);
+    }
+    kprintf("  zamek jadra: %lu cekani\n", bkl::contention());
 }
 
 void cmd_acpi(const char*) {

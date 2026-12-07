@@ -32,7 +32,7 @@ with http.server.HTTPServer(("127.0.0.1",0),TestSite) as server, tempfile.Tempor
         TestSite.seen.clear()
         out=Path(work)/f"net-{model}"
         subprocess.run([sys.executable,"scripts/qemu-scenario.py",str(out),"--cdrom",sys.argv[1],
-                        "--nic",model,"--boot-wait","20","--end-wait","15","--",f"net\nhttp {origin}/page\n{{w:2}}web {origin}/browser\n"],check=True,timeout=100)
+                        "--nic",model,"--boot-wait","20","--end-wait","15","--",f"http {origin}/page\n{{w:2}}net\n{{w:1}}web {origin}/browser\n"],check=True,timeout=100)
         log=out.with_suffix(".serial.txt").read_text(errors="replace")
         if "Enoa network transfer passed" not in log or "10.0.2.15" not in log or "/browser" not in TestSite.seen:
             sys.exit(f"[{model}]\n"+log)

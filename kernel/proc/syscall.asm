@@ -1,22 +1,21 @@
 ; SPDX-License-Identifier: LicenseRef-EnoaSoft-Source-Available
 ; Copyright (c) 2026 EnoaSoft. All rights reserved.
-; SYSCALL entry. Single CPU for now: the kernel stack comes from a global that the
-; scheduler updates on every switch (SMP will move this to per-CPU data via swapgs).
+; SYSCALL entry. Per-CPU data through GS (see arch/x86_64/percpu.h):
+;   gs:8  kernel stack of the running thread, gs:16 scratch for the user rsp.
+; The big kernel lock is taken before the kernel runs and dropped before sysret.
 bits 64
-
-section .bss
-global syscall_kstack
-syscall_kstack:   resq 1
-syscall_user_rsp: resq 1
 
 section .text
 extern syscall_dispatch
+extern bkl_lock
+extern bkl_unlock
 
 global syscall_entry
 syscall_entry:
-    mov [rel syscall_user_rsp], rsp
-    mov rsp, [rel syscall_kstack]
-    push qword [rel syscall_user_rsp]   ; user rsp
+    swapgs                              ; IF is clear (SFMASK)
+    mov [gs:16], rsp
+    mov rsp, [gs:8]
+    push qword [gs:16]                  ; user rsp
     push r11                            ; user rflags
     push rcx                            ; user rip
     push rax
@@ -32,10 +31,12 @@ syscall_entry:
     push r13
     push r14
     push r15
+    call bkl_lock
     mov rdi, rsp                        ; SyscallFrame*
     sti
     call syscall_dispatch
     cli
+    call bkl_unlock
     pop r15
     pop r14
     pop r13
@@ -51,6 +52,7 @@ syscall_entry:
     pop rax
     pop rcx
     pop r11
+    swapgs
     pop rsp
     o64 sysret
 

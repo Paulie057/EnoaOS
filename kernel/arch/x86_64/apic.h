@@ -16,6 +16,11 @@ void     eoi();
 uint32_t id();
 void     start_timer(uint32_t hz, uint8_t vector);   // calibrated against the PIT
 uint32_t timer_ticks_per_ms();
+void     init_ap();                                   // an application processor's own LAPIC
+void     start_timer_ap(uint32_t hz, uint8_t vector); // reuses the bootstrap calibration
+void     send_init(uint32_t apic_id);
+void     send_startup(uint32_t apic_id, uint8_t page);  // SIPI: start at page * 4 KiB in real mode
+bool     ipi_pending();
 }
 
 // IOAPIC: routes external interrupts (GSIs) to LAPIC vectors.

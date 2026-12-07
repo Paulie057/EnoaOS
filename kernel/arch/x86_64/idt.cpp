@@ -5,6 +5,8 @@
 #include "gdt.h"
 #include "../../panic.h"
 #include "../../sched/sched.h"
+#include "../../lib/bkl.h"
+#include "percpu.h"
 
 namespace {
 
@@ -36,8 +38,29 @@ void set_gate(int vec, uint64_t handler, uint8_t ist, uint8_t attr) {
 } // namespace
 
 extern "C" uint64_t isr_stub_table[256];
+static void dispatch(InterruptFrame* f);
 
 extern "C" void isr_dispatch(InterruptFrame* f) {
+    // Interrupted user code or an idle CPU does not hold the kernel lock.
+    // `took` belongs to this frame: if the handler switches threads, whoever
+    // resumes this frame later runs on a CPU that holds the lock again.
+    bool took = !bkl::held();
+    if (took) {
+        // A timer tick on another core while the kernel is busy elsewhere:
+        // skip it instead of spinning (only the bootstrap CPU keeps time).
+        if (f->vector == vector::TIMER && this_cpu()->index && !bkl::try_lock()) {
+            this_cpu()->ticks++;
+            lapic::eoi();
+            return;
+        }
+        if (!(f->vector == vector::TIMER && this_cpu()->index)) bkl::lock();
+    }
+    dispatch(f);
+    sched::preempt_point();
+    if (took) bkl::unlock();
+}
+
+static void dispatch(InterruptFrame* f) {
     uint64_t v = f->vector;
     if (v < 32) {
         if (handlers[v])          handlers[v](f);
@@ -49,7 +72,6 @@ extern "C" void isr_dispatch(InterruptFrame* f) {
         if (handlers[v]) handlers[v](f);
         lapic::eoi();
     }
-    sched::preempt_point();
 }
 
 namespace idt {
@@ -59,6 +81,10 @@ void init() {
         uint8_t ist = (i == 8) ? gdt::IST_DOUBLE_FAULT : 0;
         set_gate(i, isr_stub_table[i], ist, 0x8E);     // present, DPL0, interrupt gate
     }
+    load();
+}
+
+void load() {
     Idtr idtr{sizeof(idt_table) - 1, (uint64_t)idt_table};
     asm volatile("lidt %0" :: "m"(idtr));
 }
