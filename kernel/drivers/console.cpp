@@ -562,8 +562,8 @@ void putc(char byte) {
     if (!text_decoder.feed((uint8_t)byte, c)) return;
     hide_pointer();
     switch (c) {
-    case '\n': newline(); return;
-    case '\r': cx = 0; return;
+    case '\n': newline(); draw_pointer(); return;
+    case '\r': cx = 0; draw_pointer(); return;
     case '\t': do putc(' '); while (cx % 4); return;
     case '\b':
         if (cx == 0 && cy > 1) { cy--; cx = ncols; }

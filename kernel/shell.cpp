@@ -88,7 +88,7 @@ bool browse_key(uint8_t c){
  if(row.dir){memcpy(browse_path,path,strlen(path)+1);browse_refresh();return true;}
  auto* file=vfs::open(path);if(!file)return true;int64_t n=vfs::read(file,browse_preview,sizeof(browse_preview)-1);vfs::close(file);if(n<0)n=0;
  bool binary=false;for(int64_t i=0;i<n;i++)if((uint8_t)browse_preview[i]<32&&browse_preview[i]!='\n'&&browse_preview[i]!='\r'&&browse_preview[i]!='\t')binary=true;
- if(binary){browse_preview[0]=0;memcpy(browse_message,"Binarni soubor: bez textoveho nahledu",37);}else browse_preview[n]=0;browse_paint();return true;}
+ if(binary){browse_preview[0]=0;memcpy(browse_message,"Binarni soubor: bez textoveho nahledu",38);}else browse_preview[n]=0;browse_paint();return true;}
  return true;
 }
 
