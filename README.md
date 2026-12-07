@@ -104,6 +104,7 @@ make update     # signed update package: build/enoaos-X.Y.Z.enu
 make test       # headless boot smoke test (the same one CI runs)
 make test-install               # ISO -> install -> first boot -> update -> rollback
 make test-update-online         # channel.json over HTTPS -> download -> verify -> install
+make test-sockets               # ping + fetch over HTTP/HTTPS from user programs
 make test-crypto test-license   # crypto vectors and license tool (needs: pip install cryptography)
 ```
 
@@ -146,6 +147,8 @@ paulie@devbox /home/paulie > echo text > file.txt     # write files from the she
 paulie@devbox /home/paulie > run fputest              # three processes doing SSE math at once
 paulie@devbox /home/paulie > ps                       # threads and processes
 paulie@devbox /home/paulie > disks                    # disks, partitions, file system
+paulie@devbox /home/paulie > ping enoasoft.cz            # programs from /bin also run without `run`
+paulie@devbox /home/paulie > fetch https://enoasoft.cz/ index.html
 paulie@devbox /home/paulie > update online            # download, verify, install at next start
 paulie@devbox /home/paulie > update                   # version, update apply FILE.enu, update rollback
 ```
@@ -228,7 +231,8 @@ period, background renewal) against the [activation server](server/activation/RE
 - [x] **0.6.5** Intel 82540EM networking, DHCP/DNS and Enoa Web (HTTP text reader)
 - [x] **0.7** AMD PCnet (VirtualBox default), HTTPS/TLS 1.2 (BearSSL), online license activation + server
 - [x] **0.7.1** Online update channel: HTTPS download, hash + signature check, install at next start
-- [ ] **0.7.x** Application sockets, `ping`, TLS 1.3
+- [x] **0.7.2** Network system calls (TCP/TLS sockets, DNS, ICMP), `ping` and `fetch`
+- [ ] **0.7.x** virtio-net, TLS 1.3
 - [ ] **0.8** Desktop (first steps): mouse, compositor, windows, EnoaOS Terminal
 - [ ] **0.9** libc, pipes, `fork`/`exec`
 - [ ] **0.10** SMP, NVMe, USB (xHCI, HID, mass storage), graphical installer

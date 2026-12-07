@@ -79,6 +79,18 @@ void network::init() {
 
 void network::mac(unsigned char out[6]) { memcpy(out,hwaddr,6); }
 
+void network::info(Info& out) {
+    memset(&out,0,sizeof(out));
+    memcpy(out.mac,hwaddr,6);
+    out.nic=card?card->model:"";
+    if(!ready) return;
+    IrqGuard guard;
+    out.up=netif_is_link_up(&iface) && dhcp_supplied_address(&iface);
+    auto put=[](uint8_t* d,const ip4_addr_t* a){ uint32_t v=ip4_addr_get_u32(a); memcpy(d,&v,4); };
+    put(out.ip,netif_ip4_addr(&iface)); put(out.mask,netif_ip4_netmask(&iface)); put(out.gateway,netif_ip4_gw(&iface));
+    const ip_addr_t* d=dns_getserver(0); if(d) put(out.dns,ip_2_ip4(d));
+}
+
 const char* network::status() {
     IrqGuard guard;
     if(!ready) return "Offline";

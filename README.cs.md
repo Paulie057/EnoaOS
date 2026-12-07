@@ -64,6 +64,10 @@ Podrobný návod a skript, který virtuál vytvoří: [docs/VIRTUALBOX.md](docs/
 `update rollback` vrátí předchozí verzi. Nebo spusť novější ISO a v `install` zvol **[a] aktualizovat** –
 účty, licence a data zůstanou. Viz [docs/UPDATES.md](docs/UPDATES.md).
 
+**Síť pro programy:** `ping enoasoft.cz`, `fetch https://enoasoft.cz/ index.html`. Programy z `/bin`
+se spouští i bez `run`. Vlastní programy mají TCP i HTTPS spojení přes systémová volání,
+viz [docs/SYSCALLS.md](docs/SYSCALLS.md#network).
+
 ## Rychlý start (sestavení ze zdrojáků)
 
 ```sh

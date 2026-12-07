@@ -28,10 +28,24 @@ enum : long {
     UNLINK     = 17,  // (const char* path) files and empty directories
     TIME       = 18,  // () -> unix time (UTC)
     LICENSE_INFO = 19,  // (LicenseInfo* out)
+    NET_INFO   = 20,  // (NetInfo* out)
+    NET_RESOLVE = 21, // (const char* host, uint8 out[4]) -> 0; /etc/hosts, dotted address or DNS
+    NET_PING   = 22,  // (const uint8 ip[4], uint16 seq, uint32 timeout_ms) -> round trip in microseconds
+    NET_CONNECT = 23, // (const char* host, uint16 port, uint32 flags NET_*, uint32 timeout_ms) -> fd
+                      //   the fd works with READ (0 = peer closed), WRITE and CLOSE
     COUNT
 };
 
 enum : uint32_t { O_READ = 1, O_WRITE = 2, O_CREATE = 4, O_TRUNC = 8, O_APPEND = 16 };
+enum : uint32_t { NET_TLS = 1 };          // NET_CONNECT: TLS 1.2 with certificate validation
+constexpr int SOCKET_FD_BASE = 32, MAX_SOCKETS = 8;
+
+struct NetInfo {
+    uint32_t up;               // link up and DHCP lease
+    uint8_t  ip[4], mask[4], gateway[4], dns[4];
+    uint8_t  mac[6], _pad[2];
+    char     nic[32];
+};
 
 struct DirEntry {
     char     name[96];
@@ -51,5 +65,7 @@ struct LicenseInfo {
     uint32_t dev_key;          // kernel built with the public development key
 };
 
-enum : long { E_PERM = -1, E_IO = -5, E_EXIST = -17, E_NOSPC = -28, E_ROFS = -30, E_NOTEMPTY = -39, E_BADF = -9, E_MFILE = -24, E_FAULT = -14, E_INVAL = -22, E_NOENT = -2, E_NOSYS = -38 };
+enum : long { E_PERM = -1, E_IO = -5, E_EXIST = -17, E_NOSPC = -28, E_ROFS = -30, E_NOTEMPTY = -39, E_BADF = -9, E_MFILE = -24, E_FAULT = -14, E_INVAL = -22, E_NOENT = -2, E_NOSYS = -38,
+               E_INTR = -4, E_NOMEM = -12, E_NETDOWN = -100, E_CONNRESET = -104, E_TIMEDOUT = -110,
+               E_CONNREFUSED = -111, E_NOHOST = -200, E_TLS = -201 };
 }

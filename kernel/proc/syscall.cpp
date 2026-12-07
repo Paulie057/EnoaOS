@@ -15,6 +15,10 @@
 #include "../lib/string.h"
 #include "../drivers/rtc.h"
 #include "../sys/license.h"
+#include "../net/network.h"
+#include "../net/ping.h"
+#include "../net/socket.h"
+#include "../net/stream.h"
 
 extern "C" void syscall_entry();
 
@@ -76,8 +80,18 @@ void fill_entry(sys::DirEntry* d, const char* name, uint64_t size, bool dir, uin
 
 constexpr int FD_BASE = 3;   // 0 stdin, 1 stdout, 2 stderr
 
+net::Socket* socket_of(Process* me, uint64_t fd) {
+    uint64_t i = fd - sys::SOCKET_FD_BASE;
+    return fd >= (uint64_t)sys::SOCKET_FD_BASE && i < (uint64_t)sys::MAX_SOCKETS ? me->sockets[i] : nullptr;
+}
+
 int64_t sys_write(Process* me, uint64_t fd, uint64_t buf, uint64_t len) {
     if (fd == 1 || fd == 2) return sys_write_console(buf, len);
+    if (net::Socket* s = socket_of(me, fd)) {
+        if (len > 1024 * 1024) len = 1024 * 1024;
+        if (!user_ok(buf, len, false)) return sys::E_FAULT;
+        return net::socket_write(s, (const void*)buf, len);
+    }
     uint64_t i = fd - FD_BASE;
     if (fd < FD_BASE || i >= (uint64_t)process::MAX_FDS || !me->fds[i]) return sys::E_BADF;
     if (len > 1024 * 1024) len = 1024 * 1024;
@@ -105,6 +119,11 @@ int64_t sys_open(Process* me, uint64_t path_ptr, uint64_t flags) {
 }
 
 int64_t sys_read(Process* me, uint64_t fd, uint64_t buf, uint64_t len) {
+    if (net::Socket* s = socket_of(me, fd)) {
+        if (len > 64 * 1024) len = 64 * 1024;
+        if (!user_ok(buf, len, true)) return sys::E_FAULT;
+        return net::socket_read(s, (void*)buf, len, &me->kill_requested);
+    }
     uint64_t i = fd - FD_BASE;
     if (fd < FD_BASE || i >= (uint64_t)process::MAX_FDS || !me->fds[i]) return sys::E_BADF;
     if (len > 1024 * 1024) len = 1024 * 1024;
@@ -113,6 +132,11 @@ int64_t sys_read(Process* me, uint64_t fd, uint64_t buf, uint64_t len) {
 }
 
 int64_t sys_close(Process* me, uint64_t fd) {
+    if (net::Socket* s = socket_of(me, fd)) {
+        net::socket_close(s);
+        me->sockets[fd - sys::SOCKET_FD_BASE] = nullptr;
+        return 0;
+    }
     uint64_t i = fd - FD_BASE;
     if (fd < FD_BASE || i >= (uint64_t)process::MAX_FDS || !me->fds[i]) return sys::E_BADF;
     vfs::close(me->fds[i]);
@@ -145,6 +169,51 @@ int64_t sys_readdir(uint64_t path_ptr, uint64_t index, uint64_t out) {
     if (!c.found) return 0;
     fill_entry((sys::DirEntry*)out, c.e.name, c.e.size, c.e.dir, c.e.mtime);
     return 1;
+}
+
+int64_t sys_net_connect(Process* me, uint64_t host_ptr, uint64_t port, uint64_t flags, uint64_t timeout) {
+    char host[128];
+    if (!copy_str(host_ptr, host, sizeof(host))) return sys::E_FAULT;
+    if (!host[0] || !port || port > 65535 || (flags & ~(uint64_t)sys::NET_TLS)) return sys::E_INVAL;
+    int slot = -1;
+    for (int i = 0; i < sys::MAX_SOCKETS; i++) if (!me->sockets[i]) { slot = i; break; }
+    if (slot < 0) return sys::E_MFILE;
+    net::Socket* s = nullptr;
+    long r = net::socket_connect(host, (uint16_t)port, flags & sys::NET_TLS, (uint32_t)timeout, &s);
+    if (r) return r;
+    me->sockets[slot] = s;
+    return sys::SOCKET_FD_BASE + slot;
+}
+
+int64_t sys_net_resolve(uint64_t host_ptr, uint64_t out) {
+    char host[128];
+    if (!copy_str(host_ptr, host, sizeof(host))) return sys::E_FAULT;
+    if (!user_ok(out, 4, true)) return sys::E_FAULT;
+    uint8_t ip[4]; const char* why; net::Err code = net::OK;
+    if (!net::resolve(host, ip, 8000, &why, &code)) return net::error_code(code);
+    memcpy((void*)out, ip, 4);
+    return 0;
+}
+
+int64_t sys_net_ping(uint64_t ip_ptr, uint64_t seq, uint64_t timeout) {
+    if (!user_ok(ip_ptr, 4, false)) return sys::E_FAULT;
+    uint8_t ip[4]; memcpy(ip, (const void*)ip_ptr, 4);
+    if (!timeout || timeout > 10000) timeout = 2000;
+    int64_t us = net::ping(ip, (uint16_t)seq, (uint32_t)timeout);
+    return us >= 0 ? us : us == -2 ? sys::E_NETDOWN : sys::E_TIMEDOUT;
+}
+
+int64_t sys_net_info(uint64_t out) {
+    if (!user_ok(out, sizeof(sys::NetInfo), true)) return sys::E_FAULT;
+    network::Info i; network::info(i);
+    auto* o = (sys::NetInfo*)out;
+    memset(o, 0, sizeof(*o));
+    o->up = i.up;
+    memcpy(o->ip, i.ip, 4); memcpy(o->mask, i.mask, 4); memcpy(o->gateway, i.gateway, 4); memcpy(o->dns, i.dns, 4);
+    memcpy(o->mac, i.mac, 6);
+    size_t n = strlen(i.nic); if (n > sizeof(o->nic) - 1) n = sizeof(o->nic) - 1;
+    memcpy(o->nic, i.nic, n);
+    return 0;
 }
 
 int64_t sys_wait(uint64_t pid) {
@@ -190,6 +259,10 @@ extern "C" void syscall_dispatch(SyscallFrame* f) {
     case sys::MKDIR:   r = sys_path_op(f->rdi, vfs::mkdir); break;
     case sys::UNLINK:  r = sys_path_op(f->rdi, vfs::unlink); break;
     case sys::TIME:    r = (int64_t)rtc::unix_time(); break;
+    case sys::NET_INFO:    r = sys_net_info(f->rdi); break;
+    case sys::NET_RESOLVE: r = sys_net_resolve(f->rdi, f->rsi); break;
+    case sys::NET_PING:    r = sys_net_ping(f->rdi, f->rsi, f->rdx); break;
+    case sys::NET_CONNECT: r = sys_net_connect(me, f->rdi, f->rsi, f->rdx, f->r10); break;
     case sys::LICENSE_INFO: {
         if (!user_ok(f->rdi, sizeof(sys::LicenseInfo), true)) { r = sys::E_FAULT; break; }
         auto* o = (sys::LicenseInfo*)f->rdi;

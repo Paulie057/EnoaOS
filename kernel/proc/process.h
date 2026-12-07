@@ -6,6 +6,8 @@
 #include "../mm/vmm.h"
 #include "../fs/vfs.h"
 
+namespace net { struct Socket; }
+
 struct Process {
     bool              used;
     int               pid;
@@ -21,6 +23,7 @@ struct Process {
     uint64_t          start_tick;
     WaitQueue         waiters;
     vfs::File*        fds[16];
+    net::Socket*      sockets[8];  // fds 32..39 (sys::SOCKET_FD_BASE)
     char              path[64];
     char              cwd[64];
 };

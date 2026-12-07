@@ -15,6 +15,42 @@ namespace enoa {
 const char* args() { return __enoa_args ? __enoa_args : ""; }
 
 size_t strlen(const char* s) { size_t n = 0; while (s[n]) n++; return n; }
+int strcmp(const char* a, const char* b) { while (*a && *a == *b) { a++; b++; } return (unsigned char)*a - (unsigned char)*b; }
+int strncmp(const char* a, const char* b, size_t n) {
+    for (; n; n--, a++, b++) { if (*a != *b) return (unsigned char)*a - (unsigned char)*b; if (!*a) return 0; }
+    return 0;
+}
+
+long write_all(int fd, const void* buf, size_t n) {
+    size_t done = 0;
+    while (done < n) {
+        long r = write(fd, (const char*)buf + done, n - done);
+        if (r <= 0) return r < 0 ? r : sys::E_IO;
+        done += (size_t)r;
+    }
+    return (long)done;
+}
+
+const char* error_text(long e) {
+    switch (e) {
+    case sys::E_NOENT: return "soubor neexistuje";
+    case sys::E_PERM: return "operace neni povolena";
+    case sys::E_INTR: return "preruseno";
+    case sys::E_IO: return "chyba vstupu/vystupu";
+    case sys::E_NOMEM: return "nedostatek pameti";
+    case sys::E_FAULT: return "neplatna adresa v pameti";
+    case sys::E_INVAL: return "neplatny argument";
+    case sys::E_MFILE: return "prilis mnoho otevrenych spojeni nebo souboru";
+    case sys::E_NOSPC: return "na disku neni misto";
+    case sys::E_NETDOWN: return "sit neni pripojena";
+    case sys::E_CONNRESET: return "spojeni bylo preruseno";
+    case sys::E_TIMEDOUT: return "vyprsel casovy limit";
+    case sys::E_CONNREFUSED: return "server odmitl spojeni";
+    case sys::E_NOHOST: return "adresa serveru nebyla nalezena";
+    case sys::E_TLS: return "zabezpecene spojeni selhalo (certifikat nebo TLS)";
+    default: return "neznama chyba";
+    }
+}
 
 void print(const char* s) { write(s, strlen(s)); }
 

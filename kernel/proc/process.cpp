@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-EnoaSoft-Source-Available
 // Copyright (c) 2026 EnoaSoft. All rights reserved.
 #include "process.h"
+#include "../net/socket.h"
 #include "elf.h"
 #include "../lib/print.h"
 #include "../lib/string.h"
@@ -147,6 +148,7 @@ void on_thread_exit(Process* p) {
 
 void on_reap(Process* p) {
     for (auto& f : p->fds) if (f) { vfs::close(f); f = nullptr; }
+    for (auto& s : p->sockets) if (s) { net::socket_close(s); s = nullptr; }
     vmm::destroy_user_space(p->as);
     p->as = nullptr;
     p->thread = nullptr;

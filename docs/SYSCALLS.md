@@ -40,6 +40,10 @@ invalid pointer returns `E_FAULT` instead of crashing the kernel.
 | 17 | `UNLINK` | `const char* path` | 0; files and empty directories |
 | 18 | `TIME` | – | Unix time (UTC) |
 | 19 | `LICENSE_INFO` | `LicenseInfo* out` | 0; edition, licensee, seats, expiry, dev-key flag |
+| 20 | `NET_INFO` | `NetInfo* out` | 0; link state, IPv4 address, mask, gateway, DNS, MAC, NIC model |
+| 21 | `NET_RESOLVE` | `const char* host, uint8 ip[4]` | 0; dotted address, `/etc/hosts`, then DNS |
+| 22 | `NET_PING` | `const uint8 ip[4], uint16 seq, uint32 timeout_ms` | round trip in microseconds |
+| 23 | `NET_CONNECT` | `const char* host, uint16 port, uint32 flags, uint32 timeout_ms` | socket fd 32–39 |
 
 Open flags: `O_READ 1`, `O_WRITE 2`, `O_CREATE 4`, `O_TRUNC 8`, `O_APPEND 16`.
 
@@ -47,6 +51,47 @@ Programs are found in `/bin`, then in installed bundles (`/apps/<bundle>/`).
 
 Relative paths are resolved against the process working directory, which is
 inherited from the parent (the shell passes its current directory).
+
+## Network
+
+`NET_CONNECT` opens a TCP connection; with the flag `NET_TLS` (1) it is TLS 1.2
+with certificate validation against `/system/ssl/ca-bundle.pem` and
+`/etc/ssl/extra-ca.pem`, so a program never sees an unverified server. The
+returned fd works with `WRITE`, `READ` (0 = the server closed the connection)
+and `CLOSE`; a process holds up to 8 connections and they are closed when it
+exits. Reads give up after 30 s without data and return `E_INTR` on Ctrl+C.
+
+| Error | Value | Meaning |
+|---|---|---|
+| `E_NETDOWN` | -100 | no link or no DHCP lease |
+| `E_CONNRESET` | -104 | the connection broke |
+| `E_TIMEDOUT` | -110 | no answer in time (also: no ping reply) |
+| `E_CONNREFUSED` | -111 | nothing listens on that port |
+| `E_NOHOST` | -200 | the name could not be resolved |
+| `E_TLS` | -201 | handshake or certificate check failed |
+
+`enoa::error_text(err)` gives a Czech description. A minimal HTTPS client:
+
+```cpp
+int fd = enoa::connect("enoasoft.cz", 443, sys::NET_TLS);
+if (fd < 0) { enoa::printf("%s\n", enoa::error_text(fd)); return 1; }
+const char req[] = "GET / HTTP/1.0\r\nHost: enoasoft.cz\r\n\r\n";
+enoa::write_all(fd, req, sizeof(req) - 1);
+char buf[4096]; long n;
+while ((n = enoa::read(fd, buf, sizeof(buf))) > 0) enoa::write(1, buf, n);
+enoa::close(fd);
+```
+
+`user/ping.cpp` and `user/fetch.cpp` are complete examples.
+
+```cpp
+struct NetInfo {
+    uint32_t up;
+    uint8_t  ip[4], mask[4], gateway[4], dns[4];
+    uint8_t  mac[6], _pad[2];
+    char     nic[32];
+};
+```
 
 ```cpp
 struct DirEntry {

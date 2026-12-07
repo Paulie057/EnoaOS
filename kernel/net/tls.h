@@ -3,6 +3,7 @@
 #pragma once
 #include <stddef.h>
 #include <stdint.h>
+#include "stream.h"
 
 // TLS 1.2 client (BearSSL) with certificate validation against
 //   /system/ssl/ca-bundle.pem  (root CAs, shipped and updated with EnoaOS)
@@ -11,7 +12,7 @@ namespace tls {
 
 struct Conn;
 
-Conn* connect(const char* host, uint16_t port, uint32_t timeout_ms, char* error, size_t error_size);
+Conn* connect(const char* host, uint16_t port, uint32_t timeout_ms, char* error, size_t error_size, net::Err* code = nullptr);
 long  write(Conn* c, const void* data, size_t len);     // sends and flushes; -1 on error
 long  read(Conn* c, void* buf, size_t len);             // 0 = closed, -1 = error
 void  close(Conn* c);

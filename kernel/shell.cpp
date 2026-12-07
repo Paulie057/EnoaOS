@@ -1277,6 +1277,17 @@ void session() {
         const char* arg = split(line);
         bool found = false;
         for (auto& c : CMDS) if (!strcmp(line, c.name)) { c.fn(arg); found = true; break; }
+        bool plain = strlen(line) < 40; for (const char* c = line; *c; c++) if (*c == '/') plain = false;
+        if (!found && plain) {        // programs in /bin run by name
+            char bin[64]; vfs::Inode node;
+            ksnprintf(bin, sizeof(bin), "/bin/%s", line);
+            if (vfs::lookup(bin, node) && !node.dir) {
+                char cmd[LINE_MAX];
+                ksnprintf(cmd, sizeof(cmd), "%s %s", line, arg);
+                run_program(cmd, false);
+                found = true;
+            }
+        }
         if (!found) err("  neznamy prikaz: %s\n", line);
         if (logout_requested) return;
     }

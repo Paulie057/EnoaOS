@@ -8,7 +8,7 @@
 #define LWIP_DHCP 1
 #define LWIP_DNS 1
 #define LWIP_STATS 0
-#define LWIP_RAW 0
+#define LWIP_RAW 1
 #define MEM_ALIGNMENT 8
 #define MEM_SIZE (256 * 1024)
 #define TCP_MSS 1460

@@ -37,7 +37,7 @@ KERNEL_ELF := $(BUILD)/kernel.elf
 LWIP := $(BUILD)/lwip
 LWIP_REV := 77dcd25a72509eb83f72b033d219b1d40cd8eb95
 LWIP_STAMP := $(LWIP)/.enoa-$(LWIP_REV)
-LWIP_UNITS := core/init core/def core/dns core/inet_chksum core/ip core/mem core/memp core/netif core/pbuf core/sys core/tcp core/tcp_in core/tcp_out core/timeouts core/udp core/ipv4/acd core/ipv4/dhcp core/ipv4/etharp core/ipv4/icmp core/ipv4/ip4 core/ipv4/ip4_addr core/ipv4/ip4_frag netif/ethernet
+LWIP_UNITS := core/init core/def core/dns core/inet_chksum core/ip core/mem core/memp core/netif core/pbuf core/raw core/sys core/tcp core/tcp_in core/tcp_out core/timeouts core/udp core/ipv4/acd core/ipv4/dhcp core/ipv4/etharp core/ipv4/icmp core/ipv4/ip4 core/ipv4/ip4_addr core/ipv4/ip4_frag netif/ethernet
 LWIP_INCLUDES := -Ikernel/net/port -I$(LWIP)/src/include
 LWIP_OBJ := $(addprefix $(BUILD)/lwip-obj/,$(addsuffix .o,$(LWIP_UNITS)))
 KERNEL_OBJ += $(LWIP_OBJ)
@@ -53,7 +53,7 @@ FONT_INC   := $(BUILD)/gen/font8x16.inc
 FONT_TTF   ?= /usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf
 
 # ---- user programs: static ELF64, installed to /bin on the disk ----
-USER_PROGS    := hello bounce primes crash spawner cat ls mandel fputest note
+USER_PROGS    := hello bounce primes crash spawner cat ls mandel fputest note ping fetch
 BUNDLE_PROGS  := enoa
 USER_ALL      := $(USER_PROGS) $(BUNDLE_PROGS)
 USER_CXXFLAGS := $(COMMON_FLAGS) -target x86_64-unknown-none-elf -fno-pic -fno-pie
@@ -114,6 +114,8 @@ $(BUILD)/kernel/net/network.o: $(LWIP_STAMP)
 $(BUILD)/kernel/net/network.o: KERNEL_CXXFLAGS += $(LWIP_INCLUDES)
 $(BUILD)/kernel/net/stream.o: $(LWIP_STAMP)
 $(BUILD)/kernel/net/stream.o: KERNEL_CXXFLAGS += $(LWIP_INCLUDES)
+$(BUILD)/kernel/net/ping.o: $(LWIP_STAMP)
+$(BUILD)/kernel/net/ping.o: KERNEL_CXXFLAGS += $(LWIP_INCLUDES)
 $(BUILD)/kernel/net/tls.o: $(BEARSSL_STAMP)
 $(BUILD)/kernel/net/tls.o: KERNEL_CXXFLAGS += $(BEARSSL_INCLUDES)
 
@@ -327,7 +329,11 @@ test-dock: $(FONT_INC)
 	$(CXX) -std=c++20 -O2 -I$(BUILD)/gen tests/dock_test.cpp kernel/drivers/console.cpp -o $(BUILD)/tests/dock_test
 	$(BUILD)/tests/dock_test
 
-.PHONY: test-web test-network test-online test-update-online
+.PHONY: test-web test-network test-online test-update-online test-sockets
+# socket system calls: ping + fetch (HTTP/HTTPS) from user programs
+test-sockets: $(IMG)
+	python3 scripts/socket-test.py $(IMG) $(OVMF_CODE) $(OVMF_VARS)
+
 # channel.json over HTTPS -> download -> verify -> stage -> pre-login install
 test-update-online: $(IMG)
 	python3 scripts/update-online-test.py $(IMG) $(STAGE) $(OVMF_CODE) $(OVMF_VARS)

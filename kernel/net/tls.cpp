@@ -159,11 +159,12 @@ void reload_trust() {
     anchor_cap = 0;
 }
 
-Conn* connect(const char* host, uint16_t port, uint32_t timeout_ms, char* error, size_t error_size) {
+Conn* connect(const char* host, uint16_t port, uint32_t timeout_ms, char* error, size_t error_size, net::Err* code) {
+    if (code) *code = net::TLS;
     ensure_loaded();
     if (!anchor_count) { ksnprintf(error, error_size, "chybi korenove certifikaty (/system/ssl/ca-bundle.pem)"); return nullptr; }
     const char* why = nullptr;
-    net::Stream* s = net::connect(host, port, timeout_ms, &why);
+    net::Stream* s = net::connect(host, port, timeout_ms, &why, code);
     if (!s) { ksnprintf(error, error_size, "%s", why ? why : "spojeni selhalo"); return nullptr; }
 
     auto* c = new Conn;

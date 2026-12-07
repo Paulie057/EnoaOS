@@ -4,6 +4,22 @@ All notable changes to EnoaOS are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/) (pre-1.0: minor versions may change the ABI).
 
+## [0.7.2] - 2026-12-07
+
+### Added
+- Network system calls for programs: `NET_CONNECT` (TCP, or TLS 1.2 with
+  certificate validation), `NET_RESOLVE`, `NET_PING`, `NET_INFO`; socket fds
+  work with `READ`/`WRITE`/`CLOSE` and close automatically when a process
+  exits. New error codes (`E_NETDOWN`, `E_TIMEDOUT`, `E_CONNREFUSED`,
+  `E_NOHOST`, `E_TLS`, ...) and `enoa::error_text`.
+- `ping HOST [-c N]` (ICMP echo over lwIP's raw API, microsecond timing) and
+  `fetch [-i] URL [FILE]` (HTTP/HTTPS download) as user programs.
+- The shell runs programs from `/bin` by name, without `run`.
+- `make test-sockets`, run in CI.
+
+### Fixed
+- A refused TCP connection is reported as refused instead of interrupted.
+
 ## [0.7.1] - 2026-12-07
 
 ### Added

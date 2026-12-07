@@ -54,7 +54,26 @@ inline int  close(int fd)                          { return (int)syscall1(sys::C
 inline int  stat(const char* path, sys::DirEntry* out) { return (int)syscall2(sys::STAT, (long)path, (long)out); }
 inline int  readdir(const char* path, uint64_t i, sys::DirEntry* out) { return (int)syscall3(sys::READDIR, (long)path, (long)i, (long)out); }
 
+inline long syscall4(long n, long a, long b, long c, long d) {
+    long r;
+    register long r10 asm("r10") = d;
+    asm volatile("syscall" : "=a"(r) : "a"(n), "D"(a), "S"(b), "d"(c), "r"(r10) : "rcx", "r11", "memory");
+    return r;
+}
+
+// ---- networking (fds from connect work with read/write/close)
+inline int  net_info(sys::NetInfo* out)                 { return (int)syscall1(sys::NET_INFO, (long)out); }
+inline int  resolve(const char* host, uint8_t ip[4])    { return (int)syscall2(sys::NET_RESOLVE, (long)host, (long)ip); }
+inline long ping(const uint8_t ip[4], uint16_t seq, uint32_t timeout_ms = 2000) { return syscall3(sys::NET_PING, (long)ip, seq, timeout_ms); }
+inline int  connect(const char* host, uint16_t port, uint32_t flags = 0, uint32_t timeout_ms = 15000) {
+    return (int)syscall4(sys::NET_CONNECT, (long)host, port, flags, timeout_ms);
+}
+long        write_all(int fd, const void* buf, size_t n);   // loops until everything is written
+const char* error_text(long err);                           // Czech description of a sys::E_* code
+
 const char* args();                    // command line arguments (one string)
+int    strcmp(const char* a, const char* b);
+int    strncmp(const char* a, const char* b, size_t n);
 
 size_t strlen(const char* s);
 void   print(const char* s);

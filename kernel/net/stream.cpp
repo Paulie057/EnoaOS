@@ -23,6 +23,7 @@ struct Stream {
     uint16_t port;
     bool     resolved;
     const char* error;
+    net::Err code;
 };
 
 }
@@ -33,8 +34,8 @@ using net::Stream;
 
 size_t used(const Stream* s) { return s->head - s->tail; }
 
-void fail(Stream* s, const char* why) {
-    if (s->state != Stream::Failed) s->error = why;
+void fail(Stream* s, const char* why, net::Err code) {
+    if (s->state != Stream::Failed) { s->error = why; s->code = code; }
     s->state = Stream::Failed;
 }
 
@@ -54,33 +55,34 @@ err_t on_recv(void* arg, tcp_pcb* pcb, pbuf* p, err_t) {
 void on_err(void* arg, err_t) {
     auto* s = (Stream*)arg;
     s->pcb = nullptr;                                     // lwIP already freed it
-    fail(s, "spojeni bylo preruseno");
+    if (s->state == Stream::Connecting) fail(s, "server odmitl spojeni", net::REFUSED);   // RST to our SYN
+    else fail(s, "spojeni bylo preruseno", net::RESET);
 }
 
 err_t on_connected(void* arg, tcp_pcb*, err_t err) {
     auto* s = (Stream*)arg;
-    if (err != ERR_OK) { fail(s, "server odmitl spojeni"); return err; }
+    if (err != ERR_OK) { fail(s, "server odmitl spojeni", net::REFUSED); return err; }
     s->state = Stream::Open;
     return ERR_OK;
 }
 
 void start_connect(Stream* s) {
     s->pcb = tcp_new();
-    if (!s->pcb) { fail(s, "nedostatek pameti pro spojeni"); return; }
+    if (!s->pcb) { fail(s, "nedostatek pameti pro spojeni", net::NOMEM); return; }
     tcp_arg(s->pcb, s);
     tcp_recv(s->pcb, on_recv);
     tcp_err(s->pcb, on_err);
     s->state = Stream::Connecting;
     if (tcp_connect(s->pcb, &s->ip, s->port, on_connected) != ERR_OK) {
         tcp_abort(s->pcb); s->pcb = nullptr;
-        fail(s, "spojeni nelze zahajit");
+        fail(s, "spojeni nelze zahajit", net::REFUSED);
     }
 }
 
 void on_dns(const char*, const ip_addr_t* ip, void* arg) {
     auto* s = (Stream*)arg;
     if (s->state != Stream::Resolving) return;
-    if (!ip) { fail(s, "DNS nenaslo adresu serveru"); return; }
+    if (!ip) { fail(s, "DNS nenaslo adresu serveru", net::DNS); return; }
     s->ip = *ip;
     start_connect(s);
 }
@@ -133,8 +135,9 @@ namespace net {
 
 bool online() { return !strcmp(network::status(), "Ethernet"); }
 
-Stream* connect(const char* host, uint16_t port, uint32_t timeout_ms, const char** error) {
-    auto fail_out = [&](const char* why) -> Stream* { if (error) *error = why; return nullptr; };
+Stream* connect(const char* host, uint16_t port, uint32_t timeout_ms, const char** error, Err* code) {
+    Err why_code = DOWN;
+    auto fail_out = [&](const char* why) -> Stream* { if (error) *error = why; if (code) *code = why_code; return nullptr; };
     if (!online()) return fail_out("sit neni pripojena");
     auto* s = new Stream{};
     s->port = port;
@@ -147,12 +150,13 @@ Stream* connect(const char* host, uint16_t port, uint32_t timeout_ms, const char
         else {
             err_t r = dns_gethostbyname(host, &ip, on_dns, s);
             if (r == ERR_OK) { s->ip = ip; start_connect(s); }
-            else if (r != ERR_INPROGRESS) fail(s, "DNS neni dostupne");
+            else if (r != ERR_INPROGRESS) fail(s, "DNS neni dostupne", net::DNS);
         }
     }
     uint64_t deadline = timer::uptime_ms() + timeout_ms;
     if (!wait_until(s, deadline, [](Stream* x) { return x->state == Stream::Open; })) {
         const char* why = s->state == Stream::Failed ? s->error : "vyprsel cas pripojeni";
+        why_code = s->state == Stream::Failed ? s->code : TIMEOUT;
         {
             IrqGuard g;
             // a DNS callback may still arrive: keep the object alive by leaking it on that rare path
@@ -204,9 +208,39 @@ long recv(Stream* s, void* buf, size_t len, uint32_t timeout_ms) {
             if (s->state == Stream::Closed) return 0;
             if (s->state == Stream::Failed) return -1;
         }
-        if (timer::uptime_ms() >= deadline) return -1;
+        if (timer::uptime_ms() >= deadline) return -2;
         sched::sleep_ms(2);
     }
+}
+
+namespace {
+struct Lookup { volatile int state; ip_addr_t ip; };   // 0 pending, 1 found, 2 failed
+void on_lookup(const char*, const ip_addr_t* ip, void* arg) {
+    auto* l = (Lookup*)arg;
+    if (ip) { l->ip = *ip; l->state = 1; } else l->state = 2;
+}
+}
+
+bool resolve(const char* host, uint8_t out[4], uint32_t timeout_ms, const char** error, Err* code) {
+    auto fail_out = [&](const char* why, Err c) { if (error) *error = why; if (code) *code = c; return false; };
+    ip_addr_t ip;
+    auto put = [&](const ip_addr_t& a) { uint32_t v = ip4_addr_get_u32(ip_2_ip4(&a)); memcpy(out, &v, 4); return true; };
+    if (ipaddr_aton(host, &ip)) return put(ip);
+    if (hosts_lookup(host, &ip)) return put(ip);
+    if (!online()) return fail_out("sit neni pripojena", DOWN);
+    auto* l = new Lookup{};
+    {
+        IrqGuard g;
+        err_t r = dns_gethostbyname(host, &ip, on_lookup, l);
+        if (r == ERR_OK) { delete l; return put(ip); }
+        if (r != ERR_INPROGRESS) { delete l; return fail_out("DNS neni dostupne", DNS); }
+    }
+    uint64_t deadline = timer::uptime_ms() + timeout_ms;
+    while (l->state == 0 && timer::uptime_ms() < deadline) sched::sleep_ms(5);
+    IrqGuard g;
+    if (l->state == 1) { ip = l->ip; delete l; return put(ip); }
+    if (l->state == 2) { delete l; return fail_out("DNS nenaslo adresu", DNS); }
+    return fail_out("DNS neodpovedelo vcas", TIMEOUT);   // l leaks: the callback may still come
 }
 
 void close(Stream* s) {

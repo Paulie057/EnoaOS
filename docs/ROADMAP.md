@@ -26,7 +26,9 @@ dependencies and acceptance criteria; these applications are not yet supported.
   TLS 1.2 (BearSSL) and certificate validation, online license activation
   with seat counting and the reference activation server; 0.7.1 online update
   channel (`channel.json` over HTTPS, verified download, install at next start).
-- Next: virtio-net, ICMP `ping`, socket syscalls for programs, TLS 1.3.
+  0.7.2 network system calls for programs (TCP/TLS sockets, DNS, ICMP) with
+  the `ping` and `fetch` programs.
+- Next: virtio-net, TLS 1.3, listening sockets and UDP for programs.
 
 ### 0.8 Desktop, first steps
 - Initial keyboard-operated desktop and one retained terminal window are implemented;
