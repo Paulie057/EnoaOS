@@ -1,0 +1,71 @@
+# Running EnoaOS on a real PC or laptop
+
+EnoaOS boots on ordinary x86-64 PCs with UEFI firmware. This page lists what
+works, how to try it from a USB flash drive and what to send when something
+does not work.
+
+> [!WARNING]
+> Installing **erases the whole target disk**. Try the live system from the USB
+> drive first; it changes nothing on the computer.
+
+## Requirements
+
+- 64-bit x86 CPU (Intel or AMD), 1 GB RAM or more
+- UEFI firmware (any PC from about 2012 on). Legacy BIOS / CSM boot is not
+  supported; the ISO shows how to switch when started that way.
+- **Secure Boot off**: EnoaOS is not signed by Microsoft yet.
+
+## Supported hardware
+
+| Area | Supported | Not yet |
+|---|---|---|
+| Graphics | UEFI GOP framebuffer on any GPU; native resolution up to 1920×1200 | GPU acceleration, resolution change at runtime, external monitor hot-plug |
+| Keyboard / mouse | USB keyboards and mice on xHCI root ports (USB 3 controllers, all PCs since ~2015); PS/2 keyboard and mouse, including the internal keyboard of most laptops | devices behind a USB hub (also hubs built into monitors and some keyboards), I²C touchpads |
+| Storage | NVMe SSDs (512 B and 4 KiB sectors), SATA disks (AHCI) | installing onto 4 KiB-sector disks (rare; data access works), USB flash drives as data disks, RAID / Intel RST mode |
+| Network | Intel I217/I218/I219, 82574L, PRO/1000; Realtek RTL8111/8168/8169/8101; AMD PCnet | Wi-Fi, Realtek RTL8125 (2.5 GbE), Intel I225/I226 |
+| CPU | one core | other cores (SMP) |
+| Power | ACPI power-off, reset | sleep, battery status, CPU frequency scaling |
+
+Tested in QEMU on emulated modern hardware (`make test-pc`, `make test-usb`):
+xHCI, NVMe, Intel 82574L, a machine without a PS/2 controller and a boot from
+a USB flash drive. **Realtek** and **Intel I219** drivers are written from the
+datasheets: they cannot be emulated, so reports from real machines are welcome.
+
+## Trying it from a USB flash drive
+
+1. Download `enoaos-X.Y.Z.iso` from the [releases](https://github.com/Paulie057/EnoaOS/releases).
+2. Write it to a USB drive (this erases the drive):
+   - Windows: [Rufus](https://rufus.ie), choose **DD image mode** when asked
+   - Linux / macOS: `sudo dd if=enoaos-X.Y.Z.iso of=/dev/sdX bs=4M conv=fsync`
+3. In the firmware setup (usually F2, Del or F10 at power-on) turn **Secure Boot
+   off**; on machines with Intel RST set the SATA/NVMe mode to **AHCI** only if
+   you plan to install.
+4. Open the boot menu (usually F12, F11, F8 or Esc) and pick the **UEFI** entry
+   of the USB drive.
+5. EnoaOS starts as a live system from RAM. Check `usb`, `disks`, `net` and the
+   desktop.
+6. To install: `install`, choose the disk (`nvme0n1` or `sata0`), confirm with
+   `ANO`, remove the drive and `reboot`. On first start the loader adds an
+   **EnoaOS** entry to the firmware boot menu.
+
+Optional `\EnoaOS\boot.cfg` on the EFI partition:
+
+```text
+resolution=1920x1080     # exact mode, if the firmware offers it
+resolution=native        # the largest mode, even above 1920x1200
+```
+
+## When something does not work
+
+| Symptom | What to check |
+|---|---|
+| The machine does not boot the USB drive | Secure Boot off; choose the **UEFI:** entry; rewrite the drive in DD mode |
+| "EnoaBoot" appears, then the screen stays black | write down the last line; try `resolution=1280x720` in `boot.cfg` |
+| Keyboard does nothing | the keyboard may sit behind a hub (monitor, KVM, keyboard with built-in hub): plug it straight into the PC; on laptops the internal keyboard is PS/2 and should work |
+| `install` finds no disk | firmware SATA mode is RAID/RST: switch to AHCI (Windows needs preparation before that) |
+| `net` says the adapter is not supported | it prints the PCI ID of the network chip: please report it |
+
+Useful commands for a report: `lspci`, `usb`, `disks`, `net`, `acpi`, `cpu`, `mem`.
+`disktest DISK` writes and verifies a few test patterns near the end of a disk
+and puts the original data back: it confirms that the disk driver works on that
+machine. Please open an issue with the output and the PC or laptop model.

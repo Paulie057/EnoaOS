@@ -36,7 +36,7 @@ EXPECT=(
     "Scheduler + LAPIC timer"
     "syscall/sysret"
     "IDT funguje"
-    "AHCI: 1 SATA"
+    "Disky: 1 SATA"
     "VFS: / = sata0p1"
     "prvni spusteni"
 )

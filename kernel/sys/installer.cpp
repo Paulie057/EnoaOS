@@ -195,7 +195,7 @@ int find_targets(Target* out, int max) {
     int n = 0;
     for (int i = 0; i < block::count() && n < max; i++) {
         BlockDevice* d = block::get(i);
-        if (d->parent || strncmp(d->name, "sata", 4)) continue;
+        if (d->parent || (strncmp(d->name, "sata", 4) && strncmp(d->name, "nvme", 4))) continue;
         Target& t = out[n++];
         memset(&t, 0, sizeof(t));
         t.disk = d;

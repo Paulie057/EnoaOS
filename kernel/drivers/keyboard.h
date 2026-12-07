@@ -15,4 +15,5 @@ bool has_key();
 char getchar();                                       // blocks the calling thread
 int  getchar_interruptible(volatile bool* abort);     // -1 if *abort became true
 void wake_readers();
+void inject_scancode(uint8_t byte);                // set-1 scancode from another keyboard (USB)
 }

@@ -4,6 +4,7 @@
 #include "cpu.h"
 #include "pic.h"
 #include "../../mm/pmm.h"
+#include "../../mm/vmm.h"
 #include "../../lib/string.h"
 #include "../../lib/print.h"
 #include "../../panic.h"
@@ -176,10 +177,22 @@ void shutdown() {
 
 void reboot() {
     cpu::cli();
-    if (fadt && fadt->h.length >= 129 && (fadt->flags & (1 << 10)) && fadt->reset_reg.space == 1)
-        cpu::outb((uint16_t)fadt->reset_reg.address, fadt->reset_value);
-    while (cpu::inb(0x64) & 2) {}
-    cpu::outb(0x64, 0xFE);                    // 8042 reset line
+    if (fadt && fadt->h.length >= 129 && (fadt->flags & (1 << 10))) {
+        if (fadt->reset_reg.space == 1) cpu::outb((uint16_t)fadt->reset_reg.address, fadt->reset_value);
+        else if (fadt->reset_reg.space == 0 && fadt->reset_reg.address) {
+            auto* reg = (volatile uint8_t*)vmm::map_mmio(fadt->reset_reg.address, 1);
+            *reg = fadt->reset_value;
+        }
+        pit::wait_ms(50);
+    }
+    cpu::outb(0xCF9, 0x02);                   // PCI reset control: hard reset (Intel/AMD chipsets)
+    pit::wait_ms(1);
+    cpu::outb(0xCF9, 0x06);
+    pit::wait_ms(50);
+    // 8042 reset line; bounded because PCs without an i8042 read 0xFF here
+    for (int i = 0; i < 100000 && (cpu::inb(0x64) & 2); i++) cpu::pause();
+    cpu::outb(0x64, 0xFE);
+    pit::wait_ms(50);
     struct [[gnu::packed]] { uint16_t l; uint64_t b; } null_idt{0, 0};
     asm volatile("lidt %0; int3" :: "m"(null_idt)); // triple fault as last resort
     cpu::halt_forever();

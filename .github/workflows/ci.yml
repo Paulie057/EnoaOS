@@ -51,6 +51,12 @@ jobs:
       - name: Socket system calls (ping, fetch over HTTP and HTTPS)
         run: make test-sockets
 
+      - name: USB keyboard and mouse on a PC without PS/2 (xHCI, hot-plug)
+        run: make test-usb
+
+      - name: Modern PC - USB-stick boot, install onto NVMe, boot entry, reboot
+        run: make test-pc
+
       - name: Install from ISO, update, rollback (QEMU, like VirtualBox)
         run: make test-install
 

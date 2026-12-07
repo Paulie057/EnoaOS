@@ -12,6 +12,8 @@
 #include "drivers/block.h"
 #include "drivers/console.h"
 #include "drivers/pci.h"
+#include "drivers/xhci.h"
+#include "drivers/nvme.h"
 #include "drivers/rtc.h"
 #include "net/network.h"
 #include "drivers/ramdisk.h"
@@ -140,8 +142,11 @@ extern "C" [[noreturn]] void kmain(enoa::BootInfo* bi) {
 
     pci::init();
     ok("PCI: %d zarizeni", pci::count());
+    int usb = xhci::init();
+    ok("USB: %d xHCI radic(u)%s", usb, usb ? ", klavesnice a mysi se pripojuji na pozadi" : "");
     int disks = ahci::init();
-    ok("AHCI: %d SATA disk(y), %d blokovych zarizeni", disks, block::count());
+    int nvmes = nvme::init();
+    ok("Disky: %d SATA, %d NVMe, %d blokovych zarizeni", disks, nvmes, block::count());
     if (bi->initrd_size) {                      // booted from the ISO: live system in RAM
         BlockDevice* rd = ramdisk::create(bi->initrd_phys, bi->initrd_size);
         if (auto* fs = fat32::probe(rd) ? fat32::mount(rd) : nullptr) {
@@ -150,14 +155,19 @@ extern "C" [[noreturn]] void kmain(enoa::BootInfo* bi) {
             ok("VFS: / = ram0 (live system, %lu MiB v RAM)", bi->initrd_size >> 20);
         }
     }
-    for (int i = 0; i < block::count() && !vfs::root_fs(); i++) {
-        BlockDevice* d = block::get(i);
-        if (!fat32::probe(d)) continue;
-        if (auto* fs = fat32::mount(d)) {
+    // Root: the FAT32 volume that holds an EnoaOS system (a PC may also have a
+    // Windows EFI partition or a data stick); fall back to the first FAT32 volume.
+    for (int pass = 0; pass < 2 && !vfs::root_fs(); pass++)
+        for (int i = 0; i < block::count() && !vfs::root_fs(); i++) {
+            BlockDevice* d = block::get(i);
+            if (!fat32::probe(d)) continue;
+            auto* fs = fat32::mount(d);
+            if (!fs) continue;
             vfs::mount_root(fs, d->name);
+            vfs::Inode marker;
+            if (pass == 0 && !vfs::lookup("/EnoaOS/kernel.elf", marker)) { delete vfs::unmount_root(); continue; }
             ok("VFS: / = %s (fat32, %lu MiB)", d->name, fs->total_bytes() >> 20);
         }
-    }
     if (!vfs::root_fs()) { kset_color(color::RED); kprintf("  [CHYBA] korenovy souborovy system nenalezen\n"); kreset_color(); }
 
     license::init();

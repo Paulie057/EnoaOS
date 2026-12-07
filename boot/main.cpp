@@ -109,22 +109,70 @@ static void map_4k(uint64_t* pml4, uint64_t virt, uint64_t phys) {
 }
 
 // ------------------------------------------------------------------ steps
+static EFI_FILE_PROTOCOL* open_root();
+
+// \EnoaOS\boot.cfg (optional, ASCII):  resolution=1920x1080 | resolution=native
+static uint32_t cfg_width, cfg_height; static bool cfg_native;
+static void read_config() {
+    EFI_FILE_PROTOCOL* root = open_root(); EFI_FILE_PROTOCOL* f;
+    if (EFI_ERROR(root->Open(root, &f, L"\\EnoaOS\\boot.cfg", EFI_FILE_MODE_READ, 0))) { root->Close(root); return; }
+    char text[512]; UINTN n = sizeof(text) - 1;
+    if (EFI_ERROR(f->Read(f, &n, text))) n = 0;
+    text[n] = 0;
+    f->Close(f); root->Close(root);
+    for (char* line = text; *line;) {
+        char* end = line; while (*end && *end != '\n') end++;
+        if (!memcmp(line, "resolution=", 11)) {
+            const char* v = line + 11;
+            if (!memcmp(v, "native", 6)) cfg_native = true;
+            else {
+                uint32_t w = 0, h = 0;
+                while (*v >= '0' && *v <= '9') w = w * 10 + (uint32_t)(*v++ - '0');
+                if (*v == 'x' || *v == 'X') { v++; while (*v >= '0' && *v <= '9') h = h * 10 + (uint32_t)(*v++ - '0'); }
+                if (w >= 640 && h >= 480) { cfg_width = w; cfg_height = h; }
+            }
+        }
+        line = *end ? end + 1 : end;
+    }
+}
+
+static bool hypervisor() {
+    uint32_t a, b, c, d;
+    asm volatile("cpuid" : "=a"(a), "=b"(b), "=c"(c), "=d"(d) : "a"(1), "c"(0));
+    return c & (1u << 31);
+}
+
 static void setup_gop(BootInfo* bi) {
     EFI_GRAPHICS_OUTPUT_PROTOCOL* gop = nullptr;
     EFI_STATUS st = BS->LocateProtocol(&GOP_GUID, nullptr, (void**)&gop);
     if (EFI_ERROR(st) || !gop) fail(L"GOP neni k dispozici", st);
 
-    // Pick the largest RGB/BGR mode not bigger than 1280x800.
-    uint32_t best = gop->Mode->Mode; uint64_t best_px = 0;
-    for (uint32_t m = 0; m < gop->Mode->MaxMode; m++) {
-        EFI_GRAPHICS_OUTPUT_MODE_INFORMATION* info; UINTN sz;
-        if (EFI_ERROR(gop->QueryMode(gop, m, &sz, &info))) continue;
-        if (info->PixelFormat > PixelBlueGreenRedReserved8BitPerColor) continue;
-        if (info->HorizontalResolution > 1280 || info->VerticalResolution > 800) continue;
-        uint64_t px = (uint64_t)info->HorizontalResolution * info->VerticalResolution;
-        if (px > best_px) { best_px = px; best = m; }
-    }
-    if (best != gop->Mode->Mode) gop->SetMode(gop, best);
+    // Virtual machines: the largest mode up to 1280x800 (fits every VM window).
+    // Real PCs: the largest mode up to 1920x1200 with the aspect ratio of the
+    // mode the firmware started in, which is normally the panel's native one.
+    // \EnoaOS\boot.cfg can ask for an exact resolution or the native maximum.
+    auto* cur = gop->Mode->Info;
+    uint32_t max_w = 1280, max_h = 800;
+    bool real = !hypervisor();
+    if (real || cfg_native) { max_w = 1920; max_h = 1200; }
+    if (cfg_native) { max_w = 7680; max_h = 4320; }
+    uint64_t aspect = cur->VerticalResolution ? (uint64_t)cur->HorizontalResolution * 1000 / cur->VerticalResolution : 0;
+    uint32_t best = gop->Mode->Mode; uint64_t best_px = 0; bool exact = false;
+    for (int pass = 0; pass < 2 && !best_px; pass++)
+        for (uint32_t m = 0; m < gop->Mode->MaxMode; m++) {
+            EFI_GRAPHICS_OUTPUT_MODE_INFORMATION* info; UINTN sz;
+            if (EFI_ERROR(gop->QueryMode(gop, m, &sz, &info))) continue;
+            if (info->PixelFormat > PixelBlueGreenRedReserved8BitPerColor) continue;
+            uint32_t w = info->HorizontalResolution, h = info->VerticalResolution;
+            if (cfg_width && w == cfg_width && h == cfg_height) { best = m; exact = true; best_px = 1; break; }
+            if (w > max_w || h > max_h) continue;
+            if (real && pass == 0 && aspect && (uint64_t)w * 1000 / h != aspect) continue;   // keep the panel's shape
+            uint64_t px = (uint64_t)w * h;
+            if (px > best_px) { best_px = px; best = m; }
+        }
+    (void)exact;
+    if (best != gop->Mode->Mode && EFI_ERROR(gop->SetMode(gop, best))) gop->SetMode(gop, gop->Mode->Mode);
+    if (!gop->Mode->FrameBufferBase) fail(L"graficka karta nema linearni framebuffer (GOP BltOnly)");
 
     auto* info = gop->Mode->Info;
     bi->fb.phys   = gop->Mode->FrameBufferBase;
@@ -207,6 +255,75 @@ static void* read_file(const CHAR16* path, UINTN* out_size) {
     return buf;
 }
 
+// Installed systems: make sure the firmware has a "EnoaOS" boot entry pointing
+// at this loader. Some PCs only boot internal disks through NVRAM entries and
+// ignore the \EFI\BOOT\BOOTX64.EFI fallback. Skipped for USB sticks.
+static void name_for(CHAR16* out, uint16_t n) {
+    const CHAR16* hex = L"0123456789ABCDEF";
+    const CHAR16* p = L"Boot";
+    for (int i = 0; i < 4; i++) out[i] = p[i];
+    for (int i = 0; i < 4; i++) out[4 + i] = hex[(n >> (12 - 4 * i)) & 0xF];
+    out[8] = 0;
+}
+
+static bool is_enoaos_entry(const uint8_t* opt, UINTN size) {
+    if (size < 6 + 14) return false;
+    const CHAR16* want = L"EnoaOS";
+    auto* desc = (const CHAR16*)(opt + 6);
+    for (int i = 0; i < 7; i++) if (desc[i] != want[i]) return false;
+    return true;
+}
+
+static void ensure_boot_entry() {
+    auto* RT = ST->RuntimeServices;
+    if (!RT || !RT->GetVariable || !RT->SetVariable) return;
+    EFI_LOADED_IMAGE_PROTOCOL* li;
+    EFI_DEVICE_PATH* dev;
+    if (EFI_ERROR(BS->HandleProtocol(IMAGE, &LOADED_IMAGE_GUID, (void**)&li)) || !li->FilePath) return;
+    if (EFI_ERROR(BS->HandleProtocol(li->DeviceHandle, &DEVICE_PATH_GUID, (void**)&dev)) || !dev) return;
+    UINTN dev_len = 0;
+    for (auto* d = (const EFI_DEVICE_PATH*)dev; !dp_end(d); d = dp_next(d)) {
+        if (d->Type == 3 && d->SubType == 5) return;                    // USB: removable, leave NVRAM alone
+        dev_len += dp_len(d);
+    }
+    UINTN file_len = 0;
+    for (auto* d = (const EFI_DEVICE_PATH*)li->FilePath;; d = dp_next(d)) { file_len += dp_len(d); if (dp_end(d)) break; }
+
+    uint8_t buf[1024];
+    uint16_t order[128]; UINTN osize = sizeof(order); uint32_t attr;
+    if (EFI_ERROR(RT->GetVariable(L"BootOrder", &GLOBAL_VAR_GUID, &attr, &osize, order))) osize = 0;
+    for (UINTN i = 0; i < osize / 2; i++) {
+        CHAR16 name[9]; name_for(name, order[i]);
+        UINTN size = sizeof(buf);
+        if (!EFI_ERROR(RT->GetVariable(name, &GLOBAL_VAR_GUID, &attr, &size, buf)) && is_enoaos_entry(buf, size)) return;
+    }
+
+    const CHAR16* desc = L"EnoaOS";
+    UINTN desc_bytes = 7 * 2, path_len = dev_len + file_len;
+    UINTN total = 6 + desc_bytes + path_len;
+    if (total > sizeof(buf) || osize + 2 > sizeof(order)) return;
+    *(uint32_t*)buf = 1;                                                // LOAD_OPTION_ACTIVE
+    *(uint16_t*)(buf + 4) = (uint16_t)path_len;
+    memcpy(buf + 6, desc, desc_bytes);
+    memcpy(buf + 6 + desc_bytes, dev, dev_len);
+    memcpy(buf + 6 + desc_bytes + dev_len, li->FilePath, file_len);
+
+    uint16_t slot = 0xFFFF;
+    for (uint16_t n = 0; n < 0x100 && slot == 0xFFFF; n++) {
+        CHAR16 name[9]; name_for(name, n);
+        uint8_t probe[8]; UINTN psize = sizeof(probe);
+        if (RT->GetVariable(name, &GLOBAL_VAR_GUID, &attr, &psize, probe) == EFI_NOT_FOUND) slot = n;
+    }
+    if (slot == 0xFFFF) return;
+    CHAR16 name[9]; name_for(name, slot);
+    if (EFI_ERROR(RT->SetVariable(name, &GLOBAL_VAR_GUID, EFI_VARIABLE_NV_BS_RT, total, buf))) return;
+    uint16_t new_order[129];
+    new_order[0] = slot;
+    for (UINTN i = 0; i < osize / 2; i++) new_order[i + 1] = order[i];
+    if (EFI_ERROR(RT->SetVariable(L"BootOrder", &GLOBAL_VAR_GUID, EFI_VARIABLE_NV_BS_RT, osize + 2, new_order))) return;
+    step(L"Zaznam EnoaOS pridan do UEFI");
+}
+
 static uint32_t convert_type(uint32_t t) {
     switch (t) {
         case EfiLoaderCode:
@@ -235,8 +352,10 @@ extern "C" EFI_STATUS EFIAPI efi_main(EFI_HANDLE image, EFI_SYSTEM_TABLE* st) {
     const char name[] = "EnoaBoot 0.2";
     memcpy(bi->bootloader, name, sizeof(name));
 
+    read_config();
     setup_gop(bi);
     step(L"Grafika (GOP) nastavena");
+    print(L"      "); print_dec(bi->fb.width); print(L"x"); print_dec(bi->fb.height); print(L"\r\n");
     bi->rsdp_phys = find_rsdp();
 
     // ---- kernel ----
@@ -267,7 +386,7 @@ extern "C" EFI_STATUS EFIAPI efi_main(EFI_HANDLE image, EFI_SYSTEM_TABLE* st) {
     if (load_initrd(bi)) {
         step(L"RAM disk nacten (live / instalace)");
         print(L"      "); print_dec(bi->initrd_size / 1024); print(L" KiB\r\n");
-    }
+    } else ensure_boot_entry();
 
     // ---- stack (64 KiB) + memory map output buffer ----
     constexpr uint64_t STACK_PAGES = 16;

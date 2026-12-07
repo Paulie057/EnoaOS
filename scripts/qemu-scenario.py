@@ -12,7 +12,13 @@ import argparse, os, socket, subprocess, sys, time
 ap = argparse.ArgumentParser()
 ap.add_argument("out"); ap.add_argument("--disk", action="append", default=[]); ap.add_argument("--cdrom")
 ap.add_argument("--e1000",action="store_true")
-ap.add_argument("--nic",choices=["e1000","pcnet"],help="attach a user-mode NIC of this model")
+ap.add_argument("--nic",choices=["e1000","e1000e","pcnet","rtl8139"],help="attach a user-mode NIC of this model")
+ap.add_argument("--usb", action="store_true", help="xHCI with a USB keyboard and mouse (keys go to the USB keyboard)")
+ap.add_argument("--no-ps2", action="store_true", help="machine without an i8042 controller, like many new PCs")
+ap.add_argument("--nvme", action="append", default=[], help="attach a raw image as an NVMe disk")
+ap.add_argument("--nvme4k", action="append", default=[], help="attach a raw image as an NVMe disk with 4 KiB sectors")
+ap.add_argument("--usb-stick", help="raw image (e.g. the ISO) as a bootable USB flash drive; implies --usb")
+ap.add_argument("--vars-persist", help="use this UEFI variable store directly (kept between runs)")
 ap.add_argument("--mem", default="512"); ap.add_argument("--boot-wait", type=float, default=8)
 ap.add_argument("--end-wait", type=float, default=2); ap.add_argument("script", nargs="*")
 ap.add_argument("--ovmf-code", default="/usr/share/OVMF/OVMF_CODE_4M.fd")
@@ -21,14 +27,27 @@ ap.add_argument("--ovmf-vars", default="/usr/share/OVMF/OVMF_VARS_4M.fd")
 a = ap.parse_intermixed_args()
 sock = "/tmp/qmon-%d.sock" % os.getpid()
 vars_fd = "/tmp/vars-%d.fd" % os.getpid()
-subprocess.run(["cp", a.ovmf_vars, vars_fd], check=True)
-cmd = ["qemu-system-x86_64", "-machine", "q35", "-m", a.mem, "-no-reboot", "-display", "none",
+if a.vars_persist:
+    if not os.path.exists(a.vars_persist): subprocess.run(["cp", a.ovmf_vars, a.vars_persist], check=True)
+    vars_fd = a.vars_persist
+else:
+    subprocess.run(["cp", a.ovmf_vars, vars_fd], check=True)
+cmd = ["qemu-system-x86_64", "-machine", "q35" + (",i8042=off" if a.no_ps2 else ""), "-m", a.mem, "-no-reboot", "-display", "none",
        "-drive", "if=pflash,format=raw,readonly=on,file=" + a.ovmf_code,
        "-drive", "if=pflash,format=raw,file=" + vars_fd, "-serial", "file:" + a.out + ".serial.txt",
        "-monitor", "unix:%s,server,nowait" % sock]
 if a.e1000: cmd += ["-nic", "user,model=e1000"]
 if a.nic: cmd += ["-nic", "user,model=" + a.nic]
 for d in a.disk: cmd += ["-drive", "format=raw,file=" + d]
+for i, d in enumerate(a.nvme):
+    cmd += ["-drive", "if=none,id=nvm%d,format=raw,file=%s" % (i, d), "-device", "nvme,serial=ENOA%04d,drive=nvm%d" % (i, i)]
+for i, d in enumerate(a.nvme4k):
+    cmd += ["-drive", "if=none,id=nvk%d,format=raw,file=%s" % (i, d), "-device",
+            "nvme,serial=ENOK%04d,drive=nvk%d,logical_block_size=4096,physical_block_size=4096" % (i, i)]
+if a.usb_stick: a.usb = True
+if a.usb: cmd += ["-device", "qemu-xhci,id=xhci", "-device", "usb-kbd,bus=xhci.0,id=ukbd", "-device", "usb-mouse,bus=xhci.0,id=umouse"]
+if a.usb_stick:
+    cmd += ["-drive", "if=none,id=stick,format=raw,file=" + a.usb_stick, "-device", "usb-storage,bus=xhci.0,drive=stick,bootindex=0"]
 if a.cdrom: cmd += ["-cdrom", a.cdrom, "-boot", "order=d"]
 q = subprocess.Popen(cmd)
 time.sleep(a.boot_wait)
@@ -40,9 +59,13 @@ KEY = {' ': 'spc', '\n': 'ret', '-': 'minus', '.': 'dot', '/': 'slash', ',': 'co
 # Scancode injection below uses US key positions. Select US explicitly even
 # during first-boot setup, where the normal default is Czech QWERTZ.
 mon("sendkey ctrl-alt-u")
-for part in " ".join(a.script).split("{w:"):
-    if part and part[0].isdigit() and "}" in part:
-        sec, part = part.split("}", 1); time.sleep(float(sec))
+import re
+# {w:N} waits N seconds, {m:DX,DY} moves the mouse, {!CMD} runs a monitor command
+for part in re.split(r"(\{[wm]:[-0-9.,]+\}|\{![^}]*\})", " ".join(a.script)):
+    if part.startswith("{!"): mon(part[2:-1]); continue
+    if part.startswith("{w:"): time.sleep(float(part[3:-1])); continue
+    if part.startswith("{m:"):
+        dx, dy = part[3:-1].split(","); mon("mouse_move %s %s" % (dx, dy)); continue
     for ch in part:
         if q.poll() is not None: break
         k = KEY.get(ch) or ("shift-" + ch.lower() if ch.isupper() else ch)
@@ -57,4 +80,4 @@ if q.poll() is None:
         pass
 else:
     print("[qemu exited]", file=sys.stderr)
-os.remove(vars_fd)
+if not a.vars_persist: os.remove(vars_fd)

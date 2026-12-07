@@ -11,4 +11,5 @@ public: bool feed(uint8_t b,Event& e) {
  e={int(p[1])-((p[0]&16)?256:0),-(int(p[2])-((p[0]&32)?256:0)),uint8_t(p[0]&7)};return true;
 }};
 bool init(); void receive(uint8_t); bool pending(); bool poll(Event&);
+void push(const Event& e);   // relative motion from another device (USB); dy > 0 = down
 }

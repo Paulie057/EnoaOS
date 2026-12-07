@@ -5,6 +5,7 @@
 #include "../mm/pmm.h"
 #include "../mm/vmm.h"
 #include "../sched/sched.h"
+#include "../sched/timer.h"
 
 namespace {
 constexpr unsigned count = 32, buffer_size = 2048;
@@ -20,6 +21,40 @@ volatile Rx* rx;
 volatile Tx* tx;
 unsigned next_rx, next_tx;
 bool fragmented;
+const char* name = "Intel PRO/1000";
+
+// Intel gigabit controllers that keep the 8254x legacy descriptor interface:
+// 8254x (VMs), 82574L, and the PCH LAN parts (I217/I218/I219) in most Intel
+// desktops and laptops since 2013.
+struct Model { uint16_t id; const char* name; bool pch; };
+const Model MODELS[] = {
+    {0x100e, "Intel PRO/1000 MT Desktop (82540EM)", false}, {0x100f, "Intel 82545EM", false},
+    {0x1004, "Intel 82543GC", false}, {0x100c, "Intel 82544GC", false}, {0x1015, "Intel 82540EM (LOM)", false},
+    {0x10d3, "Intel 82574L", false}, {0x10f6, "Intel 82574LA", false}, {0x150c, "Intel 82583V", false},
+    {0x153a, "Intel I217-LM", true}, {0x153b, "Intel I217-V", true},
+    {0x155a, "Intel I218-LM", true}, {0x1559, "Intel I218-V", true}, {0x15a0, "Intel I218-LM", true},
+    {0x15a1, "Intel I218-V", true}, {0x15a2, "Intel I218-LM", true}, {0x15a3, "Intel I218-V", true},
+    {0x156f, "Intel I219-LM", true}, {0x1570, "Intel I219-V", true}, {0x15b7, "Intel I219-LM", true},
+    {0x15b8, "Intel I219-V", true}, {0x15b9, "Intel I219-LM", true}, {0x15d6, "Intel I219-V", true},
+    {0x15d7, "Intel I219-LM", true}, {0x15d8, "Intel I219-V", true}, {0x15e3, "Intel I219-LM", true},
+    {0x15bb, "Intel I219-LM", true}, {0x15bc, "Intel I219-V", true}, {0x15bd, "Intel I219-LM", true},
+    {0x15be, "Intel I219-V", true}, {0x15df, "Intel I219-LM", true}, {0x15e0, "Intel I219-V", true},
+    {0x15e1, "Intel I219-LM", true}, {0x15e2, "Intel I219-V", true}, {0x0d4e, "Intel I219-LM", true},
+    {0x0d4f, "Intel I219-V", true}, {0x0d4c, "Intel I219-LM", true}, {0x0d4d, "Intel I219-V", true},
+    {0x0d53, "Intel I219-LM", true}, {0x0d55, "Intel I219-V", true}, {0x15fb, "Intel I219-LM", true},
+    {0x15fc, "Intel I219-V", true}, {0x15f9, "Intel I219-LM", true}, {0x15fa, "Intel I219-V", true},
+    {0x15f4, "Intel I219-LM", true}, {0x15f5, "Intel I219-V", true}, {0x1a1c, "Intel I219-LM", true},
+    {0x1a1d, "Intel I219-V", true}, {0x1a1e, "Intel I219-LM", true}, {0x1a1f, "Intel I219-V", true},
+    {0x0dc5, "Intel I219-LM", true}, {0x0dc6, "Intel I219-V", true}, {0x0dc7, "Intel I219-LM", true},
+    {0x0dc8, "Intel I219-V", true}, {0x550a, "Intel I219-LM", true}, {0x550b, "Intel I219-V", true},
+    {0x550c, "Intel I219-LM", true}, {0x550d, "Intel I219-V", true}, {0x57a0, "Intel I219-LM", true},
+    {0x57a1, "Intel I219-V", true},
+};
+
+void delay_ms(uint64_t ms) {                  // tick based: also valid before the scheduler runs
+    uint64_t end = timer::uptime_ms() + ms + 10;
+    while (timer::uptime_ms() < end) asm volatile("pause");
+}
 uint32_t read(Reg reg) { return regs[reg/4]; }
 void write(Reg reg,uint32_t value) { regs[reg/4]=value; }
 void barrier() { asm volatile("mfence" ::: "memory"); }
@@ -27,20 +62,33 @@ void barrier() { asm volatile("mfence" ::: "memory"); }
 
 bool e1000::init(uint8_t mac[6]) {
     const pci::Device* nic=nullptr;
-    for(int i=0;i<pci::count();++i) {
+    const Model* found=nullptr;
+    for(int i=0;i<pci::count() && !nic;++i) {
         const auto& d=pci::get(i);
-        if(d.vendor==0x8086 && d.device==0x100e && d.class_code==2) { nic=&d; break; }
+        if(d.vendor!=0x8086 || d.class_code!=2) continue;
+        for(const auto& m:MODELS) if(m.id==d.device) { nic=&d; found=&m; break; }
     }
     if(!nic || (pci::read32(*nic,0x10)&1)) return false;
+    name=found->name;
     auto bar=pci::bar_address(*nic,0);
     if(!bar) return false;
     pci::enable_bus_master(*nic);
-    regs=static_cast<volatile uint32_t*>(vmm::map_mmio(bar,0x6000));
+    regs=static_cast<volatile uint32_t*>(vmm::map_mmio(bar,0x20000));
     write(IMC,~0u); write(RCTL,0); write(TCTL,0);
+    delay_ms(10);
     write(CTRL,read(CTRL)|(1u<<26));
-    sched::sleep_ms(20);
+    delay_ms(found->pch?50:20);                 // PCH parts reload the NVM after a reset
+    for(int i=0;i<100 && (read(CTRL)&(1u<<26));i++) delay_ms(1);
     if(read(CTRL)&(1u<<26)) return false;
     write(IMC,~0u);
+    if(found->pch) {
+        // Keep the PHY powered and out of the ultra-low-power state the
+        // firmware may leave it in, and let it renegotiate the link.
+        constexpr Reg CTRL_EXT=Reg(0x18), FWSM=Reg(0x5b54);
+        (void)FWSM;
+        write(CTRL_EXT,read(CTRL_EXT)&~(1u<<20));            // PHYPDEN off
+        write(CTRL,(read(CTRL)|(1u<<6))&~((1u<<3)|(1u<<31)));// SLU, clear LRST and PHY_RST
+    }
     uint32_t low=read(RAL), high=read(RAH);
     if(!(high&(1u<<31)) || !(low|(high&0xffff))) return false;
     for(unsigned i=0;i<6;i++) mac[i]=uint8_t(i<4?low>>(8*i):high>>(8*(i-4)));
@@ -69,6 +117,8 @@ bool e1000::init(uint8_t mac[6]) {
 }
 
 bool e1000::link_up() { return regs && (read(STATUS)&2); }
+
+const char* e1000::model() { return name; }
 
 bool e1000::transmit(const uint8_t* frame,unsigned bytes) {
     auto& d=tx[next_tx];

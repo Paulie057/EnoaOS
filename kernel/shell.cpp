@@ -21,6 +21,7 @@
 #include "sys/system.h"
 #include "sys/updater.h"
 #include "sys/update_channel.h"
+#include "drivers/xhci.h"
 #include "drivers/keyboard.h"
 #include "lib/print.h"
 #include "lib/string.h"
@@ -847,7 +848,7 @@ void cmd_install(const char*) {
     if (!sys_info::live()) { err("  install funguje jen po spusteni z instalacniho ISO (pro aktualizaci: update)\n"); return; }
     installer::Target t[8];
     int n = installer::find_targets(t, 8);
-    if (!n) { err("  nenalezen zadny SATA disk - ve VirtualBoxu pridej pevny disk na radic SATA\n"); return; }
+    if (!n) { err("  nenalezen zadny SATA ani NVMe disk - ve VirtualBoxu pridej pevny disk na radic SATA\n"); return; }
     kset_color(color::ORANGE); kprintf("\n  Instalace EnoaOS %s\n\n", sys_info::version()); kreset_color();
     for (int i = 0; i < n; i++) {
         kprintf("  %d) %-8s %8lu MiB  %s", i + 1, t[i].disk->name, t[i].disk->sectors >> 11, t[i].disk->model);
@@ -871,6 +872,13 @@ void cmd_install(const char*) {
         read_line(in, sizeof(in));
         if (in[0] == 'a' || in[0] == 'A' || !in[0]) clean = false;
         else if (in[0] != 'c' && in[0] != 'C') { kprintf("  zruseno\n"); return; }
+    }
+    if (clean && tg.disk->logical_block > 512) {
+        kset_color(color::RED);
+        kprintf("  %s ma sektory %u B; instalace zatim umi jen disky s 512 B sektory (vetsina SSD je tak z vyroby)\n",
+                tg.disk->name, tg.disk->logical_block);
+        kreset_color();
+        return;
     }
     if (clean) {
         kset_color(color::RED);
@@ -981,6 +989,48 @@ void cmd_update(const char* arg) {
     kprintf("  pouziti: update [status | check [SOUBOR] | online | apply [--force] SOUBOR | rollback | policy off|notify|auto]\n");
 }
 
+// Write/verify/restore an unaligned range near the end of a disk: checks a
+// driver on real hardware without losing data.
+void cmd_disktest(const char* arg) {
+    if (!users::current()->admin) { err("  jen pro administratora\n"); return; }
+    BlockDevice* d = *arg ? block::find(arg) : nullptr;
+    if (!d) { kprintf("  pouziti: disktest DISK   (disky: disks)\n"); return; }
+    if (d->sectors < 4096) { err("  disk je prilis maly\n"); return; }
+    const uint32_t ranges[][2] = {{1, 1}, {3, 5}, {7, 9}, {8, 16}, {13, 300}};
+    auto* orig = (uint8_t*)kmalloc(300 * 512);
+    auto* buf = (uint8_t*)kmalloc(300 * 512);
+    uint64_t base = d->sectors - 2048;
+    bool ok = true;
+    for (auto& r : ranges) {
+        uint64_t lba = base + r[0]; uint32_t n = r[1];
+        if (!block::read(d, lba, n, orig)) { kprintf("  cteni LBA %lu+%u selhalo\n", lba, n); ok = false; break; }
+        for (uint32_t i = 0; i < n * 512; i++) buf[i] = (uint8_t)(i * 31 + lba + n);
+        bool w = block::write(d, lba, n, buf);
+        memset(buf, 0, n * 512);
+        bool rd = w && block::read(d, lba, n, buf);
+        bool same = rd;
+        for (uint32_t i = 0; same && i < n * 512; i++) same = buf[i] == (uint8_t)(i * 31 + lba + n);
+        bool restored = block::write(d, lba, n, orig);
+        kprintf("  LBA %lu +%-3u zapis %s, cteni %s, shoda %s, obnova %s\n", lba, n, w ? "ok" : "CHYBA", rd ? "ok" : "CHYBA",
+                same ? "ok" : "CHYBA", restored ? "ok" : "CHYBA");
+        ok = ok && w && rd && same && restored;
+    }
+    kfree(orig); kfree(buf);
+    kset_color(ok ? color::GREEN : color::RED);
+    kprintf("  %s: %s (sektor %u B)\n", d->name, ok ? "test disku prosel" : "test disku SELHAL", d->logical_block ? d->logical_block : 512);
+    kreset_color();
+}
+
+void cmd_usb(const char*) {
+    if (!xhci::controllers()) { kprintf("  zadny USB 3 (xHCI) radic nenalezen\n"); return; }
+    xhci::DeviceInfo list[16];
+    int n = xhci::devices(list, 16);
+    kprintf("  %d radic(u) xHCI, %d zarizeni\n", xhci::controllers(), n);
+    for (int i = 0; i < n; i++)
+        kprintf("  radic %u port %-2u  %04x:%04x  %-11s %-13s %u hlaseni\n", list[i].controller, list[i].port, list[i].vendor,
+                list[i].product, xhci::speed_name(list[i].speed), list[i].role, list[i].reports);
+}
+
 struct Cmd { const char* name; void (*fn)(const char*); const char* desc; };
 void cmd_keymap(const char* arg) {
     if (!*arg) {
@@ -1031,6 +1081,8 @@ const Cmd CMDS[] = {
     {"disks",    cmd_disks,    "disky, oddily, souborovy system"},
     {"lspci",    cmd_lspci,    "zarizeni na PCI"},
     {"run",      [](const char* a) { run_program(a, false); }, "spust program z /bin (Ctrl+C ukonci)"},
+    {"usb",      cmd_usb, "USB radice a pripojena zarizeni"},
+    {"disktest", cmd_disktest, "overi cteni/zapis disku (data obnovi)"},
     {"bg",       [](const char* a) { run_program(a, true); },  "spust program na pozadi"},
     {"ps",       cmd_ps,       "bezici thready a procesy"},
     {"kill",     cmd_kill,     "ukonci proces podle PID"},

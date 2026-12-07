@@ -19,6 +19,7 @@ namespace mouse {
 bool init(){IrqGuard g;uint8_t c;if(!cmd(0xA8)||!cmd(0x20)||!read(c))return false;
  if(!cmd(0x60)||!data((c|2)&~0x20)||!send(0xF6)||!send(0xF4))return false;
  idt::set_handler(44,irq);ioapic::route_isa_irq(12,44);return true;}
+void push(const Event& e){IrqGuard g;unsigned next=(head+1)%128;if(next==tail)tail=(tail+1)%128;queue[head]=e;head=next;keyboard::wake_readers();}
 void receive(uint8_t b){Event e;if(!decoder.feed(b,e))return;unsigned next=(head+1)%128;if(next==tail)tail=(tail+1)%128;queue[head]=e;head=next;keyboard::wake_readers();}
 bool pending(){return head!=tail;}
 bool poll(Event& e){IrqGuard g;if(head==tail)return false;e=queue[tail];tail=(tail+1)%128;return true;}

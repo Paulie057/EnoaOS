@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-EnoaSoft-Source-Available
 #include "network.h"
 #include "../drivers/nic.h"
+#include "../drivers/pci.h"
 #include "../arch/x86_64/cpu.h"
 #include "../lib/print.h"
 #include "../lib/string.h"
@@ -99,7 +100,19 @@ const char* network::status() {
 }
 void network::describe(char* out,unsigned capacity) {
     IrqGuard guard;
-    if(!ready) { ksnprintf(out,capacity,"Síťový adaptér nebyl nalezen. Podporované: AMD PCnet (výchozí ve VirtualBoxu) a Intel PRO/1000 MT Desktop."); return; }
+    if(!ready) {
+        // name the unsupported Ethernet / Wi-Fi chips so the user can report them
+        char found[96]=""; unsigned n=0;
+        for(int i=0;i<pci::count();i++) {
+            const auto& d=pci::get(i);
+            if(d.class_code!=2) continue;
+            n+=ksnprintf(found+n,sizeof(found)-n,"%s%04x:%04x",n?", ":"",d.vendor,d.device);
+            if(n>=sizeof(found)) break;
+        }
+        ksnprintf(out,capacity,"Síťový adaptér není podporován%s%s%s. Podporované: Intel PRO/1000, 82574L, I217/I218/I219, Realtek RTL8111/8168/8169, AMD PCnet. Wi-Fi zatím ne.",
+                  found[0]?" (PCI ":"",found[0]?found:"",found[0]?")":"");
+        return;
+    }
     char ip[16],gw[16],dns[16];
     ip4addr_ntoa_r(netif_ip4_addr(&iface),ip,sizeof(ip)); ip4addr_ntoa_r(netif_ip4_gw(&iface),gw,sizeof(gw));
     ip4addr_ntoa_r(ip_2_ip4(dns_getserver(0)),dns,sizeof(dns));

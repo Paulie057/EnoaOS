@@ -19,10 +19,8 @@ volatile int head, tail;
 keyboard::Keymap keymap;
 WaitQueue readers;
 
-void on_irq(InterruptFrame*) {
+void deliver(uint8_t byte) {
     uint32_t codepoints[2];
-    uint8_t status=cpu::inb(0x64);if(!(status&1))return;uint8_t byte=cpu::inb(0x60);
-    if(status&0x20){mouse::receive(byte);return;}
     unsigned n = keymap.feed(byte, codepoints);
     console::set_input_layout(keymap.layout()==keyboard::Layout::CZ);
     char text[8]; unsigned len = 0;
@@ -39,12 +37,19 @@ void on_irq(InterruptFrame*) {
     if (len) readers.wake_all();
 }
 
+void on_irq(InterruptFrame*) {
+    uint8_t status=cpu::inb(0x64);if(!(status&1))return;uint8_t byte=cpu::inb(0x60);
+    if(status&0x20){mouse::receive(byte);return;}
+    deliver(byte);
+}
+
 } // namespace
 
 namespace keyboard {
 
 void init() {
-    while (cpu::inb(0x64) & 1) cpu::inb(0x60);   // flush controller buffer
+    // flush the controller buffer; bounded because machines without an i8042 read 0xFF here
+    for (int i = 0; i < 64 && (cpu::inb(0x64) & 1); i++) cpu::inb(0x60);
     idt::set_handler(vector::KEYBOARD, on_irq);
     ioapic::route_isa_irq(1, vector::KEYBOARD);
 }
@@ -53,6 +58,8 @@ void set_layout(Layout value) { IrqGuard g; keymap.set_layout(value); console::s
 Layout layout() { return keymap.layout(); }
 
 bool has_key() { return head != tail; }
+
+void inject_scancode(uint8_t byte) { IrqGuard g; deliver(byte); }
 
 int getchar_interruptible(volatile bool* abort) {
     for(;;){

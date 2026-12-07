@@ -4,6 +4,37 @@ All notable changes to EnoaOS are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/) (pre-1.0: minor versions may change the ABI).
 
+## [0.7.3] - 2026-12-07
+
+Real PCs and laptops.
+
+### Added
+- xHCI (USB 3) host controller driver: BIOS handoff, command/event/transfer
+  rings, root-port enumeration and hot-plug, USB keyboards (HID boot
+  protocol, software key repeat, same layouts and shortcuts as PS/2) and USB
+  mice; `usb` command.
+- NVMe driver: admin and I/O queues, namespaces as `nvmeXnY`, 512 B and
+  4 KiB sectors (read-modify-write), cache flush; the installer targets NVMe.
+- Intel 82574L and I217/I218/I219 support in the Intel Ethernet driver;
+  new Realtek RTL8169/8168/8111/8101 driver. Unsupported network chips are
+  named by PCI ID in `net`.
+- Bootloader: native-resolution mode choice on real hardware (VMs keep
+  1280x800), optional `\EnoaOS\boot.cfg`, an "EnoaOS" firmware boot entry for
+  installed systems (not for USB drives).
+- `disktest DISK` to verify a disk driver without losing data.
+- `make test-usb` (no PS/2, USB keyboard and mouse, hot-plug) and `make
+  test-pc` (USB-stick boot, install onto NVMe next to a foreign FAT32 disk,
+  4 KiB NVMe, boot entry, reboot), both in CI; Intel 82574L in
+  `make test-network`. Hardware guide `docs/HARDWARE.md`.
+
+### Fixed
+- AHCI ports left untouched by fast-boot firmware are spun up (COMRESET), so
+  SATA disks are found when booting from a USB drive.
+- The root file system is the FAT32 volume that holds EnoaOS, not the first
+  FAT32 volume (Windows EFI partitions, data drives).
+- `reboot` and keyboard start-up no longer hang on PCs without a PS/2
+  controller; reset via the ACPI reset register, then port 0xCF9.
+
 ## [0.7.2] - 2026-12-07
 
 ### Added

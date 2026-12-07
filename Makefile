@@ -329,7 +329,15 @@ test-dock: $(FONT_INC)
 	$(CXX) -std=c++20 -O2 -I$(BUILD)/gen tests/dock_test.cpp kernel/drivers/console.cpp -o $(BUILD)/tests/dock_test
 	$(BUILD)/tests/dock_test
 
-.PHONY: test-web test-network test-online test-update-online test-sockets
+.PHONY: test-web test-network test-online test-update-online test-sockets test-usb test-pc
+# modern PC: no PS/2, USB keyboard, install from ISO to NVMe next to a foreign FAT32 disk
+test-pc: iso
+	scripts/pc-test.sh $(ISO) $(OVMF_CODE) $(OVMF_VARS)
+
+# USB keyboard + mouse on a machine without PS/2, hot-plug
+test-usb: $(IMG)
+	python3 scripts/usb-test.py $(IMG) $(OVMF_CODE) $(OVMF_VARS)
+
 # socket system calls: ping + fetch (HTTP/HTTPS) from user programs
 test-sockets: $(IMG)
 	python3 scripts/socket-test.py $(IMG) $(OVMF_CODE) $(OVMF_VARS)

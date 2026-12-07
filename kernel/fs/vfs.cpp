@@ -69,6 +69,10 @@ FileSystem* unmount(const char* path) {
 }
 
 bool mount_root(FileSystem* fs, const char* source) { return mount("/", fs, source); }
+FileSystem* unmount_root() {
+    for (auto& m : mounts) if (m.used && !strcmp(m.path, "/")) { m.used = false; return m.fs; }
+    return nullptr;
+}
 FileSystem* root_fs() { auto* m = root_mount(); return m ? m->fs : nullptr; }
 const char* root_source() { auto* m = root_mount(); return m ? m->source : ""; }
 

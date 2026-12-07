@@ -9,13 +9,14 @@
 #include "../lib/string.h"
 #include "../mm/pmm.h"
 #include "../mm/vmm.h"
+#include "../sched/timer.h"
 
 namespace {
 
 // ---- HBA registers ----
 enum : uint32_t { HBA_CAP = 0x00, HBA_GHC = 0x04, HBA_IS = 0x08, HBA_PI = 0x0C, HBA_CAP2 = 0x24, HBA_BOHC = 0x28 };
 enum : uint32_t { P_CLB = 0x00, P_CLBU = 0x04, P_FB = 0x08, P_FBU = 0x0C, P_IS = 0x10, P_IE = 0x14, P_CMD = 0x18,
-                  P_TFD = 0x20, P_SIG = 0x24, P_SSTS = 0x28, P_SERR = 0x30, P_CI = 0x38 };
+                  P_TFD = 0x20, P_SIG = 0x24, P_SSTS = 0x28, P_SCTL = 0x2C, P_SERR = 0x30, P_CI = 0x38 };
 enum : uint32_t { CMD_ST = 1 << 0, CMD_SUD = 1 << 1, CMD_POD = 1 << 2, CMD_FRE = 1 << 4, CMD_FR = 1 << 14, CMD_CR = 1 << 15 };
 constexpr uint32_t TFD_BSY = 0x80, TFD_DRQ = 0x08, TFD_ERR = 0x01;
 constexpr uint32_t IS_TFES = 1u << 30;
@@ -122,12 +123,20 @@ bool rw(BlockDevice* dev, uint64_t lba, uint32_t count, void* buf, bool write) {
 bool ahci_read(BlockDevice* d, uint64_t lba, uint32_t c, void* buf)        { return rw(d, lba, c, buf, false); }
 bool ahci_write(BlockDevice* d, uint64_t lba, uint32_t c, const void* buf) { return rw(d, lba, c, (void*)buf, true); }
 
+// Wait on the timer tick: runs during boot, before the scheduler.
+bool wait_until(volatile uint8_t* r, uint32_t off, uint32_t mask, uint32_t want, uint64_t ms) {
+    uint64_t end = timer::uptime_ms() + ms + 10;
+    while ((rd(r, off) & mask) != want) { if (timer::uptime_ms() > end) return false; cpu::pause(); }
+    return true;
+}
+
+bool link_up(volatile uint8_t* r) { uint32_t s = rd(r, P_SSTS); return (s & 0xF) == 3 && ((s >> 8) & 0xF) == 1; }
+
 void setup_port(int i) {
     auto* p = new Port{};
     p->regs = hba + 0x100 + i * 0x80;
     p->mem_phys = pmm::alloc_page();
-    p->bounce_phys = pmm::alloc_pages(BOUNCE_PAGES);
-    if (!p->mem_phys || !p->bounce_phys) { delete p; return; }
+    if (!p->mem_phys) { delete p; return; }
 
     stop(p);
     wr(p->regs, P_CLB, (uint32_t)p->mem_phys);
@@ -140,6 +149,24 @@ void setup_port(int i) {
     wr(p->regs, P_SERR, 0xFFFFFFFF);
     wr(p->regs, P_IS, 0xFFFFFFFF);
     wr(p->regs, P_IE, 0);
+
+    // Firmware with fast boot may leave ports untouched: spin up, and if the
+    // link does not come up, send a COMRESET (AHCI 1.3, 10.4.2).
+    wr(p->regs, P_CMD, rd(p->regs, P_CMD) | CMD_FRE | CMD_SUD | CMD_POD);
+    if (!wait_until(p->regs, P_SSTS, 0xF, 3, 20)) {
+        wr(p->regs, P_SCTL, (rd(p->regs, P_SCTL) & ~0xFu) | 1);
+        wait_until(p->regs, P_SSTS, 0, 1, 2);                    // hold COMRESET >= 1 ms
+        wr(p->regs, P_SCTL, rd(p->regs, P_SCTL) & ~0xFu);
+        wait_until(p->regs, P_SSTS, 0xF, 3, 200);
+    }
+    if (!link_up(p->regs)) { stop(p); pmm::free_page(p->mem_phys); delete p; return; }
+    wr(p->regs, P_SERR, 0xFFFFFFFF);
+    // the device signature arrives with its first D2H FIS, once BSY clears
+    if (!wait_until(p->regs, P_TFD, TFD_BSY | TFD_DRQ, 0, 3000) || rd(p->regs, P_SIG) != 0x00000101) {
+        stop(p); pmm::free_page(p->mem_phys); delete p; return;   // empty, ATAPI drive or not ready
+    }
+    p->bounce_phys = pmm::alloc_pages(BOUNCE_PAGES);
+    if (!p->bounce_phys) { stop(p); pmm::free_page(p->mem_phys); delete p; return; }
     start(p);
 
     // IDENTIFY DEVICE
@@ -178,11 +205,7 @@ int init() {
         uint32_t pi = rd(hba, HBA_PI);
         for (int i = 0; i < 32; i++) {
             if (!(pi & (1u << i))) continue;
-            volatile uint8_t* pr = hba + 0x100 + i * 0x80;
-            uint32_t ssts = rd(pr, P_SSTS);
-            if ((ssts & 0xF) != 3 || ((ssts >> 8) & 0xF) != 1) continue;   // device present + active
-            if (rd(pr, P_SIG) != 0x00000101) continue;                     // SATA disk (not ATAPI)
-            setup_port(i);
+            setup_port(i);                                             // spins up, checks for a SATA disk
         }
     }
     return disk_count;
