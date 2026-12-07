@@ -54,6 +54,7 @@ enum OpenFlags : uint32_t {
     O_CREATE = 4,
     O_TRUNC  = 8,
     O_APPEND = 16,
+    O_EXCL = 32, // O_CREATE: refuse an existing destination
 };
 
 struct File {

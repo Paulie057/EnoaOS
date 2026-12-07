@@ -29,6 +29,11 @@ utf8::Decoder text_decoder;
 bool      desktop = false, visible = true;
 console::Overlay active_overlay = console::Overlay::None;
 unsigned selection;
+int files_x=16,files_y=48;unsigned drag=0;int grab_x,grab_y;
+unsigned files_width(){return fb_w>=800?fb_w-160:fb_w-32;}
+unsigned files_height(){return fb_h>=500?fb_h-180:fb_h-104;}
+char file_input[64];bool file_editing;
+
 console::FileRow file_rows[128];unsigned file_count,file_selected,file_offset;
 char file_path[256],file_preview[2048],file_message[96];
 bool pointer_on=false,pointer_drawn=false,input_cz=true;int mx,my,oldx,oldy;uint8_t buttons;
@@ -264,7 +269,7 @@ void paint_terminal() {
     console::fill_rect(win_x + 1, win_y + 1, win_w - 2, TITLE_H - 1, 0x20324A);
     text(win_x + 12, win_y + 8, "Enoa Terminal", 0xE6EDF7, 0x20324A);
     if (win_w >= 560)
-        text(win_x + win_w - 232, win_y + 8, "Ctrl+D: plocha", 0x9EB3CF, 0x20324A);
+        text(win_x + win_w - 68, win_y + 8, "_    x", 0x9EB3CF, 0x20324A);
     redraw_rows(1, nrows);
 }
 
@@ -304,21 +309,28 @@ void paint_settings() {
 }
 
 void paint_files(){
- unsigned x=16,y=48,w=fb_w-32,h=fb_h-104;
+ unsigned x=files_x,y=files_y,w=files_width(),h=files_height();
+ unsigned side=w>=640?152:0;
  shadow(x,y,w,h);round_rect(x,y,w,h,12,TERM_BG);
  console::fill_rect(x,y,w,32,0x20324A);text(x+16,y+8,"Enoa Soubory",0xFFFFFF,0x20324A);
- text(x+w-24,y+8,"x",0xFFFFFF,0x20324A);
+ text(x+w-64,y+8,"_    x",0xFFFFFF,0x20324A);
  text(x+16,y+46,"< Nahoru",0x8ABFFF,TERM_BG);text(x+120,y+46,"Obnovit",0x8ABFFF,TERM_BG);
+ if(w>=600){text(x+224,y+46,"+ Slozka",0x8ABFFF,TERM_BG);text(x+328,y+46,"Kopirovat",0x8ABFFF,TERM_BG);text(x+440,y+46,"Vlozit",0x8ABFFF,TERM_BG);}
  console::fill_rect(x+12,y+72,w-24,28,0x19263B);
  char path[256];unsigned limit=(w-48)/8;if(limit>255)limit=255;unsigned k=0;for(;file_path[k]&&k<limit;k++)path[k]=file_path[k];path[k]=0;text(x+24,y+78,path,0xFFFFFF,0x19263B);
+ if(side){text(x+24,y+120,"PROSTOR",0x758FAF,TERM_BG);text(x+24,y+156,"Domov",0xBBD8FF,TERM_BG);text(x+24,y+192,"Pocitac",0xBBD8FF,TERM_BG);console::fill_rect(x+side,y+110,1,h-150,0x243650);}
  unsigned page=(h-150)/28;if(!page)page=1;
- if(file_preview[0]){unsigned row=0,col=0;for(const char* p=file_preview;*p&&row<(h-148)/18;p++){if(*p=='\n'){row++;col=0;continue;}if(*p=='\r')continue;char c[2]={*p,0};text(x+24+col*8,y+112+row*18,c,0xD6E4FA,TERM_BG);if(++col>=(w-48)/8){row++;col=0;}}}
+ if(file_editing){text(x+24,y+116,"Nazev slozky / Enter ulozit / Esc zrusit",0x8FA6C4,TERM_BG);round_rect(x+20,y+148,w-40,36,6,0x263751);text(x+32,y+158,file_input,0xFFFFFF,0x263751);}
+ else if(file_preview[0]){unsigned row=0,col=0;for(const char* p=file_preview;*p&&row<(h-148)/18;p++){if(*p=='\n'){row++;col=0;continue;}if(*p=='\r')continue;char c[2]={*p,0};text(x+24+col*8,y+112+row*18,c,0xD6E4FA,TERM_BG);if(++col>=(w-48)/8){row++;col=0;}}}
  else for(unsigned i=0;i<page&&file_offset+i<file_count;i++){
  unsigned n=file_offset+i,yy=y+108+i*28;uint32_t bg=n==file_selected?0x294D70:TERM_BG;
- round_rect(x+12,yy,w-24,27,5,bg);console::fill_rect(x+24,yy+7,18,14,file_rows[n].dir?0xF1BC62:0x8ABFFF);
- char name[128];unsigned cap=(w-96)/8;if(cap>127)cap=127;unsigned j=0;for(;file_rows[n].name[j]&&j<cap;j++)name[j]=file_rows[n].name[j];name[j]=0;text(x+56,yy+6,name,0xE2ECFA,bg);
+ round_rect(x+side+12,yy,w-side-24,27,5,bg);
+ if(file_rows[n].dir){round_rect(x+side+24,yy+5,10,7,2,0xD39B42);round_rect(x+side+24,yy+9,22,14,3,0xF1BC62);console::fill_rect(x+side+27,yy+12,16,1,0xFFE0A0);}
+ else {round_rect(x+side+27,yy+3,15,21,2,0x8ABFFF);for(unsigned line=0;line<3;line++)console::fill_rect(x+side+30,yy+8+line*4,9,1,0x375783);}
+ char name[128];unsigned cap=(w-side-96)/8;if(cap>127)cap=127;unsigned j=0;for(;file_rows[n].name[j]&&j<cap;j++)name[j]=file_rows[n].name[j];name[j]=0;text(x+side+56,yy+6,name,0xE2ECFA,bg);
  }
- text(x+16,y+h-24,file_message,0x8FA6C4,TERM_BG);
+ char status[96];unsigned cap=(w-32)/8;if(cap>95)cap=95;unsigned n=0;for(;file_message[n]&&n<cap;n++)status[n]=file_message[n];status[n]=0;
+ text(x+16,y+h-24,status,0x8FA6C4,TERM_BG);
 }
 
 void paint_auth() {
@@ -399,7 +411,7 @@ void paint_desktop() {
     text(24, py + 12, "Start", 0xFFFFFF, 0x294D70);
     text(120, py + 12, visible ? "[ Terminal ]" : "  Terminal  ", 0x7CCBFF, 0x0B1019);
     if (fb_w >= 800)
-        text(288, py + 12, "Win / F1 Start  |  F2 Nastaveni  |  Ctrl+T terminal", 0x8FA6C4, 0x0B1019);
+        text(400, py + 12, "F2 Nastaveni", 0x8FA6C4, 0x0B1019);
     text(240,fb_h-28,"Soubory [F3]",0x8ABFFF,0x0B1019);
     paint_status();
 }
@@ -413,6 +425,7 @@ void init(const enoa::Framebuffer& f) {
     rgbx = f.format == enoa::FB_RGBX;
     backdrop_scale_x = (1024u << 10) / (fb_w ? fb_w : 1);
     backdrop_scale_y = (768u << 10) / (fb_h ? fb_h : 1);
+    files_x=fb_w>=800?80:16;files_y=48;drag=0;pointer_drawn=false;pointer_on=false;
     desktop = false; visible = true;
     active_overlay = Overlay::None;
     layout();
@@ -579,22 +592,34 @@ void putc(char byte) {
 void set_input_layout(bool cz){if(input_cz==cz)return;input_cz=cz;if(ready&&active_overlay==Overlay::Login){hide_pointer();paint_auth();draw_pointer();}}
 void pointer_enable(){pointer_on=true;mx=fb_w/2;my=fb_h/2;draw_pointer();}
 unsigned picked_file(){return file_selected;}
-void show_files(const char* path,const FileRow* rows,unsigned count,unsigned selected,const char* preview,const char* message){
+void show_files(const char* path,const FileRow* rows,unsigned count,unsigned selected,const char* preview,const char* message,const char* input){
  auto copy=[](char* d,const char* src,unsigned cap){unsigned i=0;for(;src[i]&&i+1<cap;i++)d[i]=src[i];d[i]=0;};
+ file_editing=input!=nullptr;copy(file_input,input?input:"",sizeof(file_input));
  copy(file_path,path,sizeof(file_path));copy(file_preview,preview,sizeof(file_preview));copy(file_message,message,sizeof(file_message));
  file_count=count>128?128:count;for(unsigned i=0;i<file_count;i++)file_rows[i]=rows[i];file_selected=selected;
- unsigned page=(fb_h-254)/28;if(!page)page=1;file_offset=(selected/page)*page;active_overlay=Overlay::Files;repaint();}
+ unsigned page=(files_height()-150)/28;if(!page)page=1;file_offset=(selected/page)*page;active_overlay=Overlay::Files;repaint();}
 int pointer_event(int dx,int dy,uint8_t b){
  if(!desktop||!pointer_on)return 0;hide_pointer();mx+=dx;my+=dy;if(mx<0)mx=0;if(my<0)my=0;if(mx>=int(fb_w))mx=fb_w-1;if(my>=int(fb_h))my=fb_h-1;
  bool click=(b&1)&&!(buttons&1);buttons=b;int key=0;
+ if(!(b&1))drag=0;
+ if(drag){int w=drag==1?win_w:files_width(),h=drag==1?win_h:files_height();int x=mx-grab_x,y=my-grab_y;
+ if(x<0)x=0;if(y<32)y=32;if(x+w>int(fb_w))x=fb_w-w;if(y+h>int(fb_h)-40)y=fb_h-40-h;
+ if(drag==1){win_x=x;win_y=y;view_x=win_x+8;view_y=win_y+TITLE_H+8-CH;}else{files_x=x;files_y=y;}repaint();return 0;}
+
  if(click&&active_overlay!=Overlay::Login&&active_overlay!=Overlay::Update){
  if(my>=int(fb_h)-40){if(mx<108)key=31;else if(mx<232)key=20;else key=28;}
  else if(active_overlay==Overlay::Files){
- if(my<80&&mx>int(fb_w)-64){show_terminal(false);}
- else if(my>=84&&my<116)key=mx<120?'\b':18;
- else if(my>=156&&my<int(fb_h)-90&&!file_preview[0]){unsigned row=(my-156)/28+file_offset;if(row<file_count){if(row==file_selected)key='\n';else {file_selected=row;key=25;}}}
+ int x=files_x,y=files_y,w=files_width(),h=files_height();
+ if(mx>=x&&mx<x+w&&my>=y&&my<y+h){
+ if(my<y+32){if(mx>x+w-80)show_terminal(false);else{drag=2;grab_x=mx-x;grab_y=my-y;}}
+ else if(my>=y+36&&my<y+68){int xx=mx-x;if(xx<112)key='\b';else if(xx<216)key=18;else if(w>=600){if(xx<320)key=15;else if(xx<432)key=3;else if(xx<528)key=22;}}
+ else if(w>=640&&mx<x+152&&my>=y+144&&my<y+216)key=my<y+180?23:24;
+ else if(my>=y+108&&my<y+h-42&&!file_preview[0]&&!file_editing){unsigned row=(my-y-108)/28+file_offset;if(row<file_count){if(row==file_selected)key='\n';else{file_selected=row;key=25;}}}
+ }
  }else if(active_overlay==Overlay::Start){unsigned yy=fb_h-40-204;if(mx<396&&my>=int(yy+46)&&my<int(yy+166)){selection=(my-yy-46)/30;key='\n';}}
  else if(active_overlay==Overlay::Settings){unsigned x=(fb_w-(fb_w>=800?640:fb_w-32))/2,y=fb_h>=320?44:36;if(mx>=int(x)&&mx<int(fb_w-x)){if(my>=int(y+72)&&my<int(y+100)){selection=0;key='\n';}if(my>=int(y+136)&&my<int(y+164)){selection=1;key='\n';}}}
+ else if(active_overlay==Overlay::None&&visible&&my>=int(win_y)&&my<int(win_y+32)&&mx>=int(win_x)&&mx<int(win_x+win_w)){
+ if(mx>int(win_x+win_w)-80)show_terminal(false);else{drag=1;grab_x=mx-win_x;grab_y=my-win_y;}}
  }draw_pointer();return key;
 }
 

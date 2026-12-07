@@ -147,3 +147,10 @@ All notable changes to EnoaOS are documented here. The format follows
 - PS/2 mouse with IRQ12, bounded event queue, software cursor and panel clicks.
 - Enoa Soubory: real directory navigation, keyboard selection, bounded text preview.
 - Visible login keyboard layout and mouse decoder tests.
+
+## 0.6.3
+
+- Draggable retained terminal and file windows.
+- Explorer toolbar, folder/document icons, sidebar and clipped status text.
+- Inline folder creation and streaming file copy with exclusive destination creation.
+- Host tests for window dragging and refusing existing copy destinations.

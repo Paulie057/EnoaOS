@@ -66,3 +66,15 @@ read at most 2047 bytes and never execute or modify the file.
 This increment does not yet include window dragging, resizing, file creation,
 copy/paste, deletion, scroll wheel, or USB HID. Existing terminal output is retained.
 The login now displays the active CZ/US layout.
+
+## 0.6.3
+
+Terminal and file windows can be dragged by the title bar; `_` and `x` hide
+the retained window. Explorer has folder/file icons, a navigation sidebar
+on wide displays, selection highlighting and clipped status text.
+
+Use `+ Slozka` or Ctrl+O to create an ASCII-named folder (Enter saves, Esc cancels).
+Ctrl+C copies the selected regular file path; Ctrl+V streams a copy into the
+current directory. Directory copying is not supported. Existing targets are
+refused with O_EXCL. An I/O error may leave a partial new copy, clearly reported.
+The preview renderer accepts an optional `files` argument for visual checks.

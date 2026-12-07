@@ -147,7 +147,9 @@ File* open(const char* path, uint32_t flags, int* error) {
     if (!m) return fail(E_NOENT);
     if ((flags & (O_WRITE | O_CREATE | O_TRUNC | O_APPEND)) && !m->fs->writable()) return fail(E_ROFS);
     Inode n;
-    if (!lookup(path, n)) {
+    bool exists=lookup(path,n);
+    if(exists && (flags & O_CREATE) && (flags & O_EXCL))return fail(E_EXIST);
+    if (!exists) {
         if (!(flags & O_CREATE)) return fail(E_NOENT);
         char parent[PATH_MAX], name[128];
         Inode dir;

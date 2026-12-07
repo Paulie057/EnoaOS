@@ -243,3 +243,10 @@ test-mouse:
 	@mkdir -p $(BUILD)/tests
 	$(CXX) -std=c++20 -O2 tests/mouse_test.cpp -o $(BUILD)/tests/mouse_test
 	$(BUILD)/tests/mouse_test
+
+test-windows: $(FONT_INC)
+	@mkdir -p $(BUILD)/tests
+	$(CXX) -std=c++20 -O2 -I$(BUILD)/gen tests/window_test.cpp kernel/drivers/console.cpp -o $(BUILD)/tests/window_test
+	$(BUILD)/tests/window_test
+	$(CXX) -std=c++20 -O2 tests/exclusive_test.cpp kernel/fs/vfs.cpp -o $(BUILD)/tests/exclusive_test
+	$(BUILD)/tests/exclusive_test

@@ -68,17 +68,41 @@ void settings_window(const char* wallpaper_note = nullptr, bool saved = true) {
 
 console::FileRow browse_rows[128]; unsigned browse_count,browse_selected;
 char browse_path[256]="/",browse_preview[2048],browse_message[96]="Enter otevrit | Backspace nahoru | Ctrl+R obnovit";
+bool browse_editing=false;char browse_entry[64],browse_clipboard[256];
 bool browse_collect(const vfs::DirEntry& e,void*){
  if(!strcmp(e.name,".")||!strcmp(e.name,".."))return true;
  if(browse_count==128)return false;auto& row=browse_rows[browse_count++];
  memcpy(row.name,e.name,sizeof(row.name));row.name[127]=0;row.dir=e.dir;return true;
 }
-void browse_paint(){IrqGuard g;console::show_files(browse_path,browse_rows,browse_count,browse_selected,browse_preview,browse_message);}
-void browse_refresh(){browse_count=0;browse_selected=0;browse_preview[0]=0;
+void browse_paint(){IrqGuard g;console::show_files(browse_path,browse_rows,browse_count,browse_selected,browse_preview,browse_message,browse_editing?browse_entry:nullptr);}
+void browse_refresh(){browse_editing=false;ksnprintf(browse_message,sizeof(browse_message),"Ctrl+O slozka | Ctrl+C kopie | Ctrl+V vlozit");browse_count=0;browse_selected=0;browse_preview[0]=0;
  if(!vfs::list(browse_path,browse_collect,nullptr)&&browse_count<128)memcpy(browse_message,"Slozku nelze precist",21);
  browse_paint();}
 void cmd_files(const char*){const auto* u=users::current();const char* path=u?u->home:"/";memcpy(browse_path,path,strlen(path)+1);browse_refresh();}
 bool browse_key(uint8_t c){
+ if(browse_editing){unsigned n=strlen(browse_entry);
+ if(c==27){browse_editing=false;browse_paint();return true;}
+ if(c=='\b'){if(n)browse_entry[n-1]=0;browse_paint();return true;}
+ if(c=='\n'){char path[256];int e=vfs::E_INVAL;if(n&&strcmp(browse_entry,".")&&strcmp(browse_entry,"..")&&vfs::normalize(browse_path,browse_entry,path,sizeof(path)))e=vfs::mkdir(path);
+ if(!e)browse_refresh();else{ksnprintf(browse_message,sizeof(browse_message),"Slozka: %s",vfs::strerror(e));browse_paint();}return true;}
+ if(c>=32&&c<127&&c!='/'&&c!='\\'&&c!=':'&&c!='*'&&c!='?'&&c!='"'&&c!='<'&&c!='>'&&c!='|'&&n+1<sizeof(browse_entry)){browse_entry[n]=c;browse_entry[n+1]=0;browse_paint();}return true;
+ }
+ if(c==23){cmd_files("");return true;}
+ if(c==24){memcpy(browse_path,"/",2);browse_refresh();return true;}
+ if(c==15){browse_editing=true;browse_entry[0]=0;browse_paint();return true;}
+ if(c==3){if(browse_selected<browse_count&&!browse_rows[browse_selected].dir&&vfs::normalize(browse_path,browse_rows[browse_selected].name,browse_clipboard,sizeof(browse_clipboard)))ksnprintf(browse_message,sizeof(browse_message),"Soubor pripraven ke kopirovani.");else browse_clipboard[0]=0;browse_paint();return true;}
+ if(c==22){
+ if(!browse_clipboard[0])return true;
+ const char* name=browse_clipboard;for(const char* p=name;*p;p++)if(*p=='/')name=p+1;
+ char target[256];vfs::Inode exists;
+ if(!vfs::normalize(browse_path,name,target,sizeof(target)))return true;
+ if(vfs::lookup(target,exists)){ksnprintf(browse_message,sizeof(browse_message),"Cil existuje. Nebyl prepsan.");browse_paint();return true;}
+ auto* src=vfs::open(browse_clipboard);if(!src)return true;
+ int error=0;auto* dst=vfs::open(target,vfs::O_WRITE|vfs::O_CREATE|vfs::O_EXCL,&error);
+ if(dst){char bytes[4096];int64_t n;while((n=vfs::read(src,bytes,sizeof(bytes)))>0){if(vfs::write(dst,bytes,n)!=n){error=vfs::E_IO;break;}}if(n<0)error=vfs::E_IO;vfs::close(dst);}
+ vfs::close(src);browse_refresh();ksnprintf(browse_message,sizeof(browse_message),error?"Kopie selhala: cil muze byt neuplny.":"Soubor zkopirovan.");browse_paint();return true;
+ }
+
  if(c==27){IrqGuard g;console::show_terminal(false);return true;}
  if(c==25){browse_selected=console::picked_file();browse_paint();return true;}
  if(c==18){browse_refresh();return true;}
