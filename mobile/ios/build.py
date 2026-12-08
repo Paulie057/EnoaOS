@@ -45,7 +45,7 @@ with tempfile.TemporaryDirectory() as tmp:
                 UILaunchScreen={})
     (app/"Info.plist").write_bytes(plistlib.dumps(info))
     subprocess.run(["xcrun","--sdk","iphoneos","clang","-arch","arm64","-miphoneos-version-min=15.0",
-                    "-fobjc-arc","-framework","UIKit","-framework","WebKit","-framework","Foundation",
+                    "-fobjc-arc","-framework","UIKit","-framework","WebKit","-framework","Foundation","-framework","CoreGraphics",
                     str(Path(__file__).with_name("main.m")),"-o",str(app/"Studio")],check=True)
     subprocess.run(["xcrun","lipo","-verify_arch","arm64",str(app/"Studio")],check=True)
     args.ipa.parent.mkdir(parents=True,exist_ok=True)
