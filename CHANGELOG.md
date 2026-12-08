@@ -6,6 +6,15 @@ All notable changes to EnoaOS are documented here. The format follows
 
 ## [Unreleased]
 
+### Security
+- EnoaBoot validates `kernel.elf` before allocating or copying: header,
+  program header table and every loaded segment inside the file, no
+  overflow, `p_filesz <= p_memsz`, higher-half and non-overlapping segments,
+  entry point in an executable segment, at most 256 MiB. A damaged kernel
+  stops with a readable message instead of being started. `make test-boot-elf`.
+- The loader sizes its memory-map buffer from the firmware map (it used to
+  drop entries beyond 8 pages silently) and mirrors its output to COM1.
+
 ### Added
 - Local project preview (from the `studio/local-preview` branch): loopback
   listeners (`NET_LISTEN` 27, `NET_ACCEPT` 28), project domains in

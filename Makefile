@@ -134,7 +134,7 @@ $(BUILD)/kernel/net/ping.o: KERNEL_CXXFLAGS += $(LWIP_INCLUDES)
 $(BUILD)/kernel/net/tls.o: $(BEARSSL_STAMP)
 $(BUILD)/kernel/net/tls.o: KERNEL_CXXFLAGS += $(BEARSSL_INCLUDES)
 
-$(BOOT_EFI): $(BOOT_SRC) boot/efi.h common/bootinfo.h
+$(BOOT_EFI): $(BOOT_SRC) boot/efi.h boot/elf_check.h common/bootinfo.h
 	@mkdir -p $(dir $@)
 	$(CXX) $(BOOT_CXXFLAGS) -c $(BOOT_SRC) -o $(BUILD)/boot.obj
 	$(LLDLINK) /subsystem:efi_application /entry:efi_main /nodefaultlib /out:$@ $(BUILD)/boot.obj
@@ -344,6 +344,14 @@ test-keymap:
 	$(BUILD)/tests/keymap_test
 
 # license tool round trip with the development key
+# EnoaBoot's kernel ELF validation: host cases, then damaged kernels in QEMU
+.PHONY: test-boot-elf
+test-boot-elf: $(IMG) tests/elf_check_test.cpp boot/elf_check.h
+	@mkdir -p $(BUILD)/tests
+	clang++ -std=c++20 -O1 -Wall -Wextra -o $(BUILD)/tests/elf_check_test tests/elf_check_test.cpp
+	$(BUILD)/tests/elf_check_test $(KERNEL_ELF)
+	python3 scripts/elf-boot-test.py $(IMG) $(OVMF_CODE) $(OVMF_VARS)
+
 test-license:
 	scripts/license-test.sh
 
