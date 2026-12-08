@@ -1,0 +1,32 @@
+# SPDX-License-Identifier: LicenseRef-EnoaSoft-Source-Available
+name: Enoa Studio iPhone build
+on:
+  pull_request:
+    paths: ['mobile/ios/**', '.github/workflows/iphone.yml']
+  workflow_dispatch:
+    inputs:
+      project:
+        description: Saved Studio project directory in this checkout
+        required: true
+        default: mobile/ios/example
+permissions:
+  contents: read
+jobs:
+  package:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Compile device app and pack saved project
+        env:
+          PROJECT: ${{ inputs.project || 'mobile/ios/example' }}
+        run: |
+          python3 -c 'import os,pathlib; p=pathlib.Path(os.environ["PROJECT"]).resolve(); assert pathlib.Path.cwd() in p.parents and all(not n.startswith(".") for n in p.relative_to(pathlib.Path.cwd()).parts)'
+          python3 mobile/ios/build.py "$PROJECT" build/EnoaStudio.ipa
+          unzip -t build/EnoaStudio.ipa
+      - uses: actions/upload-artifact@v4
+        with:
+          name: EnoaStudio-iPhone
+          path: build/EnoaStudio.ipa
+          retention-days: 45
