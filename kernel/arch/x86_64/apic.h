@@ -6,6 +6,7 @@
 namespace vector {
 constexpr uint8_t TIMER    = 32;
 constexpr uint8_t KEYBOARD = 33;
+constexpr uint8_t RESCHEDULE = 0xF0;   // IPI: wake an idle CPU, there is work in the run queue
 constexpr uint8_t SPURIOUS = 0xFF;
 }
 
@@ -21,6 +22,7 @@ void     start_timer_ap(uint32_t hz, uint8_t vector); // reuses the bootstrap ca
 void     send_init(uint32_t apic_id);
 void     send_startup(uint32_t apic_id, uint8_t page);  // SIPI: start at page * 4 KiB in real mode
 bool     ipi_pending();
+void     send_ipi(uint32_t apic_id, uint8_t vector);    // fixed delivery, does not wait
 }
 
 // IOAPIC: routes external interrupts (GSIs) to LAPIC vectors.

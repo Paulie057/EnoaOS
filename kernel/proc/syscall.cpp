@@ -228,6 +228,20 @@ int64_t sys_wait(uint64_t pid) {
 
 static void dispatch_locked(SyscallFrame* f);
 
+// File system calls run without the big kernel lock: the VFS, file systems,
+// block drivers, heap and clock have their own locks. Console output, the
+// keyboard, sockets, processes and devices still need it.
+static bool file_call(const SyscallFrame* f) {
+    switch (f->rax) {
+    case sys::OPEN: case sys::STAT: case sys::READDIR: case sys::MKDIR: case sys::UNLINK:
+        return true;
+    case sys::READ: case sys::WRITE: case sys::CLOSE:
+        return f->rdi >= (uint64_t)FD_BASE && f->rdi < (uint64_t)sys::SOCKET_FD_BASE;
+    default:
+        return false;
+    }
+}
+
 // Cheap calls touch only the scheduler (own spinlock) or the calling thread:
 // they run on every CPU at once. Everything else takes the big kernel lock.
 extern "C" void syscall_dispatch(SyscallFrame* f) {
@@ -240,6 +254,11 @@ extern "C" void syscall_dispatch(SyscallFrame* f) {
     case sys::GETPID:    r = me->pid; break;
     case sys::UPTIME_MS: r = (int64_t)timer::uptime_ms(); break;
     default:
+        if (file_call(f)) {
+            dispatch_locked(f);                   // name kept: the body is shared with locked calls
+            if (me && me->kill_requested) { bkl::enter(); process::exit_current(-130); }
+            return;
+        }
         bkl::enter();
         dispatch_locked(f);
         bkl::leave();

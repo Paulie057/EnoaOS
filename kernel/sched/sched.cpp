@@ -14,6 +14,7 @@
 // back when it runs again.
 #include "sched.h"
 #include "timer.h"
+#include "../arch/x86_64/apic.h"
 #include "../arch/x86_64/cpu.h"
 #include "../arch/x86_64/fpu.h"
 #include "../arch/x86_64/gdt.h"
@@ -77,9 +78,31 @@ Thread* dequeue() {
     return nullptr;
 }
 
+// A CPU sitting in its idle loop would only notice new work at its next
+// tick (10 ms): kick one with an IPI instead.
+void wake_idle_cpu() {
+    if (cpu_count < 2) return;
+    Cpu* self = this_cpu();
+    for (int i = 0; i < cpu_count; i++) {
+        Cpu* c = &cpus[i];
+        if (c == self || !c->online || c->cur != c->idle) continue;
+        if (c->wake_sent) return;                     // one is already on its way
+        c->wake_sent = true;
+        lapic::send_ipi(c->apic_id, vector::RESCHEDULE);
+        return;
+    }
+}
+
 void make_ready(Thread* t) {                       // rq_lock held
     t->state = ThreadState::Ready;
-    if (!is_idle(t)) enqueue(t);
+    if (!is_idle(t)) { enqueue(t); wake_idle_cpu(); }
+}
+
+void on_reschedule(InterruptFrame*) {
+    Cpu* c = this_cpu();
+    c->wake_sent = false;
+    c->wakeups++;
+    c->need_resched = true;                       // preempt_point() picks the new work
 }
 
 // Runs in the thread that was just switched in (its big lock, if any, was
@@ -193,6 +216,16 @@ void WaitQueue::wait() {
     if (f & 0x200) asm volatile("sti" ::: "memory");
 }
 
+void WaitQueue::wait_unlocking(SpinLock& held) {
+    rq_lock.lock();                               // wakers need rq_lock: no wake-up is lost
+    held.unlock();
+    Thread* t = me();
+    t->state = ThreadState::Blocked;
+    t->next = head;
+    head = t;
+    schedule_locked();
+}
+
 void WaitQueue::wake_all() {
     SpinGuard g(rq_lock);
     while (Thread* t = head) {
@@ -231,6 +264,7 @@ void init() {
     c->idle->holds_bkl = false;
     c->idle->state = ThreadState::Ready;
     publish(c->idle, false);
+    idt::set_handler(vector::RESCHEDULE, on_reschedule);
     started = true;
 }
 

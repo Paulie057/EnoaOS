@@ -23,6 +23,7 @@
 #include "../fs/exfat.h"
 #include "../fs/fat32.h"
 #include "../fs/vfs.h"
+#include "../lib/bkl.h"
 #include "../lib/mutex.h"
 #include "../lib/print.h"
 #include "../lib/string.h"
@@ -466,7 +467,19 @@ bool disk_io(Disk& k, bool write, uint64_t lba, uint32_t blocks) {     // on the
     return false;
 }
 
+bool disk_rw_locked(BlockDevice* dev, uint64_t lba, uint32_t count, void* buf, bool write);
+
 bool disk_rw(BlockDevice* dev, uint64_t lba, uint32_t count, void* buf, bool write) {
+    // Draining the event ring may deliver keyboard reports, which share state
+    // with the PS/2 keyboard under the big kernel lock: USB disk I/O takes it.
+    bool took = !bkl::held();
+    if (took) bkl::enter();
+    bool ok = disk_rw_locked(dev, lba, count, buf, write);
+    if (took) bkl::leave();
+    return ok;
+}
+
+bool disk_rw_locked(BlockDevice* dev, uint64_t lba, uint32_t count, void* buf, bool write) {
     Disk& k = *(Disk*)dev->driver;
     if (k.removed || !k.usb) return false;
     Controller& c = *k.usb->hc;

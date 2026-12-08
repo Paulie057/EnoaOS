@@ -6,17 +6,25 @@
 // Spinlock for short sections shared between CPUs. Always taken with
 // interrupts disabled (lock_irqsave), so an interrupt on the same CPU can
 // never spin on a lock its own CPU holds.
+// Host unit tests (ENOA_HOST_TEST) link kernel sources into a Linux program,
+// where cli/sti would fault: there the interrupt flag is left alone.
 class SpinLock {
 public:
     uint64_t lock_irqsave() {
-        uint64_t flags;
+        uint64_t flags = 0;
+#ifndef ENOA_HOST_TEST
         asm volatile("pushfq; pop %0; cli" : "=r"(flags) :: "memory");
+#endif
         lock();
         return flags;
     }
     void unlock_irqrestore(uint64_t flags) {
         unlock();
+#ifndef ENOA_HOST_TEST
         if (flags & 0x200) asm volatile("sti" ::: "memory");
+#else
+        (void)flags;
+#endif
     }
     void lock() {                                   // interrupts already disabled
         while (__atomic_exchange_n(&locked_, 1u, __ATOMIC_ACQUIRE))

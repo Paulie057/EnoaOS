@@ -3,20 +3,29 @@
 #include "vfs.h"
 #include "../lib/string.h"
 #include "../mm/heap.h"
+#include "../lib/spinlock.h"
+#include "../sched/sched.h"
 
 namespace {
 
-struct Mount { char path[64]; vfs::FileSystem* fs; char source[32]; bool used; };
+// The VFS runs without the big kernel lock, on several CPUs at once. The
+// mount table is guarded by mount_lock; every operation pins the mount it
+// works on (busy), and unmount waits until nothing is pinned before the file
+// system may be deleted. File systems lock their own state.
+struct Mount { char path[64]; vfs::FileSystem* fs; char source[32]; bool used; int busy; };
 Mount mounts[8];
+SpinLock mount_lock;
 
 const Mount* root_mount() {
     for (auto& m : mounts) if (m.used && !strcmp(m.path, "/")) return &m;
     return nullptr;
 }
 
-// longest mount point that is a prefix of path; *rest = remainder ("/..." or "")
-const Mount* resolve_mount(const char* path, const char** rest) {
-    const Mount* best = nullptr; size_t best_len = 0;
+// longest mount point that is a prefix of path; *rest = remainder ("/..." or "").
+// The result is pinned: release it with unpin().
+Mount* pin_path(const char* path, const char** rest) {
+    SpinGuard g(mount_lock);
+    Mount* best = nullptr; size_t best_len = 0;
     for (auto& m : mounts) {
         if (!m.used) continue;
         size_t n = strlen(m.path);
@@ -24,9 +33,29 @@ const Mount* resolve_mount(const char* path, const char** rest) {
                    : (!strncmp(path, m.path, n) && (path[n] == 0 || path[n] == '/'));
         if (match && (!best || n > best_len)) { best = &m; best_len = n; }
     }
-    if (best && rest) *rest = !strcmp(best->path, "/") ? path : path + best_len;
+    if (best) {
+        best->busy++;
+        if (rest) *rest = !strcmp(best->path, "/") ? path : path + best_len;
+    }
     return best;
 }
+
+// the mount of a file system an open file lives on; null once it was unmounted
+Mount* pin_fs(vfs::FileSystem* fs) {
+    SpinGuard g(mount_lock);
+    for (auto& m : mounts) if (m.used && m.fs == fs) { m.busy++; return &m; }
+    return nullptr;
+}
+
+void unpin(Mount* m) { SpinGuard g(mount_lock); m->busy--; }
+
+struct Pin {
+    Mount* m;
+    explicit Pin(Mount* mount) : m(mount) {}
+    ~Pin() { if (m) unpin(m); }
+    Pin(const Pin&) = delete;
+    Pin& operator=(const Pin&) = delete;
+};
 
 void copy_str(char* dst, const char* src, size_t size) {
     size_t n = strlen(src); if (n > size - 1) n = size - 1;
@@ -51,9 +80,10 @@ bool split_parent(const char* path, char* parent, char* name) {
 namespace vfs {
 
 bool mount(const char* path, FileSystem* fs, const char* source) {
+    SpinGuard g(mount_lock);
     for (auto& m : mounts) if (m.used && !strcmp(m.path, path)) return false;
     for (auto& m : mounts) {
-        if (m.used) continue;
+        if (m.used || m.busy) continue;
         copy_str(m.path, path, sizeof(m.path));
         copy_str(m.source, source, sizeof(m.source));
         m.fs = fs; m.used = true;
@@ -62,21 +92,36 @@ bool mount(const char* path, FileSystem* fs, const char* source) {
     return false;
 }
 
+// Takes the mount out of the table, then waits until no operation uses it.
+static FileSystem* detach(Mount* m) {
+    while (__atomic_load_n(&m->busy, __ATOMIC_ACQUIRE)) sched::sleep_ms(5);
+    return m->fs;
+}
+
 FileSystem* unmount(const char* path) {
-    for (auto& m : mounts)
-        if (m.used && !strcmp(m.path, path) && strcmp(path, "/")) { m.used = false; return m.fs; }
-    return nullptr;
+    Mount* found = nullptr;
+    {
+        SpinGuard g(mount_lock);
+        for (auto& m : mounts)
+            if (m.used && !strcmp(m.path, path) && strcmp(path, "/")) { m.used = false; found = &m; break; }
+    }
+    return found ? detach(found) : nullptr;
 }
 
 bool mount_root(FileSystem* fs, const char* source) { return mount("/", fs, source); }
 FileSystem* unmount_root() {
-    for (auto& m : mounts) if (m.used && !strcmp(m.path, "/")) { m.used = false; return m.fs; }
-    return nullptr;
+    Mount* found = nullptr;
+    {
+        SpinGuard g(mount_lock);
+        for (auto& m : mounts) if (m.used && !strcmp(m.path, "/")) { m.used = false; found = &m; break; }
+    }
+    return found ? detach(found) : nullptr;
 }
-FileSystem* root_fs() { auto* m = root_mount(); return m ? m->fs : nullptr; }
-const char* root_source() { auto* m = root_mount(); return m ? m->source : ""; }
+FileSystem* root_fs() { SpinGuard g(mount_lock); auto* m = root_mount(); return m ? m->fs : nullptr; }
+const char* root_source() { SpinGuard g(mount_lock); auto* m = root_mount(); return m ? m->source : ""; }
 
 int mounts_list(MountInfo* out, int max) {
+    SpinGuard g(mount_lock);
     int n = 0;
     for (auto& m : mounts) if (m.used && n < max) out[n++] = MountInfo{m.path, m.source, m.fs};
     return n;
@@ -119,9 +164,9 @@ bool normalize(const char* cwd, const char* path, char* out, int size) {
 bool lookup(const char* path, Inode& out) {
     if (path[0] != '/') return false;
     const char* p;
-    const Mount* m = resolve_mount(path, &p);
-    if (!m) return false;
-    FileSystem* fs = m->fs;
+    Pin pin(pin_path(path, &p));
+    if (!pin.m) return false;
+    FileSystem* fs = pin.m->fs;
     Inode cur = fs->root();
     char name[128];
     while (*p) {
@@ -140,16 +185,17 @@ bool lookup(const char* path, Inode& out) {
 }
 
 bool list(const char* path, ListFn fn, void* ctx) {
+    Pin pin(pin_path(path, nullptr));
     Inode dir;
-    if (!lookup(path, dir) || !dir.dir) return false;
+    if (!pin.m || !lookup(path, dir) || !dir.dir) return false;
     return dir.fs->list(dir, fn, ctx);
 }
 
 File* open(const char* path, uint32_t flags, int* error) {
     auto fail = [&](int e) -> File* { if (error) *error = e; return nullptr; };
-    const Mount* m = resolve_mount(path, nullptr);
-    if (!m) return fail(E_NOENT);
-    if ((flags & (O_WRITE | O_CREATE | O_TRUNC | O_APPEND)) && !m->fs->writable()) return fail(E_ROFS);
+    Pin pin(pin_path(path, nullptr));
+    if (!pin.m) return fail(E_NOENT);
+    if ((flags & (O_WRITE | O_CREATE | O_TRUNC | O_APPEND)) && !pin.m->fs->writable()) return fail(E_ROFS);
     Inode n;
     bool exists=lookup(path,n);
     if(exists && (flags & O_CREATE) && (flags & O_EXCL))return fail(E_EXIST);
@@ -160,6 +206,7 @@ File* open(const char* path, uint32_t flags, int* error) {
         if (!split_parent(path, parent, name) || !lookup(parent, dir)) return fail(E_NOENT);
         if (!dir.dir) return fail(E_NOTDIR);
         int r = dir.fs->create(dir, name, false, n);
+        if (r == E_EXIST && !(flags & O_EXCL) && lookup(path, n)) r = OK;   // another CPU created it first
         if (r) return fail(r);
     }
     if (n.dir) return fail(E_ISDIR);
@@ -169,6 +216,8 @@ File* open(const char* path, uint32_t flags, int* error) {
 }
 
 int64_t read(File* f, void* buf, uint64_t len) {
+    Pin pin(pin_fs(f->node.fs));
+    if (!pin.m) return E_IO;                      // its file system was unmounted (drive pulled)
     if (f->pos >= f->node.size) return 0;
     if (len > f->node.size - f->pos) len = f->node.size - f->pos;
     int64_t r = f->node.fs->read(f->node, f->pos, buf, len);
@@ -178,6 +227,8 @@ int64_t read(File* f, void* buf, uint64_t len) {
 
 int64_t write(File* f, const void* buf, uint64_t len) {
     if (!(f->flags & (O_WRITE | O_APPEND | O_CREATE))) return E_INVAL;
+    Pin pin(pin_fs(f->node.fs));
+    if (!pin.m) return E_IO;
     if (f->flags & O_APPEND) f->pos = f->node.size;
     int64_t r = f->node.fs->write(f->node, f->pos, buf, len);
     if (r > 0) f->pos += r;
@@ -187,6 +238,7 @@ int64_t write(File* f, const void* buf, uint64_t len) {
 void close(File* f) { delete f; }
 
 int mkdir(const char* path) {
+    Pin pin(pin_path(path, nullptr));
     Inode n;
     if (lookup(path, n)) return E_EXIST;
     char parent[PATH_MAX], name[128];
@@ -197,10 +249,14 @@ int mkdir(const char* path) {
 }
 
 int unlink(const char* path) {
+    Pin pin(pin_path(path, nullptr));
     char parent[PATH_MAX], name[128];
     Inode dir;
     if (!split_parent(path, parent, name) || !lookup(parent, dir)) return E_NOENT;
-    for (auto& m : mounts) if (m.used && !strcmp(m.path, path)) return E_INVAL;   // mount point
+    {
+        SpinGuard g(mount_lock);
+        for (auto& m : mounts) if (m.used && !strcmp(m.path, path)) return E_INVAL;   // mount point
+    }
     return dir.fs->remove(dir, name);
 }
 

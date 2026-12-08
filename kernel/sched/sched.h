@@ -28,9 +28,13 @@ struct Thread {
 // Threads blocked on a condition, for code under the big kernel lock:
 //   IrqGuard g; while (!cond) wq.wait();
 // Wakers hold the big lock too, so the check and the sleep cannot miss them.
+class SpinLock;
 struct WaitQueue {
     Thread* head = nullptr;
     void wait();          // interrupts must be disabled by the caller
+    // Sleep and release `held` (taken with interrupts off) without a gap for
+    // a wake-up; returns with interrupts off and `held` released.
+    void wait_unlocking(SpinLock& held);
     void wake_all();
 };
 

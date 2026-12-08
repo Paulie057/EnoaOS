@@ -21,6 +21,8 @@ struct alignas(64) Cpu {
     bool     online;
     uint64_t ticks;             // local timer interrupts
     uint64_t idle_ticks;
+    volatile bool wake_sent;    // a RESCHEDULE IPI is on its way (cleared by the handler)
+    uint64_t wakeups;           // RESCHEDULE IPIs received
     // GDT + TSS
     alignas(16) uint64_t gdt[7];
     struct [[gnu::packed]] Tss {

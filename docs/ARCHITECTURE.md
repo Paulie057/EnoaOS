@@ -113,13 +113,24 @@ else gets a LAPIC EOI and then a possible reschedule (`preempt_point`).
 - **Locks.**
   - `SpinLock` (`lib/spinlock.h`), always with interrupts off, protects
     short sections shared between CPUs: the scheduler (`rq_lock`: run queue,
-    thread list, states, wait queues), the page allocator and the heap.
+    thread list, states, wait queues), the page allocator, the heap, the
+    CMOS clock and the VFS mount table.
+  - `Mutex` (`lib/mutex.h`) is a sleeping lock guarded by a spinlock;
+    `WaitQueue::wait_unlocking` takes the scheduler lock before the spinlock
+    is dropped, so no unlock is missed. File systems (one per volume) and
+    disk drivers (one per port or controller) use it.
+  - The VFS pins the mount an operation works on; unmounting waits until no
+    operation is in flight, and open files on a removed drive return an error
+    instead of touching a deleted file system.
   - The **big kernel lock** (`lib/bkl.h`) belongs to a thread
     (`Thread::holds_bkl`). Kernel threads, device interrupts and most system
     calls run under it, so drivers, file systems and the network stack still
     run on one CPU at a time and their `IrqGuard` sections keep the
-    single-CPU meaning. The timer tick, idle loops, the allocators and the
-    cheap system calls (sleep, yield, getpid, uptime) do not take it.
+    single-CPU meaning. The timer tick, idle loops, the allocators, the
+    cheap system calls (sleep, yield, getpid, uptime) and the file system
+    calls (open, read, write, close on files, stat, readdir, mkdir, unlink)
+    do not take it. USB disk I/O takes it, because draining the xHCI event
+    ring may deliver keyboard input.
   - `schedule()` drops the big lock of the thread it switches out; a thread
     that holds it is only picked when the lock can be taken at once, so a CPU
     runs other work instead of spinning. `rq_lock` stays held across
@@ -130,8 +141,10 @@ else gets a LAPIC EOI and then a possible reschedule (`preempt_point`).
   busy-wait timeouts on any CPU never depend on another CPU's interrupts.
   The current thread is read from GS in one instruction, so a thread moved to
   another CPU never sees the old CPU's data.
-- Next steps: own locks for the VFS, block layer and network stack so they
-  leave the big lock, and wake-up IPIs instead of the 10 ms tick of idle CPUs.
+- A CPU that makes a thread ready sends a RESCHEDULE IPI (vector 0xF0) to
+  one idle CPU, which otherwise would notice the work only at its next tick.
+- Next steps: a lock for the network stack (lwIP, sockets), the console and
+  the keyboard, so the remaining system calls can leave the big lock.
 
 ## Processes and system calls (`kernel/proc/`)
 

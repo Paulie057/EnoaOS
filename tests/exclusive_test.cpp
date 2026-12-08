@@ -6,6 +6,7 @@
 #include <cstring>
 #include <cstdio>
 void* kmalloc(size_t n){return std::malloc(n);}void kfree(void* p){std::free(p);}
+namespace sched { void sleep_ms(uint64_t) {} }   // unmount waits for busy mounts; none here
 struct Fake: vfs::FileSystem {
  bool exists=true;unsigned creates=0,writes=0;const char* type()const override{return "test";}
  vfs::Inode root()override{vfs::Inode n{};n.fs=this;n.dir=true;return n;}

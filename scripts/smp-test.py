@@ -21,6 +21,7 @@ script = ("ci\nheslo1\nheslo1\nsmp-pc\n\n{w:3}ci\nheslo1\n{w:4}"
           "run spawner\n{w:12}"
           "par 2\n{w:15}"
           "par 4 sys\n{w:20}"
+          "bg par 3\n{w:1}par 4 file\n{w:45}"                 # files from four cores while three compute
           "cpu\n{w:1}")
 subprocess.run([sys.executable, "scripts/qemu-scenario.py", str(work / "s"), "--disk", str(img), "--smp", "4",
                 "--ovmf-code", CODE, "--ovmf-vars", VARS, "--boot-wait", "14", "--end-wait", "3", "--", script],
@@ -42,6 +43,8 @@ else: print(f"  skip  speed-up (host has 1 core, measured {speed:.2f}x)")
 expect("vsechny vysledky sedi, FPU stav je izolovany" in log, "FPU/SSE state isolated between threads on different cores")
 expect("ci@smp-pc /home/ci > cat /home/ci/a.txt\njadra" in log, "files work while other cores compute")
 expect("crash skoncil s kodem" in log and "ja zijem dal" in log, "a crashing process on one core does not take the system down")
+expect("par file: 4 procesu, 1536 KiB zapsano a overeno" in log and "chyb 0" in log,
+       "four processes write, read back and delete files at once (VFS outside the big lock)")
 expect("PANIC" not in log and "panic" not in log.lower().replace("panic_", ""), "no kernel panic")
 shutil.rmtree(work, ignore_errors=True)
 print("smp test passed")

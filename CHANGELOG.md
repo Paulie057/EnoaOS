@@ -4,6 +4,25 @@ All notable changes to EnoaOS are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/) (pre-1.0: minor versions may change the ABI).
 
+## [0.7.7] - 2026-12-08
+
+### Changed
+- File system calls (open, read, write and close on files, stat, readdir,
+  mkdir, unlink) run without the big kernel lock, on all cores at once.
+  `Mutex` is now safe on several CPUs (spinlock + `wait_unlocking`), the VFS
+  mount table has its own lock and operations pin their mount, the CMOS clock
+  has its own lock.
+- Unmounting waits for operations in flight; reading or writing an open file
+  whose drive was pulled returns an error instead of using freed memory.
+- Idle cores are woken by a RESCHEDULE IPI when work arrives, instead of at
+  their next 10 ms tick; `cpu` counts the wake-ups.
+- `open` with `O_CREATE` succeeds when another process created the file a
+  moment earlier.
+
+### Added
+- `par N file`: N processes write, re-read and delete files at once
+  and verify every byte; part of `make test-smp`.
+
 ## [0.7.6] - 2026-12-08
 
 ### Changed

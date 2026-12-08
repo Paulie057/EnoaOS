@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: LicenseRef-EnoaSoft-Source-Available
 // Copyright (c) 2026 EnoaSoft. All rights reserved.
 #include "rtc.h"
+#include "../lib/spinlock.h"
+
+namespace { SpinLock cmos_lock; }
 #include "../arch/x86_64/cpu.h"
 #include "../lib/sync.h"
 
@@ -27,7 +30,7 @@ inline uint8_t bcd(uint8_t v) { return (v & 0x0F) + (v >> 4) * 10; }
 namespace rtc {
 
 DateTime now() {
-    IrqGuard g;
+    SpinGuard g(cmos_lock);                   // index/data port pair: one reader at a time
     Raw a, b;
     do { a = read_raw(); b = read_raw(); }
     while (a.s != b.s || a.m != b.m || a.h != b.h || a.d != b.d || a.mo != b.mo || a.y != b.y);

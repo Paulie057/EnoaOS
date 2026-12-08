@@ -45,7 +45,7 @@ extern "C" void isr_dispatch(InterruptFrame* f) {
     // thread borrows it for the handler unless it already holds it. It is
     // given back before a possible switch, so no frame owns it across one.
     Thread* t = sched::current();
-    bool took = f->vector != vector::TIMER && t && !t->holds_bkl;
+    bool took = f->vector != vector::TIMER && f->vector != vector::RESCHEDULE && t && !t->holds_bkl;
     if (took) { bkl::acquire(); t->holds_bkl = true; }
     dispatch(f);
     if (took) { t->holds_bkl = false; bkl::release(); }

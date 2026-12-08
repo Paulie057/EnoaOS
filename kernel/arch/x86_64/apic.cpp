@@ -55,6 +55,12 @@ void start_timer_ap(uint32_t hz, uint8_t vec) {
 
 bool ipi_pending() { return lr(LAPIC_ICR_LO) & (1 << 12); }
 
+void send_ipi(uint32_t apic_id, uint8_t vec) {
+    for (int i = 0; i < 1000 && ipi_pending(); i++) cpu::pause();    // previous IPI still being sent
+    lw(LAPIC_ICR_HI, apic_id << 24);
+    lw(LAPIC_ICR_LO, vec);                                  // fixed, physical, edge
+}
+
 void send_init(uint32_t apic_id) {
     lw(LAPIC_ICR_HI, apic_id << 24);
     lw(LAPIC_ICR_LO, 0x4500);                               // INIT, level assert

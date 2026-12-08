@@ -60,7 +60,7 @@ user programs and has local user accounts.
 |---|---|
 | **Boot** | `EnoaBoot`, a UEFI application written without gnu-efi: GOP video mode, ELF64 kernel loader, 4-level page tables (HHDM + higher-half kernel), memory map hand-off |
 | **Memory** | Bitmap physical allocator · own page tables with no identity map · W^X kernel sections + NX · kernel heap (`kmalloc`, `new`/`delete`) · per-process address spaces |
-| **CPU & interrupts** | **All CPU cores** (INIT-SIPI start-up, per-CPU GDT/TSS/timer via GS; programs, scheduler and memory allocators run in parallel, drivers under a big kernel lock) · GDT/TSS with IST stack for double faults · 256-vector IDT · ACPI (MADT, FADT, S5 power-off) · Local APIC timer · IOAPIC · legacy PIC disabled · FPU/SSE state saved on every switch |
+| **CPU & interrupts** | **All CPU cores** (INIT-SIPI start-up, per-CPU GDT/TSS/timer via GS; programs, scheduler, memory allocators and file I/O run in parallel; wake-up IPIs) · GDT/TSS with IST stack for double faults · 256-vector IDT · ACPI (MADT, FADT, S5 power-off) · Local APIC timer · IOAPIC · legacy PIC disabled · FPU/SSE state saved on every switch |
 | **Scheduling** | Preemptive round-robin (50 ms slices) · kernel threads · sleep · wait queues · mutexes · dead-thread reaper |
 | **Userspace** | Ring 3 processes · `syscall`/`sysret` · ELF loader · arguments + working directory · file descriptors · a crashing process never takes the kernel down · Ctrl+C / `kill` |
 | **Real PCs** | USB 3 (xHCI) with hubs, keyboards, mice and flash drives (mounted under `/media`), hot-plug, NVMe SSDs, AHCI port spin-up, Intel I21x / Realtek RTL8111 Ethernet, native resolution, firmware boot entry, reset without PS/2 · [hardware guide](docs/HARDWARE.md) |
@@ -237,6 +237,7 @@ period, background renewal) against the [activation server](server/activation/RE
 - [x] **0.7.4** USB hubs and USB flash drives (FAT32 under `/media`)
 - [x] **0.7.5** All CPU cores (SMP with a big kernel lock), exFAT read/write
 - [x] **0.7.6** Scheduler, timer and memory allocators leave the big kernel lock
+- [x] **0.7.7** File I/O outside the big kernel lock, wake-up IPIs for idle cores
 - [ ] **0.7.x** virtio-net, TLS 1.3
 - [ ] **0.8** Desktop (first steps): mouse, compositor, windows, EnoaOS Terminal
 - [ ] **0.9** libc, pipes, `fork`/`exec`
