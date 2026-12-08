@@ -69,3 +69,10 @@ The kernel links the lwIP IPv4 stack, fetched on first build from upstream
 commit `77dcd25a72509eb83f72b033d219b1d40cd8eb95`. The source keeps its
 original BSD notices. The image includes the upstream license in
 `/system/lwip-license.txt`.
+
+## Lua 5.4.7
+
+`/bin/lua` is built from Lua 5.4.7 (https://www.lua.org), fetched at build
+time from the official repository at a pinned commit. Copyright (C) 1994-2024
+Lua.org, PUC-Rio. MIT license; the full text is installed as
+`/system/lua-license.txt`.
