@@ -4,6 +4,20 @@ All notable changes to EnoaOS are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/) (pre-1.0: minor versions may change the ABI).
 
+## [Unreleased]
+
+### Added
+- Local project preview (from the `studio/local-preview` branch): loopback
+  listeners (`NET_LISTEN` 27, `NET_ACCEPT` 28), project domains in
+  `/etc/studio.domains` that resolve to 127.0.0.1 offline, Studio page
+  templates and a graphical installer with a local account wizard.
+- `preview` serves whole folders: index files, listings, content types,
+  redirects, 404/400, request log, any port. `make test-preview`.
+
+### Changed
+- Loopback listeners queue up to 16 pending connections (was 1), so pages
+  that load CSS, scripts and images in parallel work.
+
 ## [0.8.0] - 2026-12-08
 
 Developer tools: EnoaOS can now be used to write and run code on the system itself.

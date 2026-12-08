@@ -158,16 +158,18 @@ bool wait_until(Stream* s, uint64_t deadline, bool (*done)(Stream*)) {
 
 namespace net {
 
-struct Listener { tcp_pcb* pcb; Stream* pending; };
+// Accepted connections wait here until the program calls NET_ACCEPT.
+constexpr int BACKLOG = 16;
+struct Listener { tcp_pcb* pcb; Stream* pending[BACKLOG]; int head, count; };
 
 static err_t incoming(void* arg, tcp_pcb* pcb, err_t err) {
     auto* l = static_cast<Listener*>(arg);
     if (err != ERR_OK || !pcb) return err;
-    if (l->pending) { tcp_abort(pcb); return ERR_ABRT; }
+    if (l->count == BACKLOG) { tcp_abort(pcb); return ERR_ABRT; }
     auto* s = new Stream{};
     s->pcb = pcb; s->state = Stream::Open;
     tcp_arg(pcb, s); tcp_recv(pcb, on_recv); tcp_err(pcb, on_err);
-    l->pending = s;
+    l->pending[(l->head + l->count++) % BACKLOG] = s;
     return ERR_OK;
 }
 
@@ -178,20 +180,24 @@ Listener* listen_local(uint16_t port) {
     ip_addr_t addr; ip_addr_set_loopback(0, &addr);
     auto* listening = tcp_bind(pcb, &addr, port)==ERR_OK ? tcp_listen(pcb) : nullptr;
     if (!listening) { tcp_close(pcb); return nullptr; }
-    auto* l = new Listener{listening, nullptr};
+    auto* l = new Listener{listening, {}, 0, 0};
     tcp_arg(listening, l); tcp_accept(listening, incoming);
     return l;
 }
 
 Stream* take_pending(Listener* l) {
     IrqGuard guard;
-    Stream* s = l->pending; l->pending = nullptr; return s;
+    if (!l->count) return nullptr;
+    Stream* s = l->pending[l->head];
+    l->head = (l->head + 1) % BACKLOG; l->count--;
+    return s;
 }
 
 void close_listener(Listener* l) {
     IrqGuard guard;
     tcp_arg(l->pcb, nullptr); tcp_accept(l->pcb, nullptr); tcp_close(l->pcb);
-    close(l->pending); delete l;
+    while (l->count) { close(l->pending[l->head]); l->head = (l->head + 1) % BACKLOG; l->count--; }
+    delete l;
 }
 
 bool online() { return !strcmp(network::status(), "Ethernet"); }

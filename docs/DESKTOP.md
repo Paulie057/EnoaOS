@@ -92,12 +92,22 @@ No network indicator or other unavailable system feature is simulated.
 
 Put project names in `/etc/studio.domains`, one ASCII hostname per line.
 These names resolve to 127.0.0.1 before /etc/hosts or DNS, including offline.
-For example, add `muj-projekt.cz`, start `bg preview /index.htm`, then open
-`http://muj-projekt.cz:8080/` in Enoa Web. Reload to read the saved file again.
-One preview process owns port 8080 and serves one HTML file at the root.
+For example, add `muj-projekt.cz`, start `bg preview /home/paulie/web`, then
+open `http://muj-projekt.cz:8080/` in Enoa Web. Files are read on every
+request, so reloading shows what was just saved.
+
+`preview DIR [PORT]` serves a whole folder: `index.html` (or `index.htm`) for
+a folder, a file listing when there is none, content types for HTML, CSS,
+JavaScript, JSON, images, fonts, audio and video, 301 for a folder without
+its trailing slash, 404 for missing files and 400 for paths that try to
+leave the folder with `..`. `preview FILE [PORT]` serves that file at `/` and
+the files beside it for everything else. Each request is logged as
+`status  request line  (bytes)`. The default port is 8080; a second project
+can run on another port at the same time.
 
 The user ABI adds NET_LISTEN (27, TCP port) and NET_ACCEPT (28, listener fd).
-Listeners bind exclusively to 127.0.0.1. Accept waits for a connected fd;
+Listeners bind exclusively to 127.0.0.1 and queue up to 16 connections that
+have not been accepted yet. Accept waits for a connected fd;
 read/write/close reuse the connection ABI. Close the listener to release the port.
 
 Start Studio from the desktop or with `studio`. Hover over a layout or colour
