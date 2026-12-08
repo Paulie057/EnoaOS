@@ -59,9 +59,9 @@ void worker(void*) {
             IrqGuard guard;
             netif_poll_all();
             if(ready) {
-            if(card->link_up()) netif_set_link_up(&iface);
-            else netif_set_link_down(&iface);
-            card->receive(input);
+                if(card->link_up()) netif_set_link_up(&iface);
+                else netif_set_link_down(&iface);
+                card->receive(input);
             }
             sys_check_timeouts();
         }
@@ -73,14 +73,15 @@ void worker(void*) {
 void network::init() {
     card=nic::probe(hwaddr);
     lwip_init();
-    sched::spawn_kernel("netd",worker,nullptr);
-    if(!card) return;
     ip4_addr_t any{};
-    if(!netif_add(&iface,&any,&any,&any,nullptr,setup,ethernet_input)) return;
-    netif_set_default(&iface); netif_set_up(&iface);
-    if(card->link_up()) netif_set_link_up(&iface);
-    if(dhcp_start(&iface)!=ERR_OK) return;
-    ready=true;
+    if (card && netif_add(&iface,&any,&any,&any,nullptr,setup,ethernet_input)) {
+        netif_set_default(&iface);
+        netif_set_up(&iface);
+        if (card->link_up()) netif_set_link_up(&iface);
+        ready = dhcp_start(&iface) == ERR_OK;
+    }
+    // Start polling only after both interfaces have finished initialization.
+    sched::spawn_kernel("netd",worker,nullptr);
 }
 
 void network::mac(unsigned char out[6]) { memcpy(out,hwaddr,6); }
