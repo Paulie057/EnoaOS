@@ -1,11 +1,14 @@
 // SPDX-License-Identifier: LicenseRef-EnoaSoft-Source-Available
 // Copyright (c) 2026 EnoaSoft. All rights reserved.
 #include "heap.h"
+#include "../lib/spinlock.h"
 #include "pmm.h"
 #include "vmm.h"
 #include "../lib/string.h"
 #include "../lib/sync.h"
 #include "../panic.h"
+
+namespace { SpinLock heap_lock; }   // kmalloc/kfree from any CPU, with or without the big lock
 
 namespace {
 
@@ -82,7 +85,7 @@ void init() {
 }
 
 Stats stats() {
-    IrqGuard g;
+    SpinGuard g(heap_lock);
     Stats s{heap_end - vmm::HEAP_BASE, 0, 0, 0, alloc_count};
     for (Block* b = first; b; b = next_of(b)) {
         s.blocks++;
@@ -92,7 +95,7 @@ Stats stats() {
 }
 
 bool check() {
-    IrqGuard g;
+    SpinGuard g(heap_lock);
     Block* prev = nullptr;
     for (Block* b = first; b; b = next_of(b)) {
         if (b->magic != MAGIC_USED && b->magic != MAGIC_FREE) return false;
@@ -107,7 +110,7 @@ bool check() {
 void* kmalloc(size_t size) {
     if (!size) size = 1;
     size = (size + 15) & ~(size_t)15;
-    IrqGuard g;
+    SpinGuard g(heap_lock);
     for (int attempt = 0; attempt < 2; attempt++) {
         for (Block* b = first; b; b = next_of(b)) {
             validate(b);
@@ -130,7 +133,7 @@ void* kcalloc(size_t n, size_t size) {
 
 void kfree(void* p) {
     if (!p) return;
-    IrqGuard g;
+    SpinGuard g(heap_lock);
     auto* b = (Block*)p - 1;
     if (b->magic == MAGIC_FREE) panic("heap: double free %p", p);
     if (b->magic != MAGIC_USED) panic("heap: kfree neplatneho ukazatele %p", p);

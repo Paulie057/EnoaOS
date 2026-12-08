@@ -6,7 +6,6 @@
 #include "../../panic.h"
 #include "../../sched/sched.h"
 #include "../../lib/bkl.h"
-#include "percpu.h"
 
 namespace {
 
@@ -41,23 +40,16 @@ extern "C" uint64_t isr_stub_table[256];
 static void dispatch(InterruptFrame* f);
 
 extern "C" void isr_dispatch(InterruptFrame* f) {
-    // Interrupted user code or an idle CPU does not hold the kernel lock.
-    // `took` belongs to this frame: if the handler switches threads, whoever
-    // resumes this frame later runs on a CPU that holds the lock again.
-    bool took = !bkl::held();
-    if (took) {
-        // A timer tick on another core while the kernel is busy elsewhere:
-        // skip it instead of spinning (only the bootstrap CPU keeps time).
-        if (f->vector == vector::TIMER && this_cpu()->index && !bkl::try_lock()) {
-            this_cpu()->ticks++;
-            lapic::eoi();
-            return;
-        }
-        if (!(f->vector == vector::TIMER && this_cpu()->index)) bkl::lock();
-    }
+    // The timer tick only needs the scheduler lock. Everything else (device
+    // drivers, exceptions) runs under the big kernel lock: the interrupted
+    // thread borrows it for the handler unless it already holds it. It is
+    // given back before a possible switch, so no frame owns it across one.
+    Thread* t = sched::current();
+    bool took = f->vector != vector::TIMER && t && !t->holds_bkl;
+    if (took) { bkl::acquire(); t->holds_bkl = true; }
     dispatch(f);
+    if (took) { t->holds_bkl = false; bkl::release(); }
     sched::preempt_point();
-    if (took) bkl::unlock();
 }
 
 static void dispatch(InterruptFrame* f) {

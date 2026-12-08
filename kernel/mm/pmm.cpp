@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-EnoaSoft-Source-Available
 // Copyright (c) 2026 EnoaSoft. All rights reserved.
 #include "pmm.h"
+#include "../lib/spinlock.h"
 #include "../lib/string.h"
 #include "../panic.h"
 
@@ -62,9 +63,14 @@ void init(const enoa::BootInfo* bi) {
     search_hint = 0x100000 / PAGE_SIZE;
 }
 
+namespace { SpinLock pmm_lock; }
+
 uint64_t alloc_pages(uint64_t count) {
     if (!count) return 0;
-    for (int pass = 0; pass < 2; pass++) {
+    uint64_t found = 0;
+    {
+    SpinGuard g(pmm_lock);
+    for (int pass = 0; pass < 2 && !found; pass++) {
         uint64_t start = pass == 0 ? search_hint : 0x100000 / PAGE_SIZE;
         uint64_t run = 0;
         for (uint64_t f = start; f < total_frames; f++) {
@@ -74,17 +80,20 @@ uint64_t alloc_pages(uint64_t count) {
                 for (uint64_t i = first; i <= f; i++) set_used(i);
                 free_frames -= count;
                 search_hint = f + 1;
-                memset(phys_to_virt(first * PAGE_SIZE), 0, count * PAGE_SIZE);
-                return first * PAGE_SIZE;
+                found = first * PAGE_SIZE;
+                break;
             }
         }
     }
-    return 0;
+    }
+    if (found) memset(phys_to_virt(found), 0, count * PAGE_SIZE);   // outside the lock
+    return found;
 }
 
 uint64_t alloc_page() { return alloc_pages(1); }
 
 void free_pages(uint64_t phys, uint64_t count) {
+    SpinGuard g(pmm_lock);
     uint64_t first = phys / PAGE_SIZE;
     for (uint64_t f = first; f < first + count; f++) {
         if (f >= total_frames || !is_used(f)) panic("PMM: double free / neplatna stranka 0x%lx", f * PAGE_SIZE);

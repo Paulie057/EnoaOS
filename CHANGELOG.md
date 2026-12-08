@@ -4,6 +4,25 @@ All notable changes to EnoaOS are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/) (pre-1.0: minor versions may change the ABI).
 
+## [0.7.6] - 2026-12-08
+
+### Changed
+- Fine-grained locking: the scheduler (run queue, wait queues, sleepers),
+  the timer tick, idle loops, the page allocator and the heap have their own
+  spinlocks and run on all CPU cores at once. The big kernel lock now belongs
+  to a thread: kernel threads, device interrupts and most system calls still
+  take it, `sleep`, `yield`, `getpid` and `uptime` do not.
+- A thread that needs the big lock is only scheduled when the lock is free,
+  so cores run other work instead of spinning: lock waits during a test run
+  fell from about a million to a few hundred, and syscall-heavy programs
+  scale like pure computation.
+- The current thread is read through GS in one instruction (safe across
+  migration between CPUs); the reaper takes the big lock only when a thread
+  has exited.
+
+### Added
+- `par N sys`: the parallel benchmark with a system call every 200 iterations.
+
 ## [0.7.5] - 2026-12-07
 
 ### Added

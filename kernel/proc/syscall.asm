@@ -2,13 +2,11 @@
 ; Copyright (c) 2026 EnoaSoft. All rights reserved.
 ; SYSCALL entry. Per-CPU data through GS (see arch/x86_64/percpu.h):
 ;   gs:8  kernel stack of the running thread, gs:16 scratch for the user rsp.
-; The big kernel lock is taken before the kernel runs and dropped before sysret.
+; syscall_dispatch decides whether a call needs the big kernel lock.
 bits 64
 
 section .text
 extern syscall_dispatch
-extern bkl_lock
-extern bkl_unlock
 
 global syscall_entry
 syscall_entry:
@@ -31,12 +29,10 @@ syscall_entry:
     push r13
     push r14
     push r15
-    call bkl_lock
     mov rdi, rsp                        ; SyscallFrame*
     sti
     call syscall_dispatch
     cli
-    call bkl_unlock
     pop r15
     pop r14
     pop r13

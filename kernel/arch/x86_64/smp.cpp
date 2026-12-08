@@ -41,7 +41,7 @@ extern "C" [[noreturn]] void ap_entry() {
     Cpu* c = starting;
     c->self = c;
     cpu::wrmsr(0xC0000101, (uint64_t)c);   // this_cpu() works from here
-    bkl::lock();                      // kernel code (heap included) from here on; IF is still clear
+    bkl::acquire();                   // kernel code (heap included) from here on; IF is still clear
     gdt::init_cpu(c);                 // own GDT/TSS, GS base -> c
     idt::load();
     fpu::init();
@@ -95,14 +95,14 @@ int start() {
         // the kernel lock to finish starting: drop it, with interrupts off so
         // this thread cannot be moved meanwhile, and wait on the PIT.
         asm volatile("cli");
-        bkl::unlock();
+        bkl::release();                               // kmain holds it; give it to the starting CPU
         lapic::send_init(id);
         pit::wait_ms(10);
         lapic::send_startup(id, (uint8_t)(CODE >> 12));
         pit::wait_ms(1);
         if (!arrived) lapic::send_startup(id, (uint8_t)(CODE >> 12));
         for (int ms = 0; ms < 500 && !arrived; ms++) pit::wait_ms(1);
-        bkl::lock();
+        bkl::acquire();
         asm volatile("sti");
         if (!arrived) { cpu_count--; kfree(stack); continue; }
     }

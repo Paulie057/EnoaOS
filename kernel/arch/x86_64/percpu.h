@@ -39,3 +39,11 @@ extern Cpu cpus[MAX_CPUS];
 extern int cpu_count;          // started (online) CPUs
 
 inline Cpu* this_cpu() { Cpu* c; asm volatile("mov %%gs:0, %0" : "=r"(c)); return c; }
+
+// The running thread, read with one instruction: a thread can be preempted and
+// moved to another CPU between `this_cpu()` and `->cur`, never inside a load.
+inline Thread* this_thread() {
+    Thread* t;
+    asm volatile("mov %%gs:%c1, %0" : "=r"(t) : "i"(__builtin_offsetof(Cpu, cur)));
+    return t;
+}

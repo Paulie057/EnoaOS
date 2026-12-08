@@ -110,18 +110,28 @@ else gets a LAPIC EOI and then a possible reschedule (`preempt_point`).
 - Per-CPU data (`percpu.h`) is reached through GS; `swapgs` on every ring
   change keeps the user value in `KERNEL_GS_BASE`. It holds the current and
   idle thread, the time slice and the GDT/TSS.
-- **Big kernel lock.** A CPU holds it whenever it runs kernel code and drops it
-  when it returns to ring 3 or halts in its idle loop. Kernel code therefore
-  still runs on one CPU at a time, so every `IrqGuard` section keeps its
-  single-CPU meaning, while user programs run on all CPUs in parallel.
-  Ownership belongs to the CPU: a thread switched in inherits the lock.
-  Interrupts from ring 3 or the idle loop take it; timer ticks on other CPUs
-  only try, so a busy kernel is not hammered by spinning cores.
+- **Locks.**
+  - `SpinLock` (`lib/spinlock.h`), always with interrupts off, protects
+    short sections shared between CPUs: the scheduler (`rq_lock`: run queue,
+    thread list, states, wait queues), the page allocator and the heap.
+  - The **big kernel lock** (`lib/bkl.h`) belongs to a thread
+    (`Thread::holds_bkl`). Kernel threads, device interrupts and most system
+    calls run under it, so drivers, file systems and the network stack still
+    run on one CPU at a time and their `IrqGuard` sections keep the
+    single-CPU meaning. The timer tick, idle loops, the allocators and the
+    cheap system calls (sleep, yield, getpid, uptime) do not take it.
+  - `schedule()` drops the big lock of the thread it switches out; a thread
+    that holds it is only picked when the lock can be taken at once, so a CPU
+    runs other work instead of spinning. `rq_lock` stays held across
+    `switch_context` and is released by the thread switched in.
+  - Lock order: big lock, then spinlocks; never the other way round.
 - One shared run queue; only the bootstrap CPU keeps global time and wakes
   sleepers. After the first second `uptime_ms` comes from the TSC, so
   busy-wait timeouts on any CPU never depend on another CPU's interrupts.
-- Next steps: finer-grained locks for the scheduler, VFS and drivers, and
-  wake-up IPIs instead of the 10 ms tick of idle CPUs.
+  The current thread is read from GS in one instruction, so a thread moved to
+  another CPU never sees the old CPU's data.
+- Next steps: own locks for the VFS, block layer and network stack so they
+  leave the big lock, and wake-up IPIs instead of the 10 ms tick of idle CPUs.
 
 ## Processes and system calls (`kernel/proc/`)
 

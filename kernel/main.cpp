@@ -182,7 +182,7 @@ extern "C" [[noreturn]] void kmain(enoa::BootInfo* bi) {
         }
         int online = off ? 1 : smp::start();
         ok("SMP: %d z %u jader bezi%s", online, acpi::info().cpu_count,
-           off ? " (smp=off v boot.cfg)" : online > 1 ? " (programy paralelne, jadro pod zamkem)" : "");
+           off ? " (smp=off v boot.cfg)" : online > 1 ? " (programy, planovac a pamet paralelne)" : "");
     }
 
     license::init();

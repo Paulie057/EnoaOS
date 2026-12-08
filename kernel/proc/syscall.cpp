@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-EnoaSoft-Source-Available
 // Copyright (c) 2026 EnoaSoft. All rights reserved.
 #include "syscall.h"
+#include "../lib/bkl.h"
 #include "process.h"
 #include "../../common/syscalls.h"
 #include "../arch/x86_64/cpu.h"
@@ -225,8 +226,30 @@ int64_t sys_wait(uint64_t pid) {
 
 } // namespace
 
+static void dispatch_locked(SyscallFrame* f);
+
+// Cheap calls touch only the scheduler (own spinlock) or the calling thread:
+// they run on every CPU at once. Everything else takes the big kernel lock.
 extern "C" void syscall_dispatch(SyscallFrame* f) {
-    calls++;
+    __atomic_add_fetch(&calls, 1, __ATOMIC_RELAXED);
+    Process* me = process::current();
+    int64_t r;
+    switch (f->rax) {
+    case sys::SLEEP_MS:  sched::sleep_ms(f->rdi > 3600000 ? 3600000 : f->rdi); r = 0; break;
+    case sys::YIELD:     sched::yield(); r = 0; break;
+    case sys::GETPID:    r = me->pid; break;
+    case sys::UPTIME_MS: r = (int64_t)timer::uptime_ms(); break;
+    default:
+        bkl::enter();
+        dispatch_locked(f);
+        bkl::leave();
+        return;
+    }
+    if (me && me->kill_requested) { bkl::enter(); process::exit_current(-130); }
+    f->rax = (uint64_t)r;
+}
+
+static void dispatch_locked(SyscallFrame* f) {
     Process* me = process::current();
     int64_t r = sys::E_NOSYS;
     switch (f->rax) {

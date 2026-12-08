@@ -5,7 +5,7 @@ bits 64
 section .text
 
 extern sched_thread_exit
-extern bkl_unlock
+extern sched_thread_start          ; releases the scheduler lock, takes the big lock if the thread holds it
 
 ; void switch_context(uint64_t* save_rsp, uint64_t load_rsp)
 ; Saves callee-saved registers on the current stack, swaps stacks, restores.
@@ -30,6 +30,7 @@ switch_context:
 ; First run of a kernel thread: r12 = entry, r13 = argument.
 global kthread_trampoline
 kthread_trampoline:
+    call sched_thread_start
     sti
     mov rdi, r13
     call r12
@@ -38,9 +39,8 @@ kthread_trampoline:
 ; First run of a user thread: an iretq frame (rip, cs, rflags, rsp, ss) is on the stack.
 global uthread_trampoline
 uthread_trampoline:
-    cli
     push r12
-    call bkl_unlock                 ; user code runs without the kernel lock
+    call sched_thread_start         ; user threads hold no big lock
     pop rdi                         ; argument string for crt0
     swapgs                          ; user GS base in, per-CPU pointer parked
     xor eax, eax

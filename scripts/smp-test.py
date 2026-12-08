@@ -20,6 +20,7 @@ script = ("ci\nheslo1\nheslo1\nsmp-pc\n\n{w:3}ci\nheslo1\n{w:4}"
           "echo jadra > /home/ci/a.txt\n{w:1}cat /home/ci/a.txt\n{w:1}"
           "run spawner\n{w:12}"
           "par 2\n{w:15}"
+          "par 4 sys\n{w:20}"
           "cpu\n{w:1}")
 subprocess.run([sys.executable, "scripts/qemu-scenario.py", str(work / "s"), "--disk", str(img), "--smp", "4",
                 "--ovmf-code", CODE, "--ovmf-vars", VARS, "--boot-wait", "14", "--end-wait", "3", "--", script],
@@ -30,8 +31,10 @@ def expect(cond, what):
     print(f"  ok    {what}")
 expect("SMP: 4 z 4 jader bezi" in log, "all four CPUs started (INIT-SIPI, trampoline, long mode)")
 expect(log.count("  CPU 3  APIC") >= 1, "cpu lists every core")
-runs = re.findall(r"par: 1 uloha (\d+) ms, (\d+) uloh najednou (\d+) ms, zrychleni (\d+)\.(\d+)x, vysledky (\w+)", log)
+runs = re.findall(r"par(?: sys)?: 1 uloha (\d+) ms, (\d+) uloh najednou (\d+) ms, zrychleni (\d+)\.(\d+)x, vysledky (\w+)", log)
 expect(len(runs) >= 3 and all(r[5] == "sedi" for r in runs), "parallel results are correct")
+expect("par sys:" in log and "par sys:" in log and "vysledky sedi" in log.split("par sys:")[1].split("\n")[0],
+       "programs making many system calls (outside the big lock) run correctly in parallel")
 speed = max(int(r[3]) + int(r[4]) / 100 for r in runs)
 cores = os.cpu_count() or 1
 if cores >= 2: expect(speed >= 1.4, f"real speed-up on {cores} host cores ({speed:.2f}x)")

@@ -14,6 +14,7 @@ struct Thread {
     uint64_t    id;
     char        name[24];
     ThreadState state;
+    bool        holds_bkl;      // owns the big kernel lock (released while switched out)
     uint8_t*    kstack;
     uint64_t    kstack_top;
     uint64_t    wake_tick;
@@ -24,8 +25,9 @@ struct Thread {
     alignas(16) uint8_t fpu[512];   // FXSAVE area
 };
 
-// Threads blocked on a condition. Use under IrqGuard:
+// Threads blocked on a condition, for code under the big kernel lock:
 //   IrqGuard g; while (!cond) wq.wait();
+// Wakers hold the big lock too, so the check and the sleep cannot miss them.
 struct WaitQueue {
     Thread* head = nullptr;
     void wait();          // interrupts must be disabled by the caller
