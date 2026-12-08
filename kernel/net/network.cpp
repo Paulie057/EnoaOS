@@ -57,9 +57,12 @@ void worker(void*) {
     for(;;) {
         {
             IrqGuard guard;
+            netif_poll_all();
+            if(ready) {
             if(card->link_up()) netif_set_link_up(&iface);
             else netif_set_link_down(&iface);
             card->receive(input);
+            }
             sys_check_timeouts();
         }
         sched::sleep_ms(2);                    // polled NICs: short interval keeps TCP throughput up
@@ -69,13 +72,15 @@ void worker(void*) {
 
 void network::init() {
     card=nic::probe(hwaddr);
+    lwip_init();
+    sched::spawn_kernel("netd",worker,nullptr);
     if(!card) return;
-    lwip_init(); ip4_addr_t any{};
+    ip4_addr_t any{};
     if(!netif_add(&iface,&any,&any,&any,nullptr,setup,ethernet_input)) return;
     netif_set_default(&iface); netif_set_up(&iface);
     if(card->link_up()) netif_set_link_up(&iface);
     if(dhcp_start(&iface)!=ERR_OK) return;
-    ready=sched::spawn_kernel("netd",worker,nullptr)!=nullptr;
+    ready=true;
 }
 
 void network::mac(unsigned char out[6]) { memcpy(out,hwaddr,6); }
@@ -126,7 +131,7 @@ bool network::fetch(const char* url,web::Page& page) {
         ksnprintf(page.text,sizeof(page.text),"Zadej adresu ve tvaru http://server/cesta nebo https://server/cesta.");
         return false;
     }
-    if(!net::online()) { ksnprintf(page.text,sizeof(page.text),"Síť ještě nemá připojení a adresu IPv4."); return false; }
+
     size_t got=0; char error[160];
     if(!http::exchange("GET",address,nullptr,nullptr,0,response,sizeof(response),&got,error,sizeof(error))) {
         ksnprintf(page.text,sizeof(page.text),"Stránku nelze načíst: %s",error);

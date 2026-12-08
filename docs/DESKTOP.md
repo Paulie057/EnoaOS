@@ -87,3 +87,15 @@ fallbacks remain. Windows reserve the dock area when dragged. The centered
 launcher has three application cards and separate logout/power controls.
 Closing it restores the prior window. The narrow layout keeps text labels.
 No network indicator or other unavailable system feature is simulated.
+
+### Local project preview
+
+Put project names in `/etc/studio.domains`, one ASCII hostname per line.
+These names resolve to 127.0.0.1 before /etc/hosts or DNS, including offline.
+For example, add `muj-projekt.cz`, start `bg preview /index.htm`, then open
+`http://muj-projekt.cz:8080/` in Enoa Web. Reload to read the saved file again.
+One preview process owns port 8080 and serves one HTML file at the root.
+
+The user ABI adds NET_LISTEN (27, TCP port) and NET_ACCEPT (28, listener fd).
+Listeners bind exclusively to 127.0.0.1. Accept waits for a connected fd;
+read/write/close reuse the connection ABI. Close the listener to release the port.

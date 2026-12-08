@@ -322,6 +322,18 @@ static void dispatch_locked(SyscallFrame* f) {
     case sys::NET_INFO:    r = sys_net_info(f->rdi); break;
     case sys::NET_RESOLVE: r = sys_net_resolve(f->rdi, f->rsi); break;
     case sys::NET_PING:    r = sys_net_ping(f->rdi, f->rsi, f->rdx); break;
+    case sys::NET_LISTEN:
+    case sys::NET_ACCEPT: {
+        int i = 0;
+        while (i < sys::MAX_SOCKETS && me->sockets[i]) ++i;
+        if (i == sys::MAX_SOCKETS) { r = sys::E_MFILE; break; }
+        if (f->rax == sys::NET_LISTEN) {
+            if (!f->rdi || f->rdi > 65535) { r = sys::E_INVAL; break; }
+            r = net::socket_listen(f->rdi, &me->sockets[i]);
+        } else r = net::socket_accept(socket_of(me, f->rdi), &me->sockets[i], &me->kill_requested);
+        if (!r) r = sys::SOCKET_FD_BASE+i;
+        break;
+    }
     case sys::NET_CONNECT: r = sys_net_connect(me, f->rdi, f->rsi, f->rdx, f->r10); break;
     case sys::LICENSE_INFO: {
         if (!user_ok(f->rdi, sizeof(sys::LicenseInfo), true)) { r = sys::E_FAULT; break; }

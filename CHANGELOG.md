@@ -210,6 +210,8 @@ Real PCs and laptops.
 
 ## [Unreleased]
 
+- Local HTML preview server, loopback listener and accept syscalls, and offline project hostnames.
+
 ### Added
 - Upload-ready Czech product website, real download metadata, SHA-256 checksums
   and a static channel.json generated from verified update packages in CI.

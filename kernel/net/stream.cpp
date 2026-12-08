@@ -88,7 +88,32 @@ void on_dns(const char*, const ip_addr_t* ip, void* arg) {
 }
 
 // "a.b.c.d name [name...]" lines; '#' comments
+bool same_host(const char* a, const char* b) {
+    size_t n = strlen(a), m = strlen(b);
+    if (n && a[n-1] == '.') --n;
+    if (m && b[m-1] == '.') --m;
+    return n == m && !lwip_strnicmp(a, b, n);
+}
+
 bool hosts_lookup(const char* host, ip_addr_t* out) {
+    // One project hostname per line. This table always wins over hosts and DNS.
+    uint8_t* names; uint64_t bytes;
+    if (vfs::read_all("/etc/studio.domains", &names, &bytes)) {
+        bool hit = false;
+        for (size_t i = 0; i < bytes && !hit;) {
+            size_t start = i;
+            while (i < bytes && names[i] != '\n') ++i;
+            size_t n = i-start;
+            if (n && names[start+n-1]=='\r') --n;
+            if (n && n < 128) {
+                char entry[128]; memcpy(entry, names+start, n); entry[n]=0;
+                hit = same_host(entry, host);
+            }
+            ++i;
+        }
+        kfree(names);
+        if (hit) { ip_addr_set_loopback(0,out); return true; }
+    }
     uint8_t* data; uint64_t size;
     if (!vfs::read_all("/etc/hosts", &data, &size)) return false;
     char* text = (char*)kmalloc(size + 1);
@@ -106,7 +131,7 @@ bool hosts_lookup(const char* host, ip_addr_t* out) {
             while (*p == ' ' || *p == '\t' || *p == '\r') p++;
             char* name = p; while (*p && *p != ' ' && *p != '\t' && *p != '\r') p++;
             char c = *p; *p = 0;
-            bool match = *name && !strcmp(name, host);
+            bool match = *name && same_host(name, host);
             *p = c;
             if (match && ipaddr_aton(addr, out)) { found = true; break; }
         }
@@ -133,17 +158,54 @@ bool wait_until(Stream* s, uint64_t deadline, bool (*done)(Stream*)) {
 
 namespace net {
 
+struct Listener { tcp_pcb* pcb; Stream* pending; };
+
+static err_t incoming(void* arg, tcp_pcb* pcb, err_t err) {
+    auto* l = static_cast<Listener*>(arg);
+    if (err != ERR_OK || !pcb) return err;
+    if (l->pending) { tcp_abort(pcb); return ERR_ABRT; }
+    auto* s = new Stream{};
+    s->pcb = pcb; s->state = Stream::Open;
+    tcp_arg(pcb, s); tcp_recv(pcb, on_recv); tcp_err(pcb, on_err);
+    l->pending = s;
+    return ERR_OK;
+}
+
+Listener* listen_local(uint16_t port) {
+    IrqGuard guard;
+    auto* pcb = tcp_new();
+    if (!pcb) return nullptr;
+    ip_addr_t addr; ip_addr_set_loopback(0, &addr);
+    auto* listening = tcp_bind(pcb, &addr, port)==ERR_OK ? tcp_listen(pcb) : nullptr;
+    if (!listening) { tcp_close(pcb); return nullptr; }
+    auto* l = new Listener{listening, nullptr};
+    tcp_arg(listening, l); tcp_accept(listening, incoming);
+    return l;
+}
+
+Stream* take_pending(Listener* l) {
+    IrqGuard guard;
+    Stream* s = l->pending; l->pending = nullptr; return s;
+}
+
+void close_listener(Listener* l) {
+    IrqGuard guard;
+    tcp_arg(l->pcb, nullptr); tcp_accept(l->pcb, nullptr); tcp_close(l->pcb);
+    close(l->pending); delete l;
+}
+
 bool online() { return !strcmp(network::status(), "Ethernet"); }
 
 Stream* connect(const char* host, uint16_t port, uint32_t timeout_ms, const char** error, Err* code) {
     Err why_code = DOWN;
     auto fail_out = [&](const char* why) -> Stream* { if (error) *error = why; if (code) *code = why_code; return nullptr; };
-    if (!online()) return fail_out("sit neni pripojena");
+    ip_addr_t ip;
+    bool local = hosts_lookup(host, &ip) || ipaddr_aton(host, &ip);
+    if (!(local && ip4_addr_isloopback(ip_2_ip4(&ip))) && !online()) return fail_out("sit neni pripojena");
     auto* s = new Stream{};
     s->port = port;
     s->state = Stream::Resolving;
-    ip_addr_t ip;
-    bool local = hosts_lookup(host, &ip);
+
     {
         IrqGuard g;
         if (local) { s->ip = ip; start_connect(s); }

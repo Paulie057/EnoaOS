@@ -50,6 +50,8 @@ jobs:
 
       - name: Socket system calls (ping, fetch over HTTP and HTTPS)
         run: make test-sockets
+      - name: Test offline project server
+        run: make test-preview
 
       - name: USB keyboard and mouse on a PC without PS/2 (xHCI, hot-plug)
         run: make test-usb
