@@ -93,6 +93,23 @@ jobs:
             build/enoa-web-qemu.png
           retention-days: 45
 
+  studio-setup:
+    name: Offline Studio and graphical setup
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install build and VM tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends clang lld nasm python3-pil fonts-dejavu-core mtools dosfstools gdisk qemu-system-x86 qemu-utils ovmf xorriso python3-cryptography
+      - name: Build boot media
+        run: make -j"$(nproc)" all iso
+      - name: Test offline project server
+        run: make test-preview
+      - name: Install graphically and export a Studio project
+        run: make test-guides
+
   crypto-and-licensing:
     name: Crypto and license tests
     runs-on: ubuntu-24.04

@@ -36,6 +36,8 @@ enum : long {
     TTY_SIZE   = 24,  // () -> columns << 16 | rows of the terminal (for full-screen programs)
     BRK        = 25,  // (uint64 new_end, 0 = query) -> heap end after the call (unchanged if refused)
     SEEK       = 26,  // (fd, int64 offset, whence SEEK_*) -> new position; 0..size of the file
+    NET_LISTEN = 27,  // (port) -> loopback-only listener fd
+    NET_ACCEPT = 28,  // (listener fd) -> connected fd
     COUNT
 };
 

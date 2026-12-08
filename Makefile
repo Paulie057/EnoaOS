@@ -63,7 +63,7 @@ FONT_INC   := $(BUILD)/gen/font8x16.inc
 FONT_TTF   ?= /usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf
 
 # ---- user programs: static ELF64, installed to /bin on the disk ----
-USER_PROGS    := hello bounce primes crash spawner cat ls mandel fputest note ping fetch par memtest edit lua
+USER_PROGS    := hello bounce primes crash spawner cat ls mandel fputest note ping fetch par memtest edit lua preview
 BUNDLE_PROGS  := enoa
 USER_ALL      := $(USER_PROGS) $(BUNDLE_PROGS)
 USER_CXXFLAGS := $(COMMON_FLAGS) -target x86_64-unknown-none-elf -fno-pic -fno-pie
@@ -425,3 +425,11 @@ test-web:
 
 test-network: $(ISO)
 	python3 scripts/network-test.py $(ISO)
+
+.PHONY: test-preview
+test-preview: $(IMG)
+	python3 scripts/preview-test.py $(IMG) $(OVMF_CODE) $(OVMF_VARS)
+
+.PHONY: test-guides
+test-guides: $(ISO)
+	bash scripts/guides-test.sh $(ISO) $(OVMF_CODE) $(OVMF_VARS)

@@ -12,7 +12,7 @@ import argparse, os, socket, subprocess, sys, time
 ap = argparse.ArgumentParser()
 ap.add_argument("out"); ap.add_argument("--disk", action="append", default=[]); ap.add_argument("--cdrom")
 ap.add_argument("--e1000",action="store_true")
-ap.add_argument("--nic",choices=["e1000","e1000e","pcnet","rtl8139"],help="attach a user-mode NIC of this model")
+ap.add_argument("--nic",choices=["e1000","e1000e","pcnet","rtl8139","none"],help="attach a user-mode NIC of this model")
 ap.add_argument("--usb", action="store_true", help="xHCI with a USB keyboard and mouse (keys go to the USB keyboard)")
 ap.add_argument("--no-ps2", action="store_true", help="machine without an i8042 controller, like many new PCs")
 ap.add_argument("--nvme", action="append", default=[], help="attach a raw image as an NVMe disk")
@@ -41,7 +41,8 @@ cmd = ["qemu-system-x86_64", "-machine", "q35" + (",i8042=off" if a.no_ps2 else 
        "-drive", "if=pflash,format=raw,file=" + vars_fd, "-serial", "file:" + a.out + ".serial.txt",
        "-monitor", "unix:%s,server,nowait" % sock]
 if a.e1000: cmd += ["-nic", "user,model=e1000"]
-if a.nic: cmd += ["-nic", "user,model=" + a.nic]
+if a.nic == "none": cmd += ["-nic", "none"]
+elif a.nic: cmd += ["-nic", "user,model=" + a.nic]
 for d in a.disk: cmd += ["-drive", "format=raw,file=" + d]
 for i, d in enumerate(a.nvme):
     cmd += ["-drive", "if=none,id=nvm%d,format=raw,file=%s" % (i, d), "-device", "nvme,serial=ENOA%04d,drive=nvm%d" % (i, i)]

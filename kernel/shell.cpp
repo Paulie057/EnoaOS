@@ -18,6 +18,7 @@
 #include "net/stream.h"
 #include "sys/appearance.h"
 #include "sys/installer.h"
+#include "sys/guides.h"
 #include "sys/system.h"
 #include "sys/updater.h"
 #include "sys/update_channel.h"
@@ -196,6 +197,8 @@ void browser_key(uint8_t c) {
 
 // 0 = ordinary shell input, 1 = handled by desktop, 2 = logout requested.
 int desktop_input(uint8_t c) {
+    if(c==5){guides::studio("");return 1;}
+    if(c==11 && sys_info::live()){guides::install();return 1;}
     if(c==2){cmd_web("");return 1;}
     if(c==29){navigate("enoa:sit");return 1;}
     if(console::overlay()==console::Overlay::Browser && c!=20 && c!=4 && c!=31 && c!=30 && c!=28) {
@@ -854,8 +857,9 @@ void cmd_bundles(const char* arg) {
 }
 
 // ---------------------------------------------------------------- installer
-void cmd_install(const char*) {
+void cmd_install(const char* arg) {
     if (!sys_info::live()) { err("  install funguje jen po spusteni z instalacniho ISO (pro aktualizaci: update)\n"); return; }
+    if(console::desktop_enabled() && strcmp(arg,"text")){guides::install();return;}
     installer::Target t[8];
     int n = installer::find_targets(t, 8);
     if (!n) { err("  nenalezen zadny SATA ani NVMe disk - ve VirtualBoxu pridej pevny disk na radic SATA\n"); return; }
@@ -1090,6 +1094,7 @@ const Cmd CMDS[] = {
     {"license",  cmd_license,  "licence EnoaOS (activate, remove, editions)"},
     {"wallpaper",cmd_wallpaper,"tapeta plochy (od edice Osobni)"},
     {"bundles",  cmd_bundles,  "baliky aplikaci (bundles install JMENO)"},
+    {"studio",guides::studio,"vizualni tvorba webove stranky"},
     {"install",  cmd_install,  "instalace z ISO na disk (live rezim)"},
     {"update",   cmd_update,   "aktualizace systemu (status, apply, rollback)"},
     {"disks",    cmd_disks,    "disky, oddily, souborovy system"},
@@ -1131,6 +1136,7 @@ void first_boot_setup() {
     kprintf("\n  ==== Vitej v EnoaOS - prvni spusteni ====\n\n");
     kreset_color();
     if (!vfs::root_fs() || !vfs::root_fs()->writable()) { err("  disk neni zapisovatelny - ucet nelze ulozit\n"); return; }
+    if(console::desktop_enabled() && guides::local_account())return;
     char name[users::NAME_MAX + 1], pw[64], host[32];
     for (;;) {
         kprintf("  jmeno uzivatele (mala pismena): ");
@@ -1279,7 +1285,7 @@ void run(const enoa::BootInfo* bi) {
     }
     {
         IrqGuard g;
-        console::set_desktop(true);console::pointer_enable();
+        console::installer_shortcut(sys_info::live());console::set_desktop(true);console::pointer_enable();
     }
     if (sys_info::live()) {
         static users::User live{"live", true, "/"};

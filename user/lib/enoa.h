@@ -65,6 +65,9 @@ inline long syscall4(long n, long a, long b, long c, long d) {
     return r;
 }
 
+inline int net_listen(uint16_t port) { return syscall1(sys::NET_LISTEN, port); }
+inline int net_accept(int fd) { return syscall1(sys::NET_ACCEPT, fd); }
+
 // ---- networking (fds from connect work with read/write/close)
 inline int  net_info(sys::NetInfo* out)                 { return (int)syscall1(sys::NET_INFO, (long)out); }
 inline int  resolve(const char* host, uint8_t ip[4])    { return (int)syscall2(sys::NET_RESOLVE, (long)host, (long)ip); }

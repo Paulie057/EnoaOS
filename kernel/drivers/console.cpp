@@ -336,9 +336,10 @@ void app_icon(unsigned x,unsigned y,unsigned id,unsigned size){
         }
     }
 }
-const char* shortcut_names[]={"Soubory","Terminál","Web","Nastavení"};
-constexpr unsigned shortcut_icons[]={1,0,4,2};
-constexpr int shortcut_keys[]={28,20,2,30};
+bool installer_available=false;
+const char* shortcut_names[]={"Soubory","Terminál","Web","Nastavení","Studio","Instalace"};
+constexpr unsigned shortcut_icons[]={1,0,4,2,0,3};
+constexpr int shortcut_keys[]={28,20,2,30,5,11};
 Surface shortcut_box(unsigned i) {
     unsigned rows=(fb_h-44-PANEL_H)/88;
     if(!rows) rows=1;
@@ -361,11 +362,11 @@ int exposed_shortcut(int x,int y) {
     default: return 0;
     }
     if(!window.contains(x,y))
-        for(unsigned i=0;i<4;i++) if(shortcut_box(i).contains(x,y)) return shortcut_keys[i];
+        for(unsigned i=0;i<5u+installer_available;i++) if(shortcut_box(i).contains(x,y)) return shortcut_keys[i];
     return 0;
 }
 void paint_shortcuts() {
-    for(unsigned i=0;i<4;i++) {
+    for(unsigned i=0;i<5u+installer_available;i++) {
         auto b=shortcut_box(i);
         app_icon(b.x+18,b.y+2,shortcut_icons[i],52);
         unsigned chars=i==3?9:i==1?8:strlen(shortcut_names[i]);
@@ -527,6 +528,65 @@ void paint_auth() {
     centered(y + h - 34, input_cz?"CZ QWERTZ | Ctrl+Alt+U: US":"US QWERTY | Ctrl+Alt+C: CZ", 0x8ABFFF, 1);
 }
 
+char wizard_app[40],wizard_title[128],wizard_value[256],wizard_action[32];
+bool wizard_choices,wizard_palette;
+int wizard_layout, wizard_theme, hovered_option=-1;
+Surface wizard_box() {
+    int w=fb_w>=740?700:int(fb_w)-24, h=fb_h>=530?430:int(fb_h)-32;
+    return {(int(fb_w)-w)/2,(int(fb_h)-h)/2,w,h};
+}
+void paint_wizard() {
+    auto b=wizard_box();
+    constexpr unsigned bg=0x172638, card=0x25394D, bright=0xE8F4FF;
+    unsigned accent=wizard_theme==1?0xDFA665:wizard_theme==2?0xAC9DE3:0x74D7CB;
+    shadow(b.x,b.y,b.w,b.h);round_rect(b.x,b.y,b.w,b.h,16,bg);
+    scaled_text(b.x+24,b.y+16,wizard_app,accent,1);
+    scaled_text(b.x+24,b.y+46,wizard_title,bright,1);
+    round_rect(b.x+20,b.y+78,b.w-40,44,8,card);
+    if(wizard_layout>=0) {
+        const char* forms[]={"Úvod","Panel","Galerie"};
+        const char* colors[]={"Máta","Jantar","Levandule"};
+        bool picking_theme=wizard_palette;
+        int step=(b.w-40)/3;
+        for(int i=0;i<3;i++) {
+            bool selected=i==(picking_theme?wizard_theme:wizard_layout);
+            unsigned tile=selected?0x39576A:card;
+            round_rect(b.x+20+i*step,b.y+78,step-3,44,7,tile);
+            text(b.x+32+i*step,b.y+92,picking_theme?colors[i]:forms[i],selected?accent:bright,tile);
+        }
+    } else if(wizard_choices) {
+        text(b.x+32,b.y+92,"<",accent,card);
+        text(b.x+b.w-44,b.y+92,">",accent,card);
+    }
+    unsigned cap=(b.w-122)/8;
+    char value[96];unsigned n=0;
+    while(wizard_value[n] && n<cap && n+1<sizeof(value)){value[n]=wizard_value[n];++n;}
+    value[n]=0;if(wizard_layout<0)text(b.x+58,b.y+92,value,bright,card);
+    if(wizard_layout>=0) {
+        unsigned x=b.x+20,y=b.y+138,w=b.w-40,h=b.h-202;
+        round_rect(x,y,w,h,7,0xF0F3F4);
+        unsigned band=wizard_layout==1?w/3:w;
+        round_rect(x,y,band,wizard_layout==1?h:h/3,6,accent);
+        unsigned col=wizard_layout==1?x+band+12:x+16;
+        unsigned top=wizard_layout==1?y+12:y+h/3+8;
+        scaled_text(col,top,wizard_layout==2?"Moje projekty":"Moje stránka",0x21384C,1);
+        if(h>=104) {
+            scaled_text(x+12,y+10,"Portfolio",0x21384C,1);
+            if(wizard_layout==2) {
+                unsigned step=(w-32)/3;
+                for(unsigned i=0;i<3;i++) {
+                    unsigned left=col+i*step;
+                    round_rect(left,top+24,step-8,34,6,0xFFFFFF);
+                    char label[]="Projekt 1";label[8]=char('1'+i);
+                    text(left+8,top+32,label,0x21384C,0xFFFFFF);
+                }
+            } else scaled_text(col,top+24,"Tady začíná můj projekt.",0x456071,1);
+        }
+    }
+    text(b.x+24,b.y+b.h-37,"Esc",0xBED1DD,bg);
+    round_rect(b.x+b.w-160,b.y+b.h-48,140,34,8,accent);
+    text(b.x+b.w-146,b.y+b.h-39,wizard_action,0x122739,accent);
+}
 void paint_desktop() {
     for (uint32_t y = 0; y < fb_h; y++) {
         auto* line = line_ptr(y);
@@ -537,6 +597,7 @@ void paint_desktop() {
         paint_auth();
         return;
     }
+    if(active_overlay==console::Overlay::Wizard){paint_wizard();return;}
     paint_shortcuts();
     // Keep the license notice on the desktop, outside the terminal contents.
     blend_watermark(0, 0, fb_w, fb_h);
@@ -692,7 +753,7 @@ void set_status(const char* left, const char* right) {
     i = 0;
     for (; right[i] && i + 1 < sizeof(status_right); i++) status_right[i] = right[i];
     status_right[i] = 0;
-    if (active_overlay == Overlay::Login || active_overlay == Overlay::Update) return;
+    if (active_overlay == Overlay::Login || active_overlay == Overlay::Update || active_overlay == Overlay::Wizard) return;
     hide_pointer(); paint_status(); draw_pointer();
 }
 
@@ -857,6 +918,18 @@ void putc(char byte) {
 }
 
 bool browser_can_scroll(){return more_lines;}
+void installer_shortcut(bool live){installer_available=live;}
+void wizard(const char* app,const char* title,const char* value,const char* action,bool choices,int layout,int theme,bool palette) {
+    bool open=active_overlay==Overlay::Wizard;
+    auto copy=[](auto& out,const char* in) {
+        size_t n=strlen(in); if(n>=sizeof(out)) n=sizeof(out)-1;
+        memcpy(out,in,n);out[n]=0;
+    };
+    copy(wizard_app,app);copy(wizard_title,title);copy(wizard_value,value);copy(wizard_action,action);
+    wizard_choices=choices;
+    wizard_layout=layout;wizard_theme=theme;wizard_palette=palette;active_overlay=Overlay::Wizard;
+    if(open){hide_pointer();paint_wizard();draw_pointer();}else repaint();
+}
 void set_indicators(const char* net,const char* clock) {
     unsigned n=0;
     while(net[n] && n+1<sizeof(net_label)){net_label[n]=net[n];++n;} net_label[n]=0;
@@ -885,6 +958,21 @@ int pointer_event(int dx,int dy,uint8_t b){
  if(x<0)x=0;if(y<32)y=32;if(x+w>int(fb_w))x=fb_w-w;if(y+h>int(fb_h)-int(PANEL_H))y=fb_h-PANEL_H-h;
  if(drag==1){win_x=x;win_y=y;view_x=win_x+8;view_y=win_y+TITLE_H+8-CH;}else{files_x=x;files_y=y;}repaint();return 0;}
 
+ if(active_overlay==Overlay::Wizard) {
+    auto box=wizard_box(); int x=mx-box.x,y=my-box.y;
+    if(wizard_layout>=0 && y>=78 && y<122 && x>=20 && x<20+3*((box.w-40)/3)) {
+        int option=(x-20)/((box.w-40)/3);
+        if(hovered_option!=option || click) key=1+option;
+        hovered_option=option;draw_pointer();return key;
+    }
+    hovered_option=-1;
+    if(click && box.contains(mx,my)) {
+        if(y>=box.h-48 && y<box.h-14 && x>=box.w-160 && x<box.w-20) key='\n';
+        else if(y>=box.h-48 && x<70) key=27;
+        else if(wizard_choices && y>=78 && y<122) key=x<box.w/2?16:14;
+    }
+    draw_pointer();return key;
+ }
  if(click&&active_overlay!=Overlay::Login&&active_overlay!=Overlay::Update){
  auto dock=dock_box();
  if(my<32) {

@@ -5,6 +5,7 @@
 #include "tls.h"
 #include "../../common/syscalls.h"
 #include "../sched/timer.h"
+#include "../sched/sched.h"
 
 namespace net {
 
@@ -12,6 +13,7 @@ struct Socket {
     bool         tls;
     Stream*      stream;
     tls::Conn*   conn;
+    Listener* listener;
 };
 
 namespace {
@@ -34,7 +36,7 @@ int error_code(int err) {
 long socket_connect(const char* host, uint16_t port, bool use_tls, uint32_t timeout_ms, Socket** out) {
     if (!timeout_ms || timeout_ms > 60000) timeout_ms = 15000;
     Err code = OK;
-    auto* s = new Socket{use_tls, nullptr, nullptr};
+    auto* s = new Socket{use_tls, nullptr, nullptr, nullptr};
     if (use_tls) {
         char why[96];
         s->conn = tls::connect(host, port, timeout_ms, why, sizeof(why), &code);
@@ -48,7 +50,27 @@ long socket_connect(const char* host, uint16_t port, bool use_tls, uint32_t time
     return 0;
 }
 
+long socket_listen(uint16_t port, Socket** out) {
+    auto* l = listen_local(port);
+    if (!l) return sys::E_IO;
+    *out = new Socket{false, nullptr, nullptr, l};
+    return 0;
+}
+
+long socket_accept(Socket* s, Socket** out, volatile bool* cancel) {
+    if (!s || !s->listener) return sys::E_BADF;
+    while (!*cancel) {
+        if (auto* stream = take_pending(s->listener)) {
+            *out = new Socket{false, stream, nullptr, nullptr};
+            return 0;
+        }
+        sched::sleep_ms(5);
+    }
+    return sys::E_INTR;
+}
+
 long socket_read(Socket* s, void* buf, size_t len, volatile bool* cancel) {
+    if (s->listener) return sys::E_BADF;
     if (s->tls) {
         long n = tls::read(s->conn, buf, len);   // the TLS layer waits up to its connect timeout
         return n < 0 ? sys::E_IO : n;
@@ -64,13 +86,15 @@ long socket_read(Socket* s, void* buf, size_t len, volatile bool* cancel) {
 }
 
 long socket_write(Socket* s, const void* buf, size_t len) {
+    if (s->listener) return sys::E_BADF;
     long n = s->tls ? tls::write(s->conn, buf, len) : send(s->stream, buf, len, IO_TIMEOUT);
     return n < 0 ? sys::E_CONNRESET : n;
 }
 
 void socket_close(Socket* s) {
     if (!s) return;
-    if (s->tls) tls::close(s->conn); else close(s->stream);
+    if (s->listener) close_listener(s->listener);
+    else if (s->tls) tls::close(s->conn); else close(s->stream);
     delete s;
 }
 

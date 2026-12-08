@@ -213,7 +213,7 @@ int find_targets(Target* out, int max) {
     return n;
 }
 
-int install_clean(BlockDevice* disk) {
+int install_clean(BlockDevice* disk,const char* language,const char* keymap) {
     uint64_t first, last;
     kprintf("  [1/4] tabulka oddilu GPT...\n");
     int e = write_gpt(disk, &first, &last);
@@ -232,6 +232,10 @@ int install_clean(BlockDevice* disk) {
     if (!e) {
         kprintf("  [4/4] konfigurace (%d souboru)...\n", files);
         e = sys_info::write_os_release(MNT, sys_info::version());
+    }
+    if (!e && language && keymap) {
+        e = vfs::write_all("/mnt/etc/keymap", keymap, strlen(keymap));
+        if (!e) e = vfs::write_all("/mnt/etc/setup.lang", language, strlen(language));
     }
     unmount_target();
     return e;

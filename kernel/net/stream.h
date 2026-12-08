@@ -9,6 +9,10 @@
 namespace net {
 
 struct Stream;
+struct Listener;
+Listener* listen_local(uint16_t port);
+Stream* take_pending(Listener* l);
+void close_listener(Listener* l);
 
 enum Err { OK = 0, DOWN, DNS, REFUSED, TIMEOUT, RESET, NOMEM, TLS };
 

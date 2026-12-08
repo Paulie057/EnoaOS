@@ -14,7 +14,7 @@ struct Target {
 };
 
 int  find_targets(Target* out, int max);            // whole SATA disks
-int  install_clean(BlockDevice* disk);               // erases the disk: GPT + FAT32 + system files
+int  install_clean(BlockDevice* disk,const char* language=nullptr,const char* keymap=nullptr);               // erases the disk: GPT + FAT32 + system files
 int  upgrade(BlockDevice* disk);                     // replaces system files, keeps /etc, /home, /apps
 
 // Copies a directory tree. Used by the installer and the updater.
