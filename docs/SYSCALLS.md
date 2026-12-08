@@ -22,7 +22,7 @@ invalid pointer returns `E_FAULT` instead of crashing the kernel.
 |---|---|---|---|
 | 0 | `EXIT` | `int code` | does not return |
 | 1 | `WRITE` | `fd, const void* buf, size_t len` | bytes written; fd 1 and 2 are the console |
-| 2 | `READ_CHAR` | – | next key (blocking), `-1` if the process is being killed |
+| 2 | `READ_CHAR` | `flags` (1 = do not block) | next byte of keyboard input (UTF-8; arrows and editing keys as VT100 sequences), `E_AGAIN` if none and not blocking, `-1` if the process is being killed |
 | 3 | `SLEEP_MS` | `uint64 ms` | 0 |
 | 4 | `YIELD` | – | 0 |
 | 5 | `GETPID` | – | process id |
@@ -44,8 +44,31 @@ invalid pointer returns `E_FAULT` instead of crashing the kernel.
 | 21 | `NET_RESOLVE` | `const char* host, uint8 ip[4]` | 0; dotted address, `/etc/hosts`, then DNS |
 | 22 | `NET_PING` | `const uint8 ip[4], uint16 seq, uint32 timeout_ms` | round trip in microseconds |
 | 23 | `NET_CONNECT` | `const char* host, uint16 port, uint32 flags, uint32 timeout_ms` | socket fd 32–39 |
+| 24 | `TTY_SIZE` | – | `columns << 16 \| rows` of the terminal |
+| 25 | `BRK` | `uint64 new_end` (0 = query) | end of the heap after the call; unchanged if refused |
+| 26 | `SEEK` | `fd, int64 offset, whence` | new position; `SEEK_SET 0`, `SEEK_CUR 1`, `SEEK_END 2`, only within the file |
 
 Open flags: `O_READ 1`, `O_WRITE 2`, `O_CREATE 4`, `O_TRUNC 8`, `O_APPEND 16`.
+
+`E_AGAIN` is -11.
+
+## Terminal
+
+The console understands ANSI/VT100 escape sequences: cursor movement and
+positioning (`CSI A B C D G d H f`), erasing (`CSI J K`), save/restore
+(`CSI s u`, `ESC 7 8`), showing/hiding the cursor (`CSI ?25 h/l`) and colours
+(`SGR` 0, 1, 7, 22, 27, 30–37, 39, 40–47, 49, 90–97, 100–107, 256 colours
+`38;5;n` and true colour `38;2;r;g;b`). Attributes are reset when a program
+exits. Keys arrive as VT100 sequences: arrows `ESC [ A/B/C/D`, Home `ESC [ H`,
+End `ESC [ F`, Insert/Delete `ESC [ 2~ / 3~`, PgUp/PgDn `ESC [ 5~ / 6~`;
+Ctrl+letter is the control byte (Ctrl+S = 19). `user/edit.cpp` is a complete
+full-screen example.
+
+## Memory
+
+The heap starts right after the program image and grows with `BRK` (zeroed
+pages, at most 1 GiB). `libenoa` has `malloc`/`free`/`calloc`/`realloc` and
+`new`/`delete` on top of it.
 
 Programs are found in `/bin`, then in installed bundles (`/apps/<bundle>/`).
 
@@ -106,7 +129,7 @@ struct DirEntry {
 ## Process start
 
 - Programs are static ELF64 executables (`ET_EXEC`) loaded at or above `0x10000`.
-- The stack is 64 KiB below `0x00007FFFFFFFF000`.
+- The stack is 1 MiB below `0x00007FFFFFFFF000`.
 - `rdi` holds a pointer to the argument string (one string, at most 200 bytes);
   `libenoa`'s `crt0` keeps it for `enoa::args()`.
 - SSE is available; the FPU state is private to each thread.
@@ -128,4 +151,15 @@ struct DirEntry {
    ```
 
 2. Add `myprog` to `USER_PROGS` in the `Makefile`.
-3. `make run`, then in the shell: `run myprog some arguments`.
+3. `make run`, then in the shell: `myprog some arguments`.
+
+## C programs
+
+`user/libc` is a small C library for portable C code: `stdio.h` (buffered
+`FILE`, `printf` family including `%a`/`%g`, `fopen`/`fseek`/`tmpfile`,
+stdin with line editing and history), `stdlib.h`, `string.h`, `ctype.h`,
+`math.h` (x87 extended precision), `setjmp.h`, `time.h` (UTC), `errno.h`,
+`locale.h` ("C") and `signal.h` (accepted, never delivered). C sources are
+compiled with `$(USER_CFLAGS)` and `-Dmain=__enoa_c_main`, then linked with
+`$(LIBC_OBJ) $(USER_LIB_OBJ)`; `main(argc, argv)` gets the arguments split at
+spaces (double quotes group them). Lua 5.4 (`/bin/lua`) is built this way.

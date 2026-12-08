@@ -4,6 +4,37 @@ All notable changes to EnoaOS are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/) (pre-1.0: minor versions may change the ABI).
 
+## [0.8.0] - 2026-12-08
+
+Developer tools: EnoaOS can now be used to write and run code on the system itself.
+
+### Added
+- `edit`: full-screen text editor with syntax highlighting (C/C++, JavaScript/
+  TypeScript, Python, Lua, Rust, Go, shell, JSON, Makefile, Markdown), line
+  numbers, auto-indent, find, go to line, cut/paste/duplicate line, undo,
+  UTF-8 cursor movement and CRLF preservation. `make test-edit`.
+- Lua 5.4.7 (MIT, pinned release commit, built at build time): `lua` starts a
+  REPL with line editing and history, `lua file.lua` runs a script; `require`
+  searches `/lib/lua` and the current directory. 18 files of the official Lua
+  test suite pass on EnoaOS. `make test-lua`.
+- C library in `user/libc` for ported C code: buffered `stdio` (files, seek,
+  `tmpfile`, `printf` family with `%g`/`%e`/`%a`), `stdlib` (`strtod` with hex
+  floats, `qsort`), `string`, `ctype`, `math` (x87 extended precision),
+  `setjmp`, `time`, `errno`, `locale`, `signal`.
+- Terminal: ANSI/VT100 escape sequences (cursor movement and positioning,
+  erasing, save/restore, cursor visibility, 16/256/true-colour foreground and
+  background, bold, reverse) and VT100 key sequences for arrows, Home/End,
+  Insert/Delete and PgUp/PgDn. Attributes are reset when a program exits.
+- System calls `TTY_SIZE` (24), `BRK` (25) and `SEEK` (26); `READ_CHAR` takes
+  a flag for non-blocking reads (`E_AGAIN`).
+- Per-process heap (up to 1 GiB) with `malloc`/`free`/`calloc`/`realloc` and
+  `new`/`delete` in `libenoa`; `memtest` exercises the allocator.
+
+### Changed
+- User stacks are 1 MiB (were 64 KiB).
+- `libenoa`'s `printf` supports the C99 conversions, flags, width and
+  precision (including `*`), and floating point formats.
+
 ## [0.7.7] - 2026-12-08
 
 ### Changed

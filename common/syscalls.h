@@ -10,7 +10,7 @@ namespace sys {
 enum : long {
     EXIT       = 0,   // (int code)
     WRITE      = 1,   // (fd, const void* buf, size_t len); fd 1/2 = console
-    READ_CHAR  = 2,   // () -> blocking keyboard read
+    READ_CHAR  = 2,   // (flags: 1 = do not block) -> next keyboard byte (UTF-8; arrows etc. as VT100 sequences), E_AGAIN if none
     SLEEP_MS   = 3,   // (uint64 ms)
     YIELD      = 4,
     GETPID     = 5,
@@ -33,9 +33,13 @@ enum : long {
     NET_PING   = 22,  // (const uint8 ip[4], uint16 seq, uint32 timeout_ms) -> round trip in microseconds
     NET_CONNECT = 23, // (const char* host, uint16 port, uint32 flags NET_*, uint32 timeout_ms) -> fd
                       //   the fd works with READ (0 = peer closed), WRITE and CLOSE
+    TTY_SIZE   = 24,  // () -> columns << 16 | rows of the terminal (for full-screen programs)
+    BRK        = 25,  // (uint64 new_end, 0 = query) -> heap end after the call (unchanged if refused)
+    SEEK       = 26,  // (fd, int64 offset, whence SEEK_*) -> new position; 0..size of the file
     COUNT
 };
 
+enum : uint32_t { SEEK_SET = 0, SEEK_CUR = 1, SEEK_END = 2 };
 enum : uint32_t { O_READ = 1, O_WRITE = 2, O_CREATE = 4, O_TRUNC = 8, O_APPEND = 16 };
 enum : uint32_t { NET_TLS = 1 };          // NET_CONNECT: TLS 1.2 with certificate validation
 constexpr int SOCKET_FD_BASE = 32, MAX_SOCKETS = 8;
@@ -66,6 +70,6 @@ struct LicenseInfo {
 };
 
 enum : long { E_PERM = -1, E_IO = -5, E_EXIST = -17, E_NOSPC = -28, E_ROFS = -30, E_NOTEMPTY = -39, E_BADF = -9, E_MFILE = -24, E_FAULT = -14, E_INVAL = -22, E_NOENT = -2, E_NOSYS = -38,
-               E_INTR = -4, E_NOMEM = -12, E_NETDOWN = -100, E_CONNRESET = -104, E_TIMEDOUT = -110,
+               E_INTR = -4, E_AGAIN = -11, E_NOMEM = -12, E_NETDOWN = -100, E_CONNRESET = -104, E_TIMEDOUT = -110,
                E_CONNREFUSED = -111, E_NOHOST = -200, E_TLS = -201 };
 }

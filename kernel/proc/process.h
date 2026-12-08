@@ -26,13 +26,18 @@ struct Process {
     net::Socket*      sockets[8];  // fds 32..39 (sys::SOCKET_FD_BASE)
     char              path[64];
     char              cwd[64];
+    uint64_t          heap_start, heap_end;   // brk area right after the program image
 };
 
 namespace process {
 
 constexpr int MAX = 64;
 constexpr uint64_t USER_STACK_TOP  = 0x00007FFFFFFFF000ULL;
-constexpr uint64_t USER_STACK_SIZE = 64 * 1024;
+constexpr uint64_t USER_STACK_SIZE = 1024 * 1024;     // interpreters recurse deeply
+constexpr uint64_t HEAP_MAX        = 1ULL << 30;       // per process
+
+// brk(): grows or shrinks the heap; returns the current end (0 = query)
+uint64_t brk(Process* p, uint64_t new_end);
 
 constexpr int MAX_FDS = 16;
 constexpr int ARGS_MAX = 200;

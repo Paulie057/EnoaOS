@@ -9,6 +9,6 @@ while IFS= read -r f; do
     if ! head -n 3 "$f" | grep -q "SPDX-License-Identifier: LicenseRef-EnoaSoft-Source-Available"; then
         echo "missing header: $f"; missing=1
     fi
-done < <(git ls-files '*.cpp' '*.h' '*.asm' '*.ld' '*.py' '*.sh' 'Makefile')
+done < <(git ls-files '*.c' '*.cpp' '*.h' '*.asm' '*.ld' '*.py' '*.sh' 'Makefile')
 if (( missing )); then echo "Add the header described in CONTRIBUTING.md"; exit 1; fi
 echo "all source files have license headers"

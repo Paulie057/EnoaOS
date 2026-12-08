@@ -68,8 +68,9 @@ user programs and has local user accounts.
 | **System** | CMOS real-time clock · SHA-256/SHA-512 · RDRAND entropy · local user accounts (`/etc/passwd`, salted and stretched hashes) · first-boot setup · login |
 | **Install & update** | Installer/live ISO for VirtualBox and USB · live system from a RAM disk · GPT + FAT32 formatting · clean install or in-place upgrade keeping user data · signed `.enu` update packages with backup and rollback · online update channel over HTTPS |
 | **Licensing** | Ed25519-signed license keys verified offline · Free / Osobni / EnoaSoft editions · "Activate EnoaOS" watermark · edition-gated wallpapers and app bundles · key issuing tool |
+| **Developer tools** | ANSI/VT100 terminal (256 and true colours, cursor control, VT keys) · `edit`, a full-screen editor with syntax highlighting for C/C++, JS/TS, Python, Lua, Rust, Go, shell, JSON, Makefile and Markdown · **Lua 5.4** with an interactive REPL · a C library (`stdio`, `stdlib`, `string`, `math`, `setjmp`, `time`) for porting C code · `malloc`/`new` for programs · 1 MiB stacks |
 | **Shell** | `ls cd pwd cat mkdir rm touch cp echo >` · `run bg ps kill` · `disks lspci acpi cpu mem` · `whoami users useradd passwd logout` · `license wallpaper bundles` · `date uptime reboot shutdown` |
-| **Programs** | `hello`, `note`, `cat`, `ls`, `mandel`, `bounce`, `primes`, `fputest`, `spawner`, `crash`, plus `enoa` (EnoaSoft bundle), built against `libenoa` |
+| **Programs** | `edit`, `lua`, `hello`, `note`, `cat`, `ls`, `mandel`, `bounce`, `primes`, `fputest`, `spawner`, `crash`, plus `enoa` (EnoaSoft bundle), built against `libenoa` |
 
 ## Quick start
 
@@ -140,6 +141,8 @@ for native Enoa Engine, development tools and eventually VS Code / Code - OSS.
 
 ```text
 paulie@devbox /home/paulie > help                     # all commands
+paulie@devbox /home/paulie > edit main.c               # full-screen editor: ^S save, ^Q quit, ^F find
+paulie@devbox /home/paulie > lua                      # Lua 5.4 REPL (Ctrl+D quits); lua script.lua runs a file
 paulie@devbox /home/paulie > ls /bin                  # installed programs
 paulie@devbox /home/paulie > run hello                # a ring-3 program that reads the keyboard
 paulie@devbox /home/paulie > bg bounce                # graphics animation in the background
@@ -155,7 +158,9 @@ paulie@devbox /home/paulie > update                   # version, update apply FI
 ```
 
 Writing your own program takes one C++ file in `user/` and one line in the
-`Makefile`; see [docs/SYSCALLS.md](docs/SYSCALLS.md#writing-a-program).
+`Makefile`; see [docs/SYSCALLS.md](docs/SYSCALLS.md#writing-a-program). C code
+builds against `user/libc` ([C programs](docs/SYSCALLS.md#c-programs)), and Lua
+scripts run directly on the system.
 
 ## Project layout
 
@@ -174,10 +179,11 @@ kernel/
   sys/                 user accounts, licensing, wallpapers and bundles
   lib/                 printf, strings, crypto, locks
   shell.cpp            built-in shell
-user/                libenoa runtime + programs installed to /bin
+user/                libenoa runtime (malloc, printf) + programs installed to /bin
+  libc/                C library for ported C programs (Lua is built with it)
 rootfs/              files copied into the root of the disk image (incl. /system/bundles)
 keys/dev/            public DEVELOPMENT license signing key pair (tests only)
-tests/               host-side crypto tests
+tests/               host-side unit tests, Lua test scripts
 tools/               font generator, license key tool, update package tool
 scripts/             smoke/install/license tests, QEMU scenario runner, VirtualBox VM script
 docs/                architecture, build guide, syscall reference, roadmap
@@ -238,10 +244,10 @@ period, background renewal) against the [activation server](server/activation/RE
 - [x] **0.7.5** All CPU cores (SMP with a big kernel lock), exFAT read/write
 - [x] **0.7.6** Scheduler, timer and memory allocators leave the big kernel lock
 - [x] **0.7.7** File I/O outside the big kernel lock, wake-up IPIs for idle cores
-- [ ] **0.7.x** virtio-net, TLS 1.3
-- [ ] **0.8** Desktop (first steps): mouse, compositor, windows, EnoaOS Terminal
-- [ ] **0.9** libc, pipes, `fork`/`exec`
-- [ ] **0.10** Fine-grained kernel locks, Wi-Fi, graphical installer
+- [x] **0.8** Developer tools: ANSI terminal, `edit` with syntax highlighting, user heap + `malloc`, C library, Lua 5.4
+- [ ] **0.8.x** virtio-net, TLS 1.3, touchpads (I²C HID)
+- [ ] **0.9** Pipes, `fork`/`exec`, a C compiler on EnoaOS
+- [ ] **0.10** Network and console outside the big kernel lock, Wi-Fi, graphical installer
 - [ ] **1.0** Developer toolchain on EnoaOS: compiler, git, editor, Enoa Engine
 
 The full plan is in [docs/ROADMAP.md](docs/ROADMAP.md).

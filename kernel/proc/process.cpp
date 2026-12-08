@@ -78,8 +78,9 @@ Process* spawn(const char* program, const char* args, const char* cwd, bool deta
     uint64_t entry = 0;
     const char* err = nullptr;
     if (!p->as) err = "nedostatek pameti";
-    else if (!elf::load(p->as, image, image_size, &entry, &err)) {}
+    else if (!elf::load(p->as, image, image_size, &entry, &err, &p->heap_start)) {}
     else if (!map_user_stack(p->as)) err = "nelze alokovat zasobnik";
+    p->heap_end = p->heap_start;
     kfree(image);
     if (err) {
         if (p->as) vmm::destroy_user_space(p->as);
@@ -159,6 +160,25 @@ void on_reap(Process* p) {
 void for_each(void (*fn)(Process*, void*), void* ctx) {
     IrqGuard g;
     for (auto& p : table) if (p.used && !p.exited) fn(&p, ctx);
+}
+
+
+uint64_t brk(Process* p, uint64_t want) {
+    if (!want) return p->heap_end;
+    if (want < p->heap_start || want > p->heap_start + HEAP_MAX || want >= USER_STACK_TOP - USER_STACK_SIZE) return p->heap_end;
+    uint64_t old_top = (p->heap_end + 0xFFF) & ~0xFFFULL, new_top = (want + 0xFFF) & ~0xFFFULL;
+    for (uint64_t v = old_top; v < new_top; v += 4096) {          // grow: zeroed pages
+        uint64_t phys = pmm::alloc_page();
+        if (!phys || !vmm::map(p->as, v, phys, vmm::USER | vmm::WRITE | vmm::NX)) {
+            if (phys) pmm::free_page(phys);
+            for (uint64_t u = old_top; u < v; u += 4096) if (uint64_t ph = vmm::unmap(p->as, u)) pmm::free_page(ph);
+            return p->heap_end;                                    // out of memory: unchanged
+        }
+    }
+    for (uint64_t v = new_top; v < old_top; v += 4096)             // shrink
+        if (uint64_t ph = vmm::unmap(p->as, v)) pmm::free_page(ph);
+    p->heap_end = want;
+    return want;
 }
 
 }

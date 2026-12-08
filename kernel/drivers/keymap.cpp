@@ -114,8 +114,14 @@ unsigned Keymap::feed(uint8_t sc, uint32_t out[2]) {
     if (ext) {
         if (code == 0x1C) c = '\n'; // keypad Enter
         if (code == 0x35) c = '/';
-        if (code == 0x48) c = 16;   // Up (also Ctrl+P)
-        if (code == 0x50) c = 14;   // Down (also Ctrl+N)
+        switch (code) {
+        case 0x48: c = KEY_UP; break;       case 0x50: c = KEY_DOWN; break;
+        case 0x4B: c = KEY_LEFT; break;     case 0x4D: c = KEY_RIGHT; break;
+        case 0x47: c = KEY_HOME; break;     case 0x4F: c = KEY_END; break;
+        case 0x49: c = KEY_PAGE_UP; break;  case 0x51: c = KEY_PAGE_DOWN; break;
+        case 0x52: c = KEY_INSERT; break;   case 0x53: c = KEY_DELETE; break;
+        }
+        if (c >= KEY_UP) { out[0] = c; return 1; }   // no Caps Lock, Ctrl or dead keys for these
         if (code == 0x5B || code == 0x5C) c = 31; // Super / Windows: Start
     } else if (layout_ == Layout::CZ) {
         c = altgr_ ? altgr(code) : (shift ? CZ_SHIFT[code] : CZ[code]);

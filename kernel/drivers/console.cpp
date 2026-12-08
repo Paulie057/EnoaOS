@@ -14,7 +14,8 @@ const uint8_t FONT[utf8::FONT_GLYPHS][16] = {
 constexpr uint32_t CW = 8, CH = 16;
 constexpr uint32_t MAX_COLS = 240, MAX_ROWS = 100;   // up to 1920x1600
 
-struct Cell { uint32_t c; uint32_t fg; };
+constexpr uint32_t DEFAULT_BG = 0xFFFFFFFF;     // the wallpaper / terminal background shows through
+struct Cell { uint32_t c; uint32_t fg; uint32_t bg = DEFAULT_BG; };
 Cell grid[MAX_ROWS][MAX_COLS];
 
 uint8_t*  fb;
@@ -23,6 +24,14 @@ bool      rgbx;
 uint32_t  ncols, nrows;      // whole screen in cells
 uint32_t  cx, cy = 1;        // cursor (row 0 = status bar)
 uint32_t  fg = color::WHITE;
+
+// ANSI / VT100 state (programs drive the terminal with escape sequences)
+enum class Esc : uint8_t { None, Esc, Csi };
+Esc       esc = Esc::None;
+char      csi[48]; unsigned csi_len;
+bool      ansi_fg_set, ansi_bold, ansi_reverse, wrap_pending, cursor_hidden;
+uint32_t  ansi_fg, ansi_bg = 0xFFFFFFFF;
+uint32_t  saved_cx, saved_cy = 1;
 uint32_t  wall_top = color::BG, wall_bottom = color::BG;
 bool      ready = false;
 utf8::Decoder text_decoder;
@@ -100,7 +109,7 @@ void render_cell(uint32_t col, uint32_t row) {
     for (uint32_t y = 0; y < CH; y++) {
         uint32_t py = view_y + row * CH + y;
         if (py >= fb_h || view_x + col * CW >= fb_w) break;
-        uint32_t pb = px(desktop ? TERM_BG : bg_at(py));
+        uint32_t pb = px(cell.bg != DEFAULT_BG ? cell.bg : desktop ? TERM_BG : bg_at(py));
         auto* line = line_ptr(py) + view_x + col * CW;
         uint8_t bits = g[y];
         for (uint32_t x = 0; x < CW && view_x + col * CW + x < fb_w; x++) line[x] = (bits & (0x80 >> x)) ? pf : pb;
@@ -147,13 +156,14 @@ void redraw_rows(uint32_t from, uint32_t to) {   // [from, to)
 void scroll() {
     if (nrows < 2) return;
     memmove(&grid[1][0], &grid[2][0], sizeof(Cell) * MAX_COLS * (nrows - 2));
-    for (uint32_t c = 0; c < ncols; c++) grid[nrows - 1][c] = Cell{' ', fg};
+    for (uint32_t c = 0; c < ncols; c++) grid[nrows - 1][c] = Cell{' ', fg, ansi_bg};
     // Redraw only the terminal viewport: never move desktop or panel pixels.
     redraw_rows(1, nrows);
 }
 
 void newline() {
     cx = 0;
+    wrap_pending = false;
     if (++cy >= nrows) { scroll(); cy = nrows - 1; }
 }
 
@@ -689,27 +699,160 @@ void set_status(const char* left, const char* right) {
 void draw_cursor(bool on) {
     if (!ready) return;
     if (!terminal_visible()) return;
-    if (on) fill_rect(view_x + cx * CW, view_y + cy * CH + CH - 3, CW, 2, fg);
+    if (on && !cursor_hidden) fill_rect(view_x + cx * CW, view_y + cy * CH + CH - 3, CW, 2, fg);
     else draw_cell(cx, cy);
 }
 
+} // namespace console
+
+namespace {
+
+// xterm-like palette tuned for the dark terminal background
+const uint32_t PALETTE[16] = {
+    0x1F2329, 0xE06C75, 0x98C379, 0xE5C07B, 0x61AFEF, 0xC678DD, 0x56B6C2, 0xDCDFE4,
+    0x5C6370, 0xFF7B86, 0xB5E890, 0xFFD787, 0x82C8FF, 0xE09CFF, 0x7FDDEA, 0xFFFFFF,
+};
+
+uint32_t color256(unsigned n) {
+    if (n < 16) return PALETTE[n];
+    if (n < 232) {                                     // 6x6x6 cube
+        n -= 16;
+        static const uint8_t level[6] = {0, 95, 135, 175, 215, 255};
+        return (uint32_t)level[n / 36] << 16 | (uint32_t)level[(n / 6) % 6] << 8 | level[n % 6];
+    }
+    uint32_t g = 8 + (n - 232) * 10;                   // gray ramp
+    return g << 16 | g << 8 | g;
+}
+
+uint32_t cell_fg() {
+    uint32_t c = ansi_fg_set ? ansi_fg : fg;
+    if (ansi_bold && ansi_fg_set) for (int i = 0; i < 8; i++) if (c == PALETTE[i]) return PALETTE[i + 8];
+    return c;
+}
+
+Cell blank() { return Cell{' ', cell_fg(), ansi_bg}; }
+
+uint32_t top_row() { return 1; }                       // row 0 is the status bar
+
+void clamp_cursor() {
+    if (cx >= ncols) cx = ncols ? ncols - 1 : 0;
+    if (cy < top_row()) cy = top_row();
+    if (cy >= nrows) cy = nrows - 1;
+    wrap_pending = false;
+}
+
+void erase(uint32_t row, uint32_t from, uint32_t to) {     // columns [from, to)
+    for (uint32_t c = from; c < to && c < ncols; c++) { grid[row][c] = blank(); draw_cell(c, row); }
+}
+
+void sgr(const int* p, unsigned n) {
+    if (!n) { p = nullptr; }
+    for (unsigned i = 0; i < (n ? n : 1); i++) {
+        int v = n ? p[i] : 0;
+        if (v == 0) { ansi_fg_set = false; ansi_bold = false; ansi_reverse = false; ansi_bg = DEFAULT_BG; }
+        else if (v == 1) ansi_bold = true;
+        else if (v == 22) ansi_bold = false;
+        else if (v == 7) ansi_reverse = true;
+        else if (v == 27) ansi_reverse = false;
+        else if (v >= 30 && v <= 37) { ansi_fg_set = true; ansi_fg = PALETTE[v - 30]; }
+        else if (v >= 90 && v <= 97) { ansi_fg_set = true; ansi_fg = PALETTE[v - 90 + 8]; }
+        else if (v == 39) ansi_fg_set = false;
+        else if (v >= 40 && v <= 47) ansi_bg = PALETTE[v - 40];
+        else if (v >= 100 && v <= 107) ansi_bg = PALETTE[v - 100 + 8];
+        else if (v == 49) ansi_bg = DEFAULT_BG;
+        else if ((v == 38 || v == 48) && i + 1 < n) {
+            uint32_t col;
+            if (p[i + 1] == 5 && i + 2 < n) { col = color256((unsigned)p[i + 2] & 255); i += 2; }
+            else if (p[i + 1] == 2 && i + 4 < n) { col = (uint32_t)(p[i + 2] & 255) << 16 | (uint32_t)(p[i + 3] & 255) << 8 | (uint32_t)(p[i + 4] & 255); i += 4; }
+            else break;
+            if (v == 38) { ansi_fg_set = true; ansi_fg = col; } else ansi_bg = col;
+        }
+    }
+}
+
+void run_csi(char final) {
+    int p[16]; unsigned n = 0; bool priv = false; int cur = -1;
+    for (unsigned i = 0; i < csi_len; i++) {
+        char ch = csi[i];
+        if (ch == '?') priv = true;
+        else if (ch >= '0' && ch <= '9') cur = (cur < 0 ? 0 : cur) * 10 + (ch - '0');
+        else if (ch == ';') { if (n < 16) p[n++] = cur < 0 ? 0 : cur; cur = -1; }
+    }
+    if (cur >= 0 || n) { if (n < 16) p[n++] = cur < 0 ? 0 : cur; }
+    auto arg = [&](unsigned i, int def) { return i < n && p[i] > 0 ? p[i] : def; };
+    switch (final) {
+    case 'A': cy = cy > (uint32_t)arg(0, 1) ? cy - arg(0, 1) : 0; clamp_cursor(); break;
+    case 'B': cy += arg(0, 1); clamp_cursor(); break;
+    case 'C': cx += arg(0, 1); clamp_cursor(); break;
+    case 'D': cx = cx > (uint32_t)arg(0, 1) ? cx - arg(0, 1) : 0; clamp_cursor(); break;
+    case 'G': cx = arg(0, 1) - 1; clamp_cursor(); break;
+    case 'd': cy = arg(0, 1); clamp_cursor(); break;
+    case 'H': case 'f': cy = arg(0, 1); cx = arg(1, 1) - 1; clamp_cursor(); break;
+    case 'J': {
+        int mode = n ? p[0] : 0;
+        if (mode == 0) { erase(cy, cx, ncols); for (uint32_t r = cy + 1; r < nrows; r++) erase(r, 0, ncols); }
+        else if (mode == 1) { for (uint32_t r = top_row(); r < cy; r++) erase(r, 0, ncols); erase(cy, 0, cx + 1); }
+        else for (uint32_t r = top_row(); r < nrows; r++) erase(r, 0, ncols);
+        break;
+    }
+    case 'K': {
+        int mode = n ? p[0] : 0;
+        if (mode == 0) erase(cy, cx, ncols); else if (mode == 1) erase(cy, 0, cx + 1); else erase(cy, 0, ncols);
+        break;
+    }
+    case 'm': sgr(p, n); break;
+    case 's': saved_cx = cx; saved_cy = cy; break;
+    case 'u': cx = saved_cx; cy = saved_cy; clamp_cursor(); break;
+    case 'h': case 'l': if (priv && n && p[0] == 25) cursor_hidden = final == 'l'; break;
+    default: break;
+    }
+}
+
+} // namespace
+
+namespace console {
+
 void putc(char byte) {
     if (!ready) return;
+    uint8_t b = (uint8_t)byte;
+    // escape sequences first: ESC [ params final, ESC 7 / ESC 8
+    if (esc == Esc::Esc) {
+        if (b == '[') { esc = Esc::Csi; csi_len = 0; return; }
+        if (b == '7') { saved_cx = cx; saved_cy = cy; }
+        if (b == '8') { cx = saved_cx; cy = saved_cy; clamp_cursor(); }
+        if (b == 'c') { ansi_fg_set = ansi_bold = ansi_reverse = false; ansi_bg = DEFAULT_BG; }
+        esc = Esc::None; return;
+    }
+    if (esc == Esc::Csi) {
+        if (b >= 0x40 && b <= 0x7E) { esc = Esc::None; hide_pointer(); run_csi((char)b); draw_pointer(); return; }
+        if (csi_len < sizeof(csi)) csi[csi_len++] = (char)b; else esc = Esc::None;
+        return;
+    }
+    if (b == 0x1B) { esc = Esc::Esc; return; }
     uint32_t c;
-    if (!text_decoder.feed((uint8_t)byte, c)) return;
+    if (!text_decoder.feed(b, c)) return;
     hide_pointer();
     switch (c) {
     case '\n': newline(); draw_pointer(); return;
-    case '\r': cx = 0; draw_pointer(); return;
+    case '\r': cx = 0; wrap_pending = false; draw_pointer(); return;
     case '\t': do putc(' '); while (cx % 4); return;
+    case 7: draw_pointer(); return;                            // bell: ignored
     case '\b':
+        if (wrap_pending) {                                    // at the right margin: erase the last cell in place
+            wrap_pending = false;
+            grid[cy][cx] = Cell{' ', cell_fg(), ansi_bg}; draw_cell(cx, cy);
+            return;
+        }
         if (cx == 0 && cy > 1) { cy--; cx = ncols; }
-        if (cx > 0) { cx--; grid[cy][cx] = Cell{' ', fg}; draw_cell(cx, cy); }
+        if (cx > 0) { cx--; grid[cy][cx] = Cell{' ', cell_fg(), ansi_bg}; draw_cell(cx, cy); }
         return;
     }
-    grid[cy][cx] = Cell{c, fg};
+    if (wrap_pending) newline();                               // deferred wrap, like a VT100
+    uint32_t f = cell_fg(), bgc = ansi_bg;
+    if (ansi_reverse) { uint32_t old = f; f = bgc == DEFAULT_BG ? (desktop ? TERM_BG : wall_top) : bgc; bgc = old; }
+    grid[cy][cx] = Cell{c, f, bgc};
     draw_cell(cx, cy);
-    if (++cx >= ncols) newline();
+    if (cx + 1 >= ncols) wrap_pending = true; else cx++;
     draw_pointer();
 }
 
@@ -779,5 +922,12 @@ int pointer_event(int dx,int dy,uint8_t b){
 }
 
 void write(const char* s) { while (*s) putc(*s++); }
+
+// After a program: no colors, hidden cursor or half-read escape sequence left behind.
+void reset_attributes() {
+    esc = Esc::None;
+    ansi_fg_set = ansi_bold = ansi_reverse = cursor_hidden = false;
+    ansi_bg = DEFAULT_BG;
+}
 
 }

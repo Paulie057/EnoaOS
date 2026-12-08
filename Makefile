@@ -9,6 +9,8 @@
 BUILD   := build
 VERSION := $(shell cat VERSION)
 CXX     := clang++
+CC_USER := clang
+STRIP   ?= $(shell command -v llvm-strip || echo strip)
 NASM    := nasm
 LD      := ld.lld
 LLDLINK := lld-link
@@ -49,15 +51,28 @@ BEARSSL_LIB := $(BUILD)/libbearssl.a
 BEARSSL_DEFS := -DBR_AES_X86NI=0 -DBR_SSE2=0 -DBR_POWER8=0 -DBR_RDRAND=0 -DBR_USE_URANDOM=0 -DBR_USE_GETENTROPY=0 \
                 -DBR_USE_UNIX_TIME=0 -DBR_USE_WIN32_RAND=0 -DBR_USE_WIN32_TIME=0 -DBR_INT128=1
 BEARSSL_INCLUDES := -Ikernel/net/port -I$(BEARSSL)/inc
+# Lua 5.4.7 (MIT), pinned release commit of the official repository.
+LUA     := $(BUILD)/lua
+LUA_REV := 1ab3208a1fceb12fca8f24ba57d6e13c5bff15e3
+LUA_STAMP := $(LUA)/.enoa-$(LUA_REV)
+LUA_UNITS := lapi lcode lctype ldebug ldo ldump lfunc lgc llex lmem lobject lopcodes lparser lstate lstring ltable \
+             ltm lundump lvm lzio lauxlib lbaselib lcorolib ldblib liolib lmathlib loadlib loslib lstrlib ltablib \
+             lutf8lib linit lua
+LUA_OBJ := $(LUA_UNITS:%=$(BUILD)/lua-obj/%.o)
 FONT_INC   := $(BUILD)/gen/font8x16.inc
 FONT_TTF   ?= /usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf
 
 # ---- user programs: static ELF64, installed to /bin on the disk ----
-USER_PROGS    := hello bounce primes crash spawner cat ls mandel fputest note ping fetch par
+USER_PROGS    := hello bounce primes crash spawner cat ls mandel fputest note ping fetch par memtest edit lua
 BUNDLE_PROGS  := enoa
 USER_ALL      := $(USER_PROGS) $(BUNDLE_PROGS)
 USER_CXXFLAGS := $(COMMON_FLAGS) -target x86_64-unknown-none-elf -fno-pic -fno-pie
-USER_LIB_OBJ  := $(BUILD)/user/lib/enoa.o $(BUILD)/user/lib/crt0.o
+# C programs: EnoaOS libc (user/libc) on top of libenoa's allocator and printf engine
+USER_CFLAGS   := -std=gnu11 -target x86_64-unknown-none-elf -ffreestanding -nostdlibinc -isystem user/libc/include \
+                 -fno-pic -fno-pie -fno-stack-protector -mno-red-zone -O2 -g -Wall -Wextra -Wno-unused-parameter
+LIBC_OBJ      := $(BUILD)/user/libc/libc.o $(BUILD)/user/libc/stdio.o $(BUILD)/user/libc/math.o \
+                 $(BUILD)/user/libc/setjmp.o $(BUILD)/user/libc/check.o
+USER_LIB_OBJ  := $(BUILD)/user/lib/enoa.o $(BUILD)/user/lib/malloc.o $(BUILD)/user/lib/format.o $(BUILD)/user/lib/crt0.o
 USER_ELFS     := $(USER_ALL:%=$(BUILD)/user/%.elf)
 
 # ---- license verification key (32-byte raw Ed25519 public key) ----
@@ -151,9 +166,45 @@ $(BUILD)/user/lib/enoa.o: user/lib/enoa.cpp user/lib/enoa.h common/syscalls.h co
 	@mkdir -p $(dir $@)
 	$(CXX) $(USER_CXXFLAGS) -c $< -o $@
 
+$(BUILD)/user/lib/format.o: user/lib/format.cpp user/lib/enoa.h common/syscalls.h
+	@mkdir -p $(dir $@)
+	$(CXX) $(USER_CXXFLAGS) -c $< -o $@
+
+$(BUILD)/user/lib/malloc.o: user/lib/malloc.cpp user/lib/enoa.h common/syscalls.h
+	@mkdir -p $(dir $@)
+	$(CXX) $(USER_CXXFLAGS) -c $< -o $@
+
 $(BUILD)/user/lib/crt0.o: user/lib/crt0.asm
 	@mkdir -p $(dir $@)
 	$(NASM) -f elf64 $< -o $@
+
+$(BUILD)/user/libc/%.o: user/libc/src/%.c $(wildcard user/libc/include/*.h) user/libc/src/sys.h
+	@mkdir -p $(dir $@)
+	$(CC_USER) $(USER_CFLAGS) -c $< -o $@
+
+$(BUILD)/user/libc/setjmp.o: user/libc/src/setjmp.asm
+	@mkdir -p $(dir $@)
+	$(NASM) -f elf64 $< -o $@
+
+$(BUILD)/user/libc/check.o: user/libc/src/check.cpp user/libc/src/sys.h common/syscalls.h
+	@mkdir -p $(dir $@)
+	$(CXX) $(USER_CXXFLAGS) -c $< -o $@
+
+$(LUA_STAMP):
+	@mkdir -p $(LUA)
+	git -C $(LUA) init -q
+	git -C $(LUA) fetch -q --depth 1 https://github.com/lua/lua.git $(LUA_REV)
+	git -C $(LUA) checkout -q --detach $(LUA_REV)
+	touch $@
+
+$(BUILD)/lua-obj/lua.o: EXTRA_LUA := -Dmain=__enoa_c_main
+$(BUILD)/lua-obj/%.o: $(LUA_STAMP) $(wildcard user/libc/include/*.h)
+	@mkdir -p $(dir $@)
+	@echo "  CC   lua/$*.c"
+	@$(CC_USER) $(USER_CFLAGS) -std=gnu99 -Wno-sign-compare -Wno-string-plus-int $(EXTRA_LUA) -c $(LUA)/$*.c -o $@
+
+$(BUILD)/user/lua.elf: $(LUA_OBJ) $(LIBC_OBJ) $(USER_LIB_OBJ) user/linker.ld
+	$(LD) -T user/linker.ld -nostdlib -static -z max-page-size=4096 -o $@ $(USER_LIB_OBJ) $(LIBC_OBJ) $(LUA_OBJ)
 
 $(BUILD)/user/%.o: user/%.cpp user/lib/enoa.h common/syscalls.h
 	@mkdir -p $(dir $@)
@@ -172,10 +223,11 @@ $(STAGE)/.done: $(BOOT_EFI) $(KERNEL_ELF) $(USER_ELFS) $(shell find rootfs -type
 	cp -r rootfs/. $(STAGE)/
 	cp $(LWIP)/COPYING $(STAGE)/system/lwip-license.txt
 	cp $(BEARSSL)/LICENSE.txt $(STAGE)/system/bearssl-license.txt
+	sed -n '/^\* Copyright (C) 1994/,/^\*\*\*\*/p' $(LUA)/lua.h | sed '$$d; s/^\* \{0,1\}//' > $(STAGE)/system/lua-license.txt
 	mkdir -p $(STAGE)/system/ssl && cp $(CA_BUNDLE) $(STAGE)/system/ssl/ca-bundle.pem
 	cp $(BOOT_EFI) $(STAGE)/EFI/BOOT/BOOTX64.EFI
-	cp $(KERNEL_ELF) $(STAGE)/EnoaOS/kernel.elf
-	for p in $(USER_PROGS); do cp $(BUILD)/user/$$p.elf $(STAGE)/bin/$$p; done
+	$(STRIP) --strip-debug -o $(STAGE)/EnoaOS/kernel.elf $(KERNEL_ELF)   # debug info stays in $(KERNEL_ELF) for gdb
+	for p in $(USER_PROGS); do $(STRIP) --strip-debug -o $(STAGE)/bin/$$p $(BUILD)/user/$$p.elf; done
 	cp $(BUILD)/user/enoa.elf $(STAGE)/system/bundles/enoasoft/enoa
 	printf 'NAME="EnoaOS"\nID=enoaos\nVERSION="%s"\nVERSION_CODENAME=Genesis\nPRETTY_NAME="EnoaOS %s"\nHOME_URL="https://github.com/Paulie057/EnoaOS"\n' $(VERSION) $(VERSION) > $(STAGE)/etc/os-release
 	touch $@
@@ -305,6 +357,8 @@ help:
 	@echo "  make test-license  license tool round trip"
 	@echo "  make test-desktop  desktop framebuffer bounds, restore and scrolling"
 	@echo "  make test-keymap  CZ/US scancodes, modifiers, dead keys and UTF-8"
+	@echo "  make test-edit    full-screen editor in QEMU"
+	@echo "  make test-lua     Lua 5.4 + libc: REPL and the official test suite in QEMU"
 	@echo "  make clean    remove $(BUILD)/ (resets the disk image)"
 	@echo "Variables: OVMF_CODE OVMF_VARS QEMU QEMUFLAGS FONT_TTF LICENSE_PUBKEY UPDATE_KEY"
 
@@ -329,7 +383,13 @@ test-dock: $(FONT_INC)
 	$(CXX) -std=c++20 -O2 -I$(BUILD)/gen tests/dock_test.cpp kernel/drivers/console.cpp -o $(BUILD)/tests/dock_test
 	$(BUILD)/tests/dock_test
 
-.PHONY: test-web test-network test-online test-update-online test-sockets test-usb test-pc test-exfat test-smp
+.PHONY: test-web test-network test-online test-update-online test-sockets test-usb test-pc test-exfat test-smp test-edit test-lua
+# full-screen editor: typing, auto-indent, cut/paste/undo, find, go to line, save
+test-edit: $(IMG)
+	python3 scripts/edit-test.py $(IMG) $(OVMF_CODE) $(OVMF_VARS)
+# Lua + libc: feature script vs. a host build, REPL line editing, official test suite
+test-lua: $(IMG)
+	python3 scripts/lua-test.py $(IMG) $(OVMF_CODE) $(OVMF_VARS) $(LUA)
 # four CPU cores: start-up, parallel user programs, kernel work alongside
 test-smp: $(IMG)
 	python3 scripts/smp-test.py $(IMG) $(OVMF_CODE) $(OVMF_VARS)

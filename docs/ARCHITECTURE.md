@@ -54,7 +54,8 @@ boot info uses the OS-loader memory type `0x80000000` and is reported as
 
 ```text
 0x0000000000400000  user program image (static ELF)
-0x00007FFFFFFF0000  user stack (64 KiB, grows down), argument string at the top
+  ... image end      user heap (BRK, zeroed pages, grows up, ≤ 1 GiB)
+0x00007FFFFFEFF000  user stack (1 MiB, grows down), argument string at the top
 ─────────────────── canonical hole ───────────────────
 0xFFFF800000000000  HHDM: all RAM, 2 MiB pages            (shared by every process)
 0xFFFF900000000000  kernel heap (grows on demand, ≤ 1 GiB)
@@ -179,9 +180,24 @@ The first boot runs a setup wizard; afterwards the shell requires a login.
 ## Userspace (`user/`)
 
 Programs are static ELF64 executables linked at 4 MiB against `libenoa`
-(syscall wrappers, `printf`, `read_line`). `crt0` stores the argument
-pointer, calls `main` and exits with its return value. The build installs
-every program to `/bin` on the disk image.
+(syscall wrappers, `printf`, `read_line`, `malloc`/`new`). `crt0` stores the
+argument pointer, calls `main` and exits with its return value. The build
+installs every program to `/bin` on the disk image.
+
+- `malloc.cpp`: boundary-tag allocator with segregated free lists (16-byte
+  size classes up to 1 KiB, then powers of two), immediate coalescing,
+  in-place `realloc`; it grows the heap with `BRK` in 256 KiB steps.
+- `format.cpp`: the C99 `printf` engine shared by `enoa::printf`, `snprintf`
+  and libc's streams; floating point goes through x87 `long double`.
+- `libc/`: a C library for ported code. `main(void)` in `libc.c` splits the
+  argument string into `argv` and calls the program's `main`, renamed to
+  `__enoa_c_main` at compile time. `stdin` is a line editor with history
+  (VT100 keys), `stdout` is line buffered. `check.cpp` asserts at compile
+  time that libc's copy of the syscall numbers matches `common/syscalls.h`.
+- The console is a VT100-style terminal: `console.cpp` parses CSI/SGR
+  sequences into per-cell foreground and background colours, the keyboard
+  driver turns navigation keys into escape sequences, and the kernel's own
+  `getchar` decodes them back for the built-in shell.
 
 ## Licensing (`kernel/sys/license.cpp`, `kernel/sys/appearance.cpp`)
 

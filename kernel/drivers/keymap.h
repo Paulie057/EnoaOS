@@ -6,6 +6,14 @@
 namespace keyboard {
 enum class Layout { CZ, US };
 
+// Navigation keys, as Unicode private-use codepoints (the values macOS uses).
+// keyboard.cpp turns them into VT100 sequences for programs.
+enum : uint32_t {
+    KEY_UP = 0xF700, KEY_DOWN = 0xF701, KEY_LEFT = 0xF702, KEY_RIGHT = 0xF703,
+    KEY_INSERT = 0xF727, KEY_DELETE = 0xF728, KEY_HOME = 0xF729, KEY_END = 0xF72B,
+    KEY_PAGE_UP = 0xF72C, KEY_PAGE_DOWN = 0xF72D,
+};
+
 // Hardware-independent PS/2 set-1 decoder. One key produces up to two Unicode
 // codepoints (an uncomposable dead accent followed by the typed character).
 class Keymap {

@@ -30,7 +30,10 @@ inline long syscall5(long n, long a, long b, long c, long d, long e) {
 
 [[noreturn]] inline void exit(int code) { syscall1(sys::EXIT, code); __builtin_unreachable(); }
 
-inline int  read_char()                    { return (int)syscall0(sys::READ_CHAR); }
+inline long brk(uint64_t end)              { return syscall1(sys::BRK, (long)end); }   // 0 = query
+inline int  read_char()                    { return (int)syscall1(sys::READ_CHAR, 0); }
+inline int  read_char_nowait()             { return (int)syscall1(sys::READ_CHAR, 1); }   // E_AGAIN if no key
+inline void tty_size(int* cols, int* rows) { long v = syscall0(sys::TTY_SIZE); *cols = (int)(v >> 16); *rows = (int)(v & 0xFFFF); }
 inline void sleep_ms(uint64_t ms)          { syscall1(sys::SLEEP_MS, (long)ms); }
 inline void yield()                        { syscall0(sys::YIELD); }
 inline int  getpid()                       { return (int)syscall0(sys::GETPID); }
@@ -51,6 +54,7 @@ inline uint64_t time()                             { return (uint64_t)syscall0(s
 inline int  license_info(sys::LicenseInfo* out)    { return (int)syscall1(sys::LICENSE_INFO, (long)out); }
 inline long read(int fd, void* buf, size_t len)    { return syscall3(sys::READ, fd, (long)buf, (long)len); }
 inline int  close(int fd)                          { return (int)syscall1(sys::CLOSE, fd); }
+inline long seek(int fd, long offset, int whence) { return syscall3(sys::SEEK, fd, offset, whence); }
 inline int  stat(const char* path, sys::DirEntry* out) { return (int)syscall2(sys::STAT, (long)path, (long)out); }
 inline int  readdir(const char* path, uint64_t i, sys::DirEntry* out) { return (int)syscall3(sys::READDIR, (long)path, (long)i, (long)out); }
 
@@ -85,4 +89,10 @@ int    read_line(char* buf, int max);   // echoes input, returns length (-1 if k
 extern "C" {
 void* memset(void* d, int c, size_t n);
 void* memcpy(void* d, const void* s, size_t n);
+void* malloc(size_t n);                // user/lib/malloc.cpp, heap grown with BRK
+void  free(void* p);
+void* calloc(size_t count, size_t size);
+void* realloc(void* p, size_t n);
+int   snprintf(char* buf, size_t size, const char* fmt, ...) __attribute__((format(printf, 3, 4)));   // format.cpp
+int   vsnprintf(char* buf, size_t size, const char* fmt, va_list ap);
 }

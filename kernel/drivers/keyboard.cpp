@@ -19,14 +19,34 @@ volatile int head, tail;
 keyboard::Keymap keymap;
 WaitQueue readers;
 
+const char* vt_sequence(uint32_t c) {
+    switch (c) {
+    case keyboard::KEY_UP: return "\x1b[A";
+    case keyboard::KEY_DOWN: return "\x1b[B";
+    case keyboard::KEY_RIGHT: return "\x1b[C";
+    case keyboard::KEY_LEFT: return "\x1b[D";
+    case keyboard::KEY_HOME: return "\x1b[H";
+    case keyboard::KEY_END: return "\x1b[F";
+    case keyboard::KEY_INSERT: return "\x1b[2~";
+    case keyboard::KEY_DELETE: return "\x1b[3~";
+    case keyboard::KEY_PAGE_UP: return "\x1b[5~";
+    case keyboard::KEY_PAGE_DOWN: return "\x1b[6~";
+    default: return nullptr;
+    }
+}
+
 void deliver(uint8_t byte) {
     uint32_t codepoints[2];
     unsigned n = keymap.feed(byte, codepoints);
     console::set_input_layout(keymap.layout()==keyboard::Layout::CZ);
-    char text[8]; unsigned len = 0;
+    char text[16]; unsigned len = 0;
     for (unsigned i = 0; i < n; i++) {
         if (codepoints[i] == 3 && process::foreground()) {
             process::request_kill(process::foreground()); return;
+        }
+        if (const char* seq = vt_sequence(codepoints[i])) {   // navigation key: VT100 escape sequence
+            for (const char* s = seq; *s; s++) text[len++] = *s;
+            continue;
         }
         len += utf8::encode(codepoints[i], text + len);
     }
@@ -73,7 +93,25 @@ int getchar_interruptible(volatile bool* abort) {
     }
 }
 
-char getchar() { return (char)getchar_interruptible(nullptr); }
+// Kernel screens (shell, menus, file manager) keep their old key codes: an
+// arrow sequence becomes 16 (up) or 14 (down), other sequences are dropped.
+// The sequence was queued in one piece, so its bytes are already buffered.
+char getchar() {
+    for (;;) {
+        int c = getchar_interruptible(nullptr);
+        if (c != 27) return (char)c;
+        IrqGuard g;
+        if (head == tail || buffer[tail] != '[') return 27;         // a plain Esc
+        tail = (tail + 1) % BUF;
+        char final = 0;
+        while (head != tail) {
+            char b = buffer[tail]; tail = (tail + 1) % BUF;
+            if ((b >= 'A' && b <= 'Z') || b == '~') { final = b; break; }
+        }
+        if (final == 'A') return 16;
+        if (final == 'B') return 14;
+    }
+}
 
 void wake_readers() { readers.wake_all(); }
 

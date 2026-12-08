@@ -1,0 +1,36 @@
+== zakladni
+3	3	3.5	1024.0	1	-4	7	4611686018427387904
+0.1 1e+20 0.333333 3.142   2.2|42   |ff
+0x1.5555555555555p-2	0x1.8p+0	9.007199254741e+15	9.2233720368548e+18	9223372036854775807	-9223372036854775808
+1e+15	1e+16	0.3	50.0	true	integer	float
+16	1000.0	12.5	16.0	nil	35
+== math
+sin=0.479425538604 cos=0.87758256189 tan=0.546302489844 exp=1.6487212707 log=-0.69314718056 sqrt=0.707106781187 asin=0.523598775598 acos=1.0471975512 atan=0.463647609001 
+3 3 1.4142135623731 -nan
+-4	-3	1	-1	4	true	inf	-inf
+== retezce
+AHOJ, SVETE ENOAOS 0.8!	23	svete	13	0	8
+a;b;;c	x-x-x-x-x	hell0 w0rld	2
+ctyri dva jedna tri
+16	čř	2
+123456
+== tabulky, closures, coroutines
+999	500	0	1000
+counter	3
+10	40	90	konec
+42	V(2)
+false	2	false	t.lua:34: attempt to index a nil value (local 'x')
+zachyceno: t.lua:35: chyba
+== soubory
+[radek 1][42 3.5][radek 3]
+radek 1	42	3.5	14	2	dek	23
+31	4
+nil	/neexistuje/x.txt: No such file or directory	2
+true	true	true
+1970	1971-01-01 01:01:01	1796731200
+number	true	true	EnoaOS	nil
+Ahoj z modulu, EnoaOS
+tmpfile	tmp
+true	   ab|
+velka tabulka	200000	123456
+LUA-TEST-HOTOVO

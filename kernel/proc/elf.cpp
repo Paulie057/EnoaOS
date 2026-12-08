@@ -20,7 +20,9 @@ constexpr uint64_t USER_MIN = 0x10000;
 
 namespace elf {
 
-bool load(vmm::AddressSpace* as, const uint8_t* data, uint64_t size, uint64_t* entry, const char** error) {
+bool load(vmm::AddressSpace* as, const uint8_t* data, uint64_t size, uint64_t* entry, const char** error,
+          uint64_t* image_end) {
+    uint64_t top = 0;
     auto fail = [&](const char* m) { *error = m; return false; };
     if (size < sizeof(Ehdr)) return fail("soubor je prilis maly");
     auto* eh = (const Ehdr*)data;
@@ -39,6 +41,7 @@ bool load(vmm::AddressSpace* as, const uint8_t* data, uint64_t size, uint64_t* e
         uint64_t flags = vmm::USER | ((ph->flags & PF_W) ? vmm::WRITE : 0) | ((ph->flags & PF_X) ? 0 : vmm::NX);
         uint64_t start = ph->vaddr & ~0xFFFULL;
         uint64_t end   = (ph->vaddr + ph->memsz + 0xFFF) & ~0xFFFULL;
+        if (end > top) top = end;
         for (uint64_t v = start; v < end; v += 4096) {
             uint64_t phys = vmm::translate(as, v);
             if (!phys) {
@@ -57,6 +60,7 @@ bool load(vmm::AddressSpace* as, const uint8_t* data, uint64_t size, uint64_t* e
         }
     }
     *entry = eh->entry;
+    if (image_end) *image_end = top;
     return true;
 }
 

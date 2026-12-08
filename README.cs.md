@@ -49,6 +49,7 @@ programy a má lokální uživatelské účty.
 | **Úložiště** | PCI, AHCI SATA, GPT/MBR, FAT32 **čtení i zápis** s dlouhými názvy, VFS |
 | **Systém** | hodiny reálného času, SHA-256/512, účty v `/etc/passwd` (solené hashe), průvodce prvním spuštěním, přihlášení |
 | **Instalace a aktualizace** | instalační/live ISO, systém z RAM disku, GPT + FAT32, čistá instalace nebo upgrade se zachováním dat, podepsané balíky `.enu` se zálohou a návratem |
+| **Pro vývojáře** | terminál s ANSI/VT100 (256 barev i true color, pohyb kurzoru, klávesy VT), editor `edit` se zvýrazněním syntaxe (C/C++, JS/TS, Python, Lua, Rust, Go, shell, JSON, Makefile, Markdown), **Lua 5.4** s interaktivním REPL, knihovna jazyka C pro portování programů, `malloc`/`new` v programech |
 | **Licence** | klíče podepsané Ed25519 ověřované offline, edice Free / Osobni / EnoaSoft, vodoznak, tapety a balíky podle edice, nástroj na vydávání klíčů |
 
 ## VirtualBox
@@ -67,6 +68,10 @@ Podrobný návod a skript, který virtuál vytvoří: [docs/VIRTUALBOX.md](docs/
 **Skutečné PC a notebooky:** ISO zapiš na flashku (Rufus v režimu DD), vypni Secure Boot a nabootuj
 z položky UEFI. Funguje víc jader procesoru, USB klávesnice, myš, huby i flashky (FAT32 i exFAT v `/media`), NVMe i SATA
 disky a síť Intel I219 / Realtek RTL8111; Wi-Fi a touchpady zatím ne. Viz [docs/HARDWARE.md](docs/HARDWARE.md).
+
+**Programování přímo v systému:** `edit main.c` otevře celoobrazovkový editor (^S uložit, ^Q konec,
+^F hledat, ^G na řádek, ^Z zpět), `lua` spustí interaktivní Lua (Ctrl+D konec), `lua skript.lua` spustí skript.
+C programy se sestavují proti `user/libc`, viz [docs/SYSCALLS.md](docs/SYSCALLS.md#c-programs).
 
 **Síť pro programy:** `ping enoasoft.cz`, `fetch https://enoasoft.cz/ index.html`. Programy z `/bin`
 se spouští i bez `run`. Vlastní programy mají TCP i HTTPS spojení přes systémová volání,

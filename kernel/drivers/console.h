@@ -15,6 +15,7 @@ void clear();
 void set_fg(uint32_t rgb);
 void set_status(const char* left, const char* right);
 void draw_cursor(bool on);
+void reset_attributes();                 // drop ANSI colors/modes a program left set
 uint32_t cols();
 uint32_t rows();
 

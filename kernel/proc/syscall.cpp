@@ -132,6 +132,19 @@ int64_t sys_read(Process* me, uint64_t fd, uint64_t buf, uint64_t len) {
     return vfs::read(me->fds[i], (void*)buf, len);
 }
 
+int64_t sys_seek(Process* me, uint64_t fd, int64_t offset, uint64_t whence) {
+    uint64_t i = fd - FD_BASE;
+    if (fd < FD_BASE || i >= (uint64_t)process::MAX_FDS || !me->fds[i]) return sys::E_BADF;
+    vfs::File* f = me->fds[i];
+    int64_t base = whence == sys::SEEK_SET ? 0 : whence == sys::SEEK_CUR ? (int64_t)f->pos
+                 : whence == sys::SEEK_END ? (int64_t)f->node.size : -1;
+    if (base < 0) return sys::E_INVAL;
+    int64_t to = base + offset;
+    if (to < 0 || to > (int64_t)f->node.size) return sys::E_INVAL;   // no holes past the end
+    f->pos = (uint64_t)to;
+    return to;
+}
+
 int64_t sys_close(Process* me, uint64_t fd) {
     if (net::Socket* s = socket_of(me, fd)) {
         net::socket_close(s);
@@ -235,7 +248,7 @@ static bool file_call(const SyscallFrame* f) {
     switch (f->rax) {
     case sys::OPEN: case sys::STAT: case sys::READDIR: case sys::MKDIR: case sys::UNLINK:
         return true;
-    case sys::READ: case sys::WRITE: case sys::CLOSE:
+    case sys::READ: case sys::WRITE: case sys::CLOSE: case sys::SEEK:
         return f->rdi >= (uint64_t)FD_BASE && f->rdi < (uint64_t)sys::SOCKET_FD_BASE;
     default:
         return false;
@@ -274,7 +287,11 @@ static void dispatch_locked(SyscallFrame* f) {
     switch (f->rax) {
     case sys::EXIT:      process::exit_current((int)f->rdi);
     case sys::WRITE:     r = sys_write(me, f->rdi, f->rsi, f->rdx); break;
-    case sys::READ_CHAR: r = keyboard::getchar_interruptible(&me->kill_requested); break;
+    case sys::READ_CHAR:
+        if ((f->rdi & 1) && !keyboard::has_key()) { r = sys::E_AGAIN; break; }
+        r = keyboard::getchar_interruptible(&me->kill_requested); break;
+    case sys::BRK: r = (int64_t)process::brk(me, f->rdi); break;
+    case sys::TTY_SIZE: r = (int64_t)((uint64_t)console::cols() << 16 | (console::rows() > 1 ? console::rows() - 1 : 1)); break;
     case sys::SLEEP_MS:  sched::sleep_ms(f->rdi > 3600000 ? 3600000 : f->rdi); r = 0; break;
     case sys::YIELD:     sched::yield(); r = 0; break;
     case sys::GETPID:    r = me->pid; break;
@@ -295,6 +312,7 @@ static void dispatch_locked(SyscallFrame* f) {
     case sys::WAIT:    r = sys_wait(f->rdi); break;
     case sys::OPEN:    r = sys_open(me, f->rdi, f->rsi); break;
     case sys::READ:    r = sys_read(me, f->rdi, f->rsi, f->rdx); break;
+    case sys::SEEK:    r = sys_seek(me, f->rdi, (int64_t)f->rsi, f->rdx); break;
     case sys::CLOSE:   r = sys_close(me, f->rdi); break;
     case sys::STAT:    r = sys_stat(f->rdi, f->rsi); break;
     case sys::READDIR: r = sys_readdir(f->rdi, f->rsi, f->rdx); break;
