@@ -195,9 +195,19 @@ void browser_key(uint8_t c) {
     web_hint(); web_paint();
 }
 
+void run_program(const char* line, bool background);
+
 // 0 = ordinary shell input, 1 = handled by desktop, 2 = logout requested.
 int desktop_input(uint8_t c) {
-    if(c==5){guides::studio("");return 1;}
+    if(c==5){
+        char project[200];
+        if(guides::studio_project(project)){
+            char command[sizeof(project)+5];
+            ksnprintf(command,sizeof(command),"code %s",project);
+            run_program(command,false);
+        }
+        return 1;
+    }
     if(c==11 && sys_info::live()){guides::install();return 1;}
     if(c==2){cmd_web("");return 1;}
     if(c==29){navigate("enoa:sit");return 1;}

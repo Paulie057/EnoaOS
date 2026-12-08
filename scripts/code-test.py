@@ -29,6 +29,8 @@ with tempfile.TemporaryDirectory() as directory:
               # end of index.html, add a paragraph with an entity, save -> preview refresh
               + K("ctrl-b") + K("up") + K("end") + "\n" + LT + "p" + GT + "ulozeno " + AMP + "lt;ok" + AMP + "gt;" + LT + "/p" + GT
               + K("ctrl-s") + "{w:3}"
+              + K("ctrl-n") + "{w:1}novy.html\n{w:2}!" + K("tab") + K("ctrl-z")
+              + K("backspace") + LT + "!html" + K("tab") + "Ukazka" + K("ctrl-s")
               # new Lua file, run it
               + K("ctrl-n") + "{w:1}app.lua\n{w:2}"
               + "print" + LP + Q + "vystup-z-lua" + Q + ", 6 " + STAR + " 7" + RP
@@ -49,6 +51,9 @@ with tempfile.TemporaryDirectory() as directory:
         ("domain registered in /etc/studio.domains", "web.local" in domains.split()),
         ("preview renders entities and lists (★, bullets)", "★" in log and "•" in log),
         ("saved edit reaches the preview", "<ok>" in log and "<p>ulozeno &lt;ok&gt;</p>" in index),
+        ("unsaved HTML preview visible", "Rozepsany nahled" in log),
+        ("HTML shortcut and undo", "<!doctype html>" in mt("/web/novy.html") and
+         "<body>\n    Ukazka\n</body>" in mt("/web/novy.html")),
         ("Ctrl+N created app.lua", 'print("vystup-z-lua", 6 * 7)' in app),
         ("Ctrl+R ran it with Lua", "vystup-z-lua\t42" in log and "konec s kodem 0" in log),
         ("server keeps running after Ctrl+Q", "Server projektu bezi dal" in log and log.count("ulozeno &lt;ok&gt;") >= 1),

@@ -473,8 +473,17 @@ void render_html(const char* html, int len, int width) {
     free(title.s); free(text.s); free(R.line.s);
 }
 
+TextEditor ed;
 int preview_width = 40;
 void refresh_preview() {
+    if (ed.dirty && ed.html_file()) {
+        Str draft;
+        ed.document(draft);
+        render_html(draft.c_str(), draft.len, preview_width);
+        free(draft.s);
+        if (preview_top >= nplines) preview_top = 0;
+        return;
+    }
     Response r;
     for (int i = 0; i < nplines; i++) plines[i].text.clear();
     nplines = 0; page_title[0] = 0;
@@ -501,7 +510,6 @@ void refresh_preview() {
 }
 
 // ================================================================== screen
-TextEditor ed;
 enum Focus { F_TREE, F_EDITOR, F_PREVIEW } focus = F_EDITOR;
 bool show_tree = true, show_preview = true;
 int cols = 80, rows = 25;
@@ -598,7 +606,7 @@ void draw() {
             row.append(sep);
             if (r == 0) {                                      // preview header line
                 char h[200];
-                snprintf(h, sizeof h, "%s %s", focus == F_PREVIEW ? "\xe2\x96\xb6" : "\xe2\x97\x8f", page_title[0] ? page_title : page_url);
+                snprintf(h, sizeof h, "%s %s", focus == F_PREVIEW ? "\xe2\x96\xb6" : "\xe2\x97\x8f", ed.dirty && ed.html_file() ? "Rozepsany nahled" : page_title[0] ? page_title : page_url);
                 Str t; t.append(page_status == 200 ? "\x1b[1;30;102m" : "\x1b[1;30;103m");
                 int n = (int)strlen(h), i = 0, shown = 0;
                 while (i < n && shown < pv_w) { int j = i + 1; while (j < n && ((uint8_t)h[j] & 0xC0) == 0x80) j++; t.append(h + i, j - i); shown++; i = j; }
@@ -850,7 +858,11 @@ int main() {
         }
         if (focus == F_TREE) handle_tree(k);
         else if (focus == F_PREVIEW) handle_preview(k);
-        else ed.handle(k);
+        else {
+            unsigned before = ed.revision();
+            ed.handle(k);
+            if (show_preview && ed.html_file() && ed.revision() != before) refresh_preview();
+        }
     }
     return 0;
 }

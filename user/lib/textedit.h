@@ -53,12 +53,16 @@ public:
     void layout(int width, int height);
     void render_row(int r, bool focused, Str& out);
 
+    unsigned revision() const { return edits; }
+    bool html_file() const;
+    void document(Str& out) const;
     int line() const { return cy; }
     int column() const;
     int line_count() const { return nlines; }
     const char* language() const;
 
 private:
+    unsigned edits = 0;
     Str* lines = nullptr; int nlines = 0, line_cap = 0;
     bool crlf = false, makefile = false;
     int cy = 0, cx = 0, want_col = -1, top = 0, left = 0;
@@ -82,6 +86,7 @@ private:
     void join(int line);
     void line_in(int at, const char* t, int n);
     void line_out(int at);
+    bool expand_html();
     void pick_lang();
     void highlight(const Str& l, uint8_t* out, bool& in_block) const;
     bool starts(const Str& l, int i, const char* t) const;

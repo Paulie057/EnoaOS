@@ -1,5 +1,6 @@
 # Roadmap
 
+Další plán pro Studio, mobilní buildy a plochu je v [roadmapě Enoa Studio](STUDIO_ROADMAP.cs.md).
 EnoaOS is built entirely on its own kernel. The goal is a developer
 operating system for web, game and mobile development with EnoaSoft
 licensing and tooling. Milestones are ordered by dependency.
