@@ -103,6 +103,7 @@ void TextEditor::delete_line(int at) {
 enum : uint8_t { OP_INSERT, OP_DELETE, OP_SPLIT, OP_JOIN, OP_LINE_IN, OP_LINE_OUT };
 void TextEditor::record(uint8_t k, int line, int col, const char* t, int n) {
     if (undoing) return;
+    ++edits;
     if (nops == ops_cap) { ops_cap = ops_cap * 2 + 64; ops = (Op*)realloc(ops, sizeof(Op) * ops_cap); for (int i = nops; i < ops_cap; i++) ops[i] = Op{}; }
     Op& o = ops[nops++];
     o.kind = k; o.group = group; o.line = line; o.col = col; o.text.set(t ? t : "", n);
@@ -136,6 +137,7 @@ void TextEditor::line_out(int at) {
 void TextEditor::undo() {
     if (!nops) { snprintf(message, sizeof message, "Neni co vratit"); return; }
     int g = ops[nops - 1].group;
+    ++edits;
     undoing = true;
     while (nops && ops[nops - 1].group == g) {
         Op& o = ops[--nops];
@@ -455,6 +457,41 @@ void TextEditor::move_vertical(int delta) {
     cx = byte_at_col(lines[cy], want_col);
 }
 
+void TextEditor::document(Str& out) const {
+    out.clear();
+    for (int i = 0; i < nlines; ++i) {
+        if (i) out.append("\n", 1);
+        out.append(lines[i].c_str(), lines[i].len);
+    }
+}
+
+bool TextEditor::html_file() const {
+    int length = (int)strlen(path);
+    return (length >= 5 && !strcmp(path + length - 5, ".html")) ||
+                (length >= 4 && !strcmp(path + length - 4, ".htm"));
+}
+
+bool TextEditor::expand_html() {
+    const char* trigger = lines[cy].c_str();
+    if (!html_file() || nlines != 1 || cx != lines[cy].len ||
+        (strcmp(trigger, "!") && strcmp(trigger, "<!html"))) return false;
+
+    const char* skeleton[] = {
+        "<!doctype html>", "<html lang=\"cs\">", "<head>",
+        "    <meta charset=\"utf-8\">",
+        "    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">",
+        "    <title></title>", "</head>", "<body>", "    ", "</body>", "</html>"
+    };
+    new_group();
+    del(0, 0, cx);
+    ins(0, 0, skeleton[0], strlen(skeleton[0]));
+    for (unsigned i = 1; i < sizeof(skeleton)/sizeof(skeleton[0]); ++i)
+        line_in(i, skeleton[i], strlen(skeleton[i]));
+    cy = 8; cx = 4; want_col = -1;
+    new_group();
+    return true;
+}
+
 bool TextEditor::handle(int k) {
     bool typing = false;
     switch (k) {
@@ -526,6 +563,7 @@ bool TextEditor::handle(int k) {
         else if (cy + 1 < nlines) { new_group(); join(cy); new_group(); }
         break;
     case '\t':
+        if (expand_html()) break;
         typing = true;
         if (makefile) { ins(cy, cx, "\t", 1); cx++; }
         else { int col = display_col(lines[cy], cx), n = 4 - col % 4; ins(cy, cx, "    ", n); cx += n; }

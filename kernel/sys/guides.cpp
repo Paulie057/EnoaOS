@@ -59,23 +59,11 @@ struct Dialog {
 };
 }
 
-void guides::studio(const char*) {
-    if(!console::desktop_enabled()){kprintf("Studio potrebuje plochu.\n");return;}
-    Dialog d{"Enoa Studio","Další"};
-    const char* layouts[]={"Titulní stránka","Postranní panel","Galerie projektů"};
-    int layout=d.choose("Jak má stránka vypadat?",layouts,3,-1);
-    if(layout<0)return;
-    const char* themes[]={"Máta","Jantar","Levandule"};
-    int theme=d.choose("Vyber barvu stránky",themes,3,layout);
-    if(theme<0)return;
-    char name[48];
-    if(!d.field("Název souboru bez přípony",name,sizeof(name)))return;
-    if(!users::valid_name(name)){d.note("Zvol krátké jméno malými písmeny","Například moje-stranka");return;}
-    const auto* user=users::current();
-    if(!user)return;
-    char path[256];ksnprintf(path,sizeof(path),"%s/%s.html",!strcmp(user->home,"/")?"":user->home,name);
-    int err=0;auto* file=vfs::open(path,vfs::O_CREATE|vfs::O_WRITE|vfs::O_EXCL,&err);
-    if(!file){d.note("Soubor se nepodařilo vytvořit",vfs::strerror(err));return;}
+namespace {
+bool write_page(const char* path,const char* name,int layout,int theme,Dialog& d) {
+    int err=0;
+    auto* file=vfs::open(path,vfs::O_CREATE|vfs::O_WRITE|vfs::O_EXCL,&err);
+    if(!file){d.note("Soubor se nepodařilo vytvořit",vfs::strerror(err));return false;}
     const char* colors[]={"#74d7cb","#dfa665","#ac9de3"};
     char html[1600];
     int bytes=ksnprintf(html,sizeof(html),"<!doctype html>\n<html lang=\"cs\"><head><meta charset=\"utf-8\">"
@@ -89,8 +77,63 @@ void guides::studio(const char*) {
         layout==2?"<section><article>Projekt 1</article><article>Projekt 2</article><article>Projekt 3</article></section>":"<p>Tady začíná můj projekt.</p>");
     bool saved=vfs::write(file,html,bytes)==bytes;
     vfs::close(file);
-    if(!saved){vfs::unlink(path);d.note("Zápis selhal",path);return;}
-    d.note("HTML a CSS uloženo",path);
+    if(!saved){vfs::unlink(path);d.note("Zápis selhal",path);}
+    return saved;
+}
+
+bool create_page(Dialog& d,char* project) {
+    const char* layouts[]={"Titulní stránka","Postranní panel","Galerie projektů"};
+    int layout=d.choose("Jak má stránka vypadat?",layouts,3,-1);
+    if(layout<0)return false;
+    const char* themes[]={"Máta","Jantar","Levandule"};
+    int theme=d.choose("Vyber barvu stránky",themes,3,layout);
+    if(theme<0)return false;
+    char name[48];
+    if(!d.field(project ? "Název nového projektu" : "Název souboru bez přípony",name,sizeof(name)))return false;
+    if(!users::valid_name(name)){d.note("Zvol krátké jméno malými písmeny","Například moje-stranka");return false;}
+    const auto* user=users::current();
+    if(!user)return false;
+    const char* home=!strcmp(user->home,"/")?"":user->home;
+    char path[vfs::PATH_MAX];
+    if(project){
+        ksnprintf(project,200,"%s/%s",home,name);
+        int error=vfs::mkdir(project);
+        if(error){d.note("Projekt se nepodařilo vytvořit",vfs::strerror(error));return false;}
+        ksnprintf(path,sizeof(path),"%s/index.html",project);
+    }else{
+        ksnprintf(path,sizeof(path),"%s/%s.html",home,name);
+    }
+    if(!write_page(path,name,layout,theme,d)){
+        if(project)vfs::unlink(project);
+        return false;
+    }
+    if(!project)d.note("HTML a CSS uloženo",path);
+    return true;
+}
+}
+
+void guides::studio(const char*) {
+    if(!console::desktop_enabled()){kprintf("Studio potrebuje plochu.\n");return;}
+    Dialog d{"Enoa Studio","Další"};
+    create_page(d,nullptr);
+}
+
+bool guides::studio_project(char (&path)[200]) {
+    Dialog d{"Enoa Studio","Další"};
+    const char* choices[]={"Nový projekt ze šablony","Otevřít existující projekt"};
+    int choice=d.choose("Na čem chceš pracovat?",choices,2);
+    if(choice<0)return false;
+    if(choice==0)return create_page(d,path);
+    char input[200];
+    if(!d.field("Cesta ke složce projektu",input,sizeof(input)))return false;
+    const auto* user=users::current();
+    if(!user || !input[0] || !vfs::normalize(user->home,input,path,sizeof(path)))return false;
+    for(const char* c=path;*c;++c){
+        if(*c==' '){d.note("Studio vyžaduje cestu bez mezer",path);return false;}
+    }
+    vfs::Inode node;
+    if(!vfs::lookup(path,node)||!node.dir){d.note("Složka nenalezena",path);return false;}
+    return true;
 }
 
 void guides::install() {

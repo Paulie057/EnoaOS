@@ -3,6 +3,7 @@
 #pragma once
 namespace guides {
 void studio(const char*);
+bool studio_project(char (&path)[200]);
 void install();
 bool local_account();
 }

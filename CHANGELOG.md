@@ -7,6 +7,8 @@ All notable changes to EnoaOS are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- The desktop Studio icon opens an existing project or creates a themed project and launches the editor with its preview.
+- Studio previews unsaved HTML in the editor pane. In an empty HTML file, type `!` or `<!html` and press Tab to create the document skeleton.
 - Local project preview (from the `studio/local-preview` branch): loopback
   listeners (`NET_LISTEN` 27, `NET_ACCEPT` 28), project domains in
   `/etc/studio.domains` that resolve to 127.0.0.1 offline, Studio page
