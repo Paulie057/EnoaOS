@@ -47,7 +47,7 @@ with tempfile.TemporaryDirectory() as tmp:
     subprocess.run(["xcrun","--sdk","iphoneos","clang","-arch","arm64","-miphoneos-version-min=15.0",
                     "-fobjc-arc","-framework","UIKit","-framework","WebKit","-framework","Foundation","-framework","CoreGraphics",
                     str(Path(__file__).with_name("main.m")),"-o",str(app/"Studio")],check=True)
-    subprocess.run(["xcrun","lipo","-verify_arch","arm64",str(app/"Studio")],check=True)
+    subprocess.run(["xcrun","lipo",str(app/"Studio"),"-verify_arch","arm64"],check=True)
     args.ipa.parent.mkdir(parents=True,exist_ok=True)
     with zipfile.ZipFile(args.ipa,"w",zipfile.ZIP_DEFLATED) as archive:
         for path in sorted(app.rglob("*")):
