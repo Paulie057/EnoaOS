@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-EnoaSoft-Source-Available
 // Copyright (c) 2026 EnoaSoft. All rights reserved.
+#include "../sys/fs_policy.h"
 #include "syscall.h"
 #include "../lib/bkl.h"
 #include "process.h"
@@ -322,6 +323,12 @@ static void dispatch_locked(SyscallFrame* f) {
     case sys::NET_INFO:    r = sys_net_info(f->rdi); break;
     case sys::NET_RESOLVE: r = sys_net_resolve(f->rdi, f->rsi); break;
     case sys::NET_PING:    r = sys_net_ping(f->rdi, f->rsi, f->rdx); break;
+    case sys::PROJECT_DOMAIN: {                    // the only way programs change /etc/studio.domains
+        char name[128];
+        if (!copy_str(f->rdi, name, sizeof(name))) { r = sys::E_FAULT; break; }
+        r = f->rsi == 0 ? fs_policy::domain_add(name) : f->rsi == 1 ? fs_policy::domain_remove(name) : sys::E_INVAL;
+        break;
+    }
     case sys::NET_LISTEN:
     case sys::NET_ACCEPT: {
         int i = 0;

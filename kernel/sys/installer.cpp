@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-EnoaSoft-Source-Available
 // Copyright (c) 2026 EnoaSoft. All rights reserved.
 #include "installer.h"
+#include "fs_policy.h"
 #include "system.h"
 #include "../fs/fat32.h"
 #include "../fs/vfs.h"
@@ -214,6 +215,7 @@ int find_targets(Target* out, int max) {
 }
 
 int install_clean(BlockDevice* disk,const char* language,const char* keymap) {
+    fs_policy::Grant grant_(fs_policy::ALL);   // maintenance scope for this operation only
     uint64_t first, last;
     kprintf("  [1/4] tabulka oddilu GPT...\n");
     int e = write_gpt(disk, &first, &last);
@@ -242,6 +244,7 @@ int install_clean(BlockDevice* disk,const char* language,const char* keymap) {
 }
 
 int upgrade(BlockDevice* disk) {
+    fs_policy::Grant grant_(fs_policy::ALL);   // maintenance scope for this operation only
     BlockDevice* part = first_partition(disk);
     if (!part) return vfs::E_NOENT;
     int e = mount_target(part);

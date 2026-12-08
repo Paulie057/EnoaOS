@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-EnoaSoft-Source-Available
 // Copyright (c) 2026 EnoaSoft. All rights reserved.
+#include "sys/fs_policy.h"
 #include "shell.h"
 #include "../common/utf8.h"
 #include "version.h"
@@ -231,7 +232,7 @@ int desktop_input(uint8_t c) {
     } else if (index == 0) {
         bool cz = keyboard::layout() != keyboard::Layout::CZ;
         keyboard::set_layout(cz ? keyboard::Layout::CZ : keyboard::Layout::US);
-        vfs::mkdir("/etc");
+        fs_policy::Grant grant(fs_policy::SETTINGS);          // the settings window may store the layout
         int e = vfs::write_all("/etc/keymap", cz ? "cz" : "us", 2);
         settings_window(nullptr, !e);
     } else {
@@ -1058,7 +1059,7 @@ void cmd_keymap(const char* arg) {
     }
     if (strcmp(arg, "cz") && strcmp(arg, "us")) { kprintf("  pouziti: keymap [cz|us]\n"); return; }
     keyboard::set_layout(!strcmp(arg, "cz") ? keyboard::Layout::CZ : keyboard::Layout::US);
-    vfs::mkdir("/etc");
+    fs_policy::Grant grant(fs_policy::SETTINGS);
     int e = vfs::write_all("/etc/keymap", arg, 2);
     if (e) err("  rozlozeni zmeneno, ulozeni selhalo: %s\n", vfs::strerror(e));
     cmd_keymap("");
@@ -1217,6 +1218,7 @@ void login_field(char* output, int capacity, const char* username, bool secret, 
 // Packages land here from the online channel (update online / policy auto,
 // sys/update_channel.cpp) or are copied by hand; both are re-verified here.
 void prelogin_update() {
+    fs_policy::Grant grant(fs_policy::BOOT | fs_policy::SYSTEM | fs_policy::UPDATE);
     const char* path = "/system/update/pending.enu";
     vfs::Inode pending;
     if (!vfs::lookup(path, pending)) return;

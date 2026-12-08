@@ -46,11 +46,14 @@ invalid pointer returns `E_FAULT` instead of crashing the kernel.
 | 23 | `NET_CONNECT` | `const char* host, uint16 port, uint32 flags, uint32 timeout_ms` | socket fd 32–39 |
 | 24 | `TTY_SIZE` | – | `columns << 16 \| rows` of the terminal |
 | 25 | `BRK` | `uint64 new_end` (0 = query) | end of the heap after the call; unchanged if refused |
+| 29 | `PROJECT_DOMAIN` | `const char* name, flags` (0 add, 1 remove) | 0; `E_INVAL` bad name, `E_ACCES` reserved name, `E_NOSPC` 64 domains listed |
 | 26 | `SEEK` | `fd, int64 offset, whence` | new position; `SEEK_SET 0`, `SEEK_CUR 1`, `SEEK_END 2`, only within the file |
 
 Open flags: `O_READ 1`, `O_WRITE 2`, `O_CREATE 4`, `O_TRUNC 8`, `O_APPEND 16`.
 
-`E_AGAIN` is -11.
+`E_AGAIN` is -11. `E_ACCES` (-13) means the change would touch protected
+system data (`/EFI`, `/EnoaOS`, `/bin`, `/lib`, `/apps`, `/system`, `/etc`,
+see docs/ARCHITECTURE.md); programs keep their files in the home folder.
 
 ## Terminal
 

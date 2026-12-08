@@ -111,7 +111,8 @@ port=8080             # local server port
 run=                  # command for Ctrl+R; {file} = the open file
 ```
 
-Studio adds the domain to `/etc/studio.domains` and starts
+Studio registers the domain with the system (`PROJECT_DOMAIN`; programs
+cannot write `/etc`) and starts
 `preview -q FOLDER PORT` in the background (or reuses a server that already
 serves this folder; another project's port is skipped). The preview pane
 fetches the page over HTTP from that server and renders it as text with

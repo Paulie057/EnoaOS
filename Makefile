@@ -434,6 +434,11 @@ test-web:
 test-network: $(ISO)
 	python3 scripts/network-test.py $(ISO)
 
+.PHONY: test-protect
+# programs and shell file commands cannot change protected system data
+test-protect: $(IMG)
+	python3 scripts/protect-test.py $(IMG) $(OVMF_CODE) $(OVMF_VARS)
+
 .PHONY: test-code
 test-code: $(IMG)
 	python3 scripts/code-test.py $(IMG) $(OVMF_CODE) $(OVMF_VARS)

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-EnoaSoft-Source-Available
 // Copyright (c) 2026 EnoaSoft. All rights reserved.
 #include "system.h"
+#include "fs_policy.h"
 #include "../fs/vfs.h"
 #include "../lib/print.h"
 #include "../lib/string.h"
@@ -49,6 +50,7 @@ int installed_version(const char* root, char* out, int size) {
 }
 
 int write_os_release(const char* root, const char* ver) {
+    fs_policy::Grant grant_(fs_policy::SYSTEM | fs_policy::MOUNTS);   // maintenance scope for this operation only
     char dir[96], path[96], text[256];
     const char* r = !strcmp(root, "/") ? "" : root;
     ksnprintf(dir, sizeof(dir), "%s/etc", r);

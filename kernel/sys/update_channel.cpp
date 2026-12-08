@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-EnoaSoft-Source-Available
 // Copyright (c) 2026 EnoaSoft. All rights reserved.
 #include "update_channel.h"
+#include "fs_policy.h"
 #include "installer.h"
 #include "license.h"
 #include "system.h"
@@ -129,6 +130,7 @@ Policy policy() {
 const char* policy_name(Policy p) { return p == OFF ? "off" : p == AUTO ? "auto" : "notify"; }
 
 int set_policy(Policy p) {
+    fs_policy::Grant grant_(fs_policy::SETTINGS | fs_policy::SYSTEM);   // maintenance scope for this operation only
     const char* n = policy_name(p);
     vfs::mkdir("/etc");
     return vfs::write_all(POLICY_FILE, n, strlen(n));
@@ -187,6 +189,7 @@ bool is_newer(const Release& r) {
 }
 
 bool stage(const Release& r, char* message, size_t size, void (*progress)(uint64_t, uint64_t)) {
+    fs_policy::Grant grant_(fs_policy::UPDATE | fs_policy::SYSTEM);   // maintenance scope for this operation only
     if (sys_info::live()) { ksnprintf(message, size, "v live rezimu se aktualizuje pres install"); return false; }
     if (!is_newer(r)) { ksnprintf(message, size, "verze %s neni novejsi nez nainstalovana", r.version); return false; }
     installer::mkdir_p(DIR);

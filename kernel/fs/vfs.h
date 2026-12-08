@@ -27,7 +27,8 @@ using ListFn = bool (*)(const DirEntry& e, void* ctx);   // return false to stop
 
 // Errors (match sys:: values)
 enum : int { OK = 0, E_PERM = -1, E_NOENT = -2, E_IO = -5, E_EXIST = -17, E_NOTDIR = -20, E_ISDIR = -21,
-             E_INVAL = -22, E_NOSPC = -28, E_ROFS = -30, E_NOTEMPTY = -39 };
+             E_INVAL = -22, E_NOSPC = -28, E_ROFS = -30, E_NOTEMPTY = -39,
+             E_ACCES = -13 };   // protected system data (fs_policy)
 
 class FileSystem {
 public:

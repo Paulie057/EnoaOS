@@ -38,6 +38,7 @@ enum : long {
     SEEK       = 26,  // (fd, int64 offset, whence SEEK_*) -> new position; 0..size of the file
     NET_LISTEN = 27,  // (port) -> loopback-only listener fd
     NET_ACCEPT = 28,  // (listener fd) -> connected fd
+    PROJECT_DOMAIN = 29,  // (const char* name, flags: 0 add, 1 remove) -> 0; local-only Studio domains
     COUNT
 };
 
@@ -71,7 +72,7 @@ struct LicenseInfo {
     uint32_t dev_key;          // kernel built with the public development key
 };
 
-enum : long { E_PERM = -1, E_IO = -5, E_EXIST = -17, E_NOSPC = -28, E_ROFS = -30, E_NOTEMPTY = -39, E_BADF = -9, E_MFILE = -24, E_FAULT = -14, E_INVAL = -22, E_NOENT = -2, E_NOSYS = -38,
+enum : long { E_ACCES = -13, E_PERM = -1, E_IO = -5, E_EXIST = -17, E_NOSPC = -28, E_ROFS = -30, E_NOTEMPTY = -39, E_BADF = -9, E_MFILE = -24, E_FAULT = -14, E_INVAL = -22, E_NOENT = -2, E_NOSYS = -38,
                E_INTR = -4, E_AGAIN = -11, E_NOMEM = -12, E_NETDOWN = -100, E_CONNRESET = -104, E_TIMEDOUT = -110,
                E_CONNREFUSED = -111, E_NOHOST = -200, E_TLS = -201 };
 }

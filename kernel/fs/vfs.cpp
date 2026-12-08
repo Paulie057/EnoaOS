@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-EnoaSoft-Source-Available
 // Copyright (c) 2026 EnoaSoft. All rights reserved.
+#include "../sys/fs_policy.h"
 #include "vfs.h"
 #include "../lib/string.h"
 #include "../mm/heap.h"
@@ -195,7 +196,10 @@ File* open(const char* path, uint32_t flags, int* error) {
     auto fail = [&](int e) -> File* { if (error) *error = e; return nullptr; };
     Pin pin(pin_path(path, nullptr));
     if (!pin.m) return fail(E_NOENT);
-    if ((flags & (O_WRITE | O_CREATE | O_TRUNC | O_APPEND)) && !pin.m->fs->writable()) return fail(E_ROFS);
+    if (flags & (O_WRITE | O_CREATE | O_TRUNC | O_APPEND)) {
+        if (int e = fs_policy::check(path, fs_policy::MODIFY)) return fail(e);   // the one gate for changing files
+        if (!pin.m->fs->writable()) return fail(E_ROFS);
+    }
     Inode n;
     bool exists=lookup(path,n);
     if(exists && (flags & O_CREATE) && (flags & O_EXCL))return fail(E_EXIST);
@@ -238,6 +242,7 @@ int64_t write(File* f, const void* buf, uint64_t len) {
 void close(File* f) { delete f; }
 
 int mkdir(const char* path) {
+    if (int e = fs_policy::check(path, fs_policy::MAKE_DIR)) return e;
     Pin pin(pin_path(path, nullptr));
     Inode n;
     if (lookup(path, n)) return E_EXIST;
@@ -249,6 +254,7 @@ int mkdir(const char* path) {
 }
 
 int unlink(const char* path) {
+    if (int e = fs_policy::check(path, fs_policy::REMOVE)) return e;
     Pin pin(pin_path(path, nullptr));
     char parent[PATH_MAX], name[128];
     Inode dir;
@@ -293,6 +299,7 @@ const char* strerror(int e) {
     case E_INVAL:    return "neplatny argument";
     case E_NOSPC:    return "disk je plny";
     case E_ROFS:     return "jen pro cteni";
+    case E_ACCES:    return "chranena systemova data";
     case E_NOTEMPTY: return "adresar neni prazdny";
     default:         return "neznama chyba";
     }

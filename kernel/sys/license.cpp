@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-EnoaSoft-Source-Available
 // Copyright (c) 2026 EnoaSoft. All rights reserved.
 #include "license.h"
+#include "fs_policy.h"
 #include "../drivers/rtc.h"
 #include "../fs/vfs.h"
 #include "../lib/ed25519.h"
@@ -115,6 +116,7 @@ void refresh() { init(); }
 const Info& current() { return info; }
 
 int activate(const char* text, Info* out) {
+    fs_policy::Grant grant_(fs_policy::LICENSE | fs_policy::SYSTEM);   // maintenance scope for this operation only
     Info parsed;
     bool ok = parse(text, parsed);
     if (out) *out = parsed;
@@ -135,6 +137,7 @@ int activate(const char* text, Info* out) {
 }
 
 int deactivate() {
+    fs_policy::Grant grant_(fs_policy::LICENSE | fs_policy::SYSTEM);   // maintenance scope for this operation only
     activation::license_removed();
     int e = vfs::unlink(LICENSE_FILE);
     info = Info{FREE, false, false, {}, 1, 0, 0, 0, nullptr, false, 0, 0, 0};

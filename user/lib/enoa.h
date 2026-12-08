@@ -67,6 +67,8 @@ inline long syscall4(long n, long a, long b, long c, long d) {
 
 inline int net_listen(uint16_t port) { return syscall1(sys::NET_LISTEN, port); }
 inline int net_accept(int fd) { return syscall1(sys::NET_ACCEPT, fd); }
+// Registers (or with remove = true unregisters) a project domain that resolves to 127.0.0.1.
+inline int project_domain(const char* name, bool remove = false) { return (int)syscall2(sys::PROJECT_DOMAIN, (uint64_t)name, remove ? 1 : 0); }
 
 // ---- networking (fds from connect work with read/write/close)
 inline int  net_info(sys::NetInfo* out)                 { return (int)syscall1(sys::NET_INFO, (long)out); }

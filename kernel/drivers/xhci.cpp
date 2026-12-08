@@ -14,6 +14,7 @@
 //             layouts and shortcuts are shared with keyboard.cpp) and mice
 //   storage   bulk-only transport + SCSI, as block devices usbN; FAT32
 //             partitions are mounted under /media
+#include "../sys/fs_policy.h"
 #include "xhci.h"
 #include "block.h"
 #include "keyboard.h"
@@ -566,6 +567,7 @@ void register_disks() {
         if (!k.usb || k.registered) continue;
         k.registered = true;
         block::add(&k.dev);
+        fs_policy::Grant grant(fs_policy::MOUNTS);           // mount folders under /media
         vfs::mkdir("/media");
         int mounted = 0;
         for (int i = 0; i < block::count(); i++) {

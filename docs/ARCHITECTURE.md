@@ -225,3 +225,39 @@ copies only system paths and keeps `/etc`, `/home` and `/apps`.
 every file it will replace into `/system/backup/<version>/` with a manifest,
 writes the new files and `/etc/os-release`. `update rollback` replays the
 manifest. See [UPDATES.md](UPDATES.md).
+
+## Protected system data
+
+`kernel/sys/fs_policy` is the single gate for changing files: `vfs::open`
+with write, create, truncate or append, `vfs::mkdir` and `vfs::unlink` all
+call `fs_policy::check()` before touching a file system, so it applies to
+system calls, the shell's file commands, the file manager and kernel code
+alike. Paths are normalized and compared without regard to letter case, as
+FAT32 and exFAT look names up (long names only; FAT short aliases such as
+`ENOAOS~1` are not resolved by the driver).
+
+| Zone | Scope needed |
+|---|---|
+| `/EFI`, `/EnoaOS` | `BOOT` |
+| `/bin`, `/lib`, `/apps`, `/system`, `/etc` (rest) | `SYSTEM` |
+| `/system/update`, `/system/backup` | `UPDATE` |
+| `/etc/passwd`, the `/home` folder itself | `ACCOUNTS` |
+| `/etc/keymap`, `wallpaper`, `hostname`, `setup.lang`, `update-policy`, `update-channel`, `hosts` | `SETTINGS` |
+| `/etc/license*`, `activation*`, `machine-id` | `LICENSE` |
+| `/etc/studio.domains` | `DOMAINS` |
+| the `/media` folder, `/mnt` (install target) | `MOUNTS` |
+
+A scope is held by a kernel thread only inside the code that does that
+maintenance (`fs_policy::Grant` for the duration of the call): the
+installer, the updater and the pre-login update, account and license
+management, the settings that store keymap and wallpaper, USB mounting.
+User processes never hold one, whichever account started them; there is no
+administrator override. Programs change project domains only through the
+`PROJECT_DOMAIN` system call, which validates the name, refuses the system's
+own service names and localhost, and rewrites the file itself.
+
+Not covered yet: reading is not restricted (`/etc/passwd` holds salted,
+stretched hashes), processes do not carry a user identity, so a program can
+change another account's home folder, and the shell's commands for
+system maintenance (`update`, `install`, `license`, `useradd`) are open to
+whoever is logged in at the console.

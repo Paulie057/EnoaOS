@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-EnoaSoft-Source-Available
 // Copyright (c) 2026 EnoaSoft. All rights reserved.
 #include "users.h"
+#include "fs_policy.h"
 #include "../fs/vfs.h"
 #include "../lib/crypto.h"
 #include "../lib/print.h"
@@ -80,6 +81,7 @@ void load() {
 }
 
 int save() {
+    fs_policy::Grant grant_(fs_policy::ACCOUNTS | fs_policy::SYSTEM);   // maintenance scope for this operation only
     char* buf = (char*)kmalloc(MAX_USERS * 200);
     int len = 0;
     for (int i = 0; i < nrecs; i++)
@@ -114,6 +116,7 @@ bool valid_name(const char* n) {
 bool configured() { load(); return nrecs > 0; }
 
 int add(const char* name, const char* pw, bool admin) {
+    fs_policy::Grant grant_(fs_policy::ACCOUNTS | fs_policy::SYSTEM);   // maintenance scope for this operation only
     load();
     if (!valid_name(name)) return vfs::E_INVAL;
     if (find(name)) return vfs::E_EXIST;
@@ -182,6 +185,7 @@ const char* hostname() {
 }
 
 int set_hostname(const char* name) {
+    fs_policy::Grant grant_(fs_policy::SETTINGS | fs_policy::SYSTEM);   // maintenance scope for this operation only
     copy(host, name, sizeof(host));
     vfs::mkdir("/etc");
     return vfs::write_all("/etc/hostname", host, strlen(host));

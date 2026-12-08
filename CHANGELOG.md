@@ -6,6 +6,17 @@ All notable changes to EnoaOS are documented here. The format follows
 
 ## [Unreleased]
 
+### Security
+- Protected system data: programs (whoever started them), the shell's file
+  commands and the file manager can no longer change boot files, the
+  kernel, system programs, accounts, licenses, settings or update state.
+  One gate in the VFS (`kernel/sys/fs_policy`), case-insensitive and on
+  normalized paths; maintenance code grants itself a narrow scope for the
+  time of the operation. Programs get `E_ACCES` (-13). `make test-protect`.
+- Project domains are registered through `PROJECT_DOMAIN` (29) instead of
+  programs writing `/etc/studio.domains`; system service names and
+  localhost are refused. `localhost` now resolves to 127.0.0.1 offline.
+
 ### Added
 - Local project preview (from the `studio/local-preview` branch): loopback
   listeners (`NET_LISTEN` 27, `NET_ACCEPT` 28), project domains in
