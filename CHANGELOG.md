@@ -211,6 +211,7 @@ Real PCs and laptops.
 ## [Unreleased]
 
 - Local HTML preview server, loopback listener and accept syscalls, and offline project hostnames.
+- Graphical bilingual setup, local first-boot accounts and a visual HTML project wizard.
 
 ### Added
 - Upload-ready Czech product website, real download metadata, SHA-256 checksums

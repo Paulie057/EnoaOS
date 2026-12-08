@@ -23,7 +23,7 @@ mformat -i "$W/data.img@@1M" -F -v DATA ::
 echo "cizi data" > "$W/note.txt"; mcopy -i "$W/data.img@@1M" "$W/note.txt" ::/note.txt
 
 cp "$ISO" "$W/stick.img"                       # like dd / Rufus (DD mode) to a flash drive
-$RUN "$W/a" --disk "$W/data.img" --nvme "$W/nvme.img" --usb-stick "$W/stick.img" --boot-wait 24 --end-wait 30 -- $'install\n{w:3}2\n{w:1}ANO\n'
+$RUN "$W/a" --disk "$W/data.img" --nvme "$W/nvme.img" --usb-stick "$W/stick.img" --boot-wait 24 --end-wait 30 -- $'install text\n{w:3}2\n{w:1}ANO\n'
 check a "VFS: / = ram0"
 check a "nvme0n1"
 check a "Hotovo za"

@@ -34,7 +34,7 @@ void set_desktop(bool enabled);
 bool desktop_enabled();
 void show_terminal(bool visible);
 bool terminal_visible();
-enum class Overlay { None, Start, Settings, Login, Update, Files, Browser };
+enum class Overlay { None, Start, Settings, Login, Update, Files, Browser, Wizard };
 Overlay overlay();
 void toggle_start();
 void show_settings(const char* layout, const char* wallpaper, const char* edition);
@@ -60,4 +60,11 @@ bool browser_can_scroll();
 void set_indicators(const char* network,const char* clock);
 void show_browser(const char* address,const char* body,const char* footer,bool editing,unsigned scroll);
 
+}
+
+namespace console {
+// Strings remain valid until the caller closes or replaces this modal.
+void wizard(const char* app,const char* title,const char* value,const char* action,
+            bool choices,int layout=-1,int theme=0,bool palette=false);
+void installer_shortcut(bool live);
 }

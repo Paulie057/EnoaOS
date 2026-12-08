@@ -429,3 +429,7 @@ test-network: $(ISO)
 .PHONY: test-preview
 test-preview: $(IMG)
 	python3 scripts/preview-test.py $(IMG) $(OVMF_CODE) $(OVMF_VARS)
+
+.PHONY: test-guides
+test-guides: $(ISO)
+	bash scripts/guides-test.sh $(ISO) $(OVMF_CODE) $(OVMF_VARS)

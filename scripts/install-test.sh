@@ -14,7 +14,7 @@ RUN="python3 scripts/qemu-scenario.py --ovmf-code $CODE --ovmf-vars $VARS"
 check() { if grep -qF "$2" "$W/$1.serial.txt"; then echo "  ok    $2"; else echo "  FAIL  $2"; echo "---- $1 ----"; cat "$W/$1.serial.txt"; exit 1; fi; }
 
 qemu-img create -f raw "$W/disk.img" 2G >/dev/null
-$RUN "$W/a" --disk "$W/disk.img" --cdrom "$ISO" --boot-wait 20 --end-wait 30 -- $'install\n{w:3}1\n{w:1}ANO\n'
+$RUN "$W/a" --disk "$W/disk.img" --cdrom "$ISO" --boot-wait 20 --end-wait 30 -- $'install text\n{w:3}1\n{w:1}ANO\n'
 check a "VFS: / = ram0"
 check a "[4/4] konfigurace"
 check a "Hotovo za"
