@@ -14,7 +14,17 @@ All notable changes to EnoaOS are documented here. The format follows
 - `preview` serves whole folders: index files, listings, content types,
   redirects, 404/400, request log, any port. `make test-preview`.
 
+- Enoa Studio (`code FOLDER`): file tree, editor and live HTML preview side
+  by side; per-project `studio.conf` with its own offline domain and port;
+  starts or reuses the project's server; Ctrl+R runs Lua files or the
+  project's `run` command. `make test-code`.
+- Console font: box drawing, blocks, arrows, bullet, star and check marks.
+
 ### Changed
+- `edit` and Studio share the editor component `user/lib/textedit`; HTML
+  and CSS get syntax highlighting.
+- `preview -q` runs without a request log and every response names the
+  served folder in `X-Enoa-Root`.
 - Loopback listeners queue up to 16 pending connections (was 1), so pages
   that load CSS, scripts and images in parallel work.
 

@@ -141,6 +141,7 @@ for native Enoa Engine, development tools and eventually VS Code / Code - OSS.
 
 ```text
 paulie@devbox /home/paulie > help                     # all commands
+paulie@devbox /home/paulie > code /home/paulie/web     # Enoa Studio: files, editor, live preview, own domain
 paulie@devbox /home/paulie > edit main.c               # full-screen editor: ^S save, ^Q quit, ^F find
 paulie@devbox /home/paulie > lua                      # Lua 5.4 REPL (Ctrl+D quits); lua script.lua runs a file
 paulie@devbox /home/paulie > ls /bin                  # installed programs

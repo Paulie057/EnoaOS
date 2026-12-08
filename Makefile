@@ -63,7 +63,7 @@ FONT_INC   := $(BUILD)/gen/font8x16.inc
 FONT_TTF   ?= /usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf
 
 # ---- user programs: static ELF64, installed to /bin on the disk ----
-USER_PROGS    := hello bounce primes crash spawner cat ls mandel fputest note ping fetch par memtest edit lua preview
+USER_PROGS    := hello bounce primes crash spawner cat ls mandel fputest note ping fetch par memtest edit lua preview code
 BUNDLE_PROGS  := enoa
 USER_ALL      := $(USER_PROGS) $(BUNDLE_PROGS)
 USER_CXXFLAGS := $(COMMON_FLAGS) -target x86_64-unknown-none-elf -fno-pic -fno-pie
@@ -146,7 +146,7 @@ $(ICON_INC): tools/mkicons.py
 	@mkdir -p $(dir $@)
 	python3 tools/mkicons.py $@
 
-$(FONT_INC): tools/mkfont.py
+$(FONT_INC): tools/mkfont.py common/utf8.h
 	@mkdir -p $(dir $@)
 	python3 tools/mkfont.py $(FONT_TTF) $@
 
@@ -209,6 +209,14 @@ $(BUILD)/user/lua.elf: $(LUA_OBJ) $(LIBC_OBJ) $(USER_LIB_OBJ) user/linker.ld
 $(BUILD)/user/%.o: user/%.cpp user/lib/enoa.h common/syscalls.h
 	@mkdir -p $(dir $@)
 	$(CXX) $(USER_CXXFLAGS) -c $< -o $@
+
+# programs built on the shared text editor component
+$(BUILD)/user/lib/textedit.o: user/lib/textedit.cpp user/lib/textedit.h user/lib/enoa.h common/syscalls.h
+	@mkdir -p $(dir $@)
+	$(CXX) $(USER_CXXFLAGS) -c $< -o $@
+$(BUILD)/user/edit.o $(BUILD)/user/code.o: user/lib/textedit.h
+$(BUILD)/user/edit.elf $(BUILD)/user/code.elf: $(BUILD)/user/%.elf: $(BUILD)/user/%.o $(BUILD)/user/lib/textedit.o $(USER_LIB_OBJ) user/linker.ld
+	$(LD) -T user/linker.ld -nostdlib -static -z max-page-size=4096 -o $@ $(USER_LIB_OBJ) $(BUILD)/user/lib/textedit.o $<
 
 $(BUILD)/user/%.elf: $(BUILD)/user/%.o $(USER_LIB_OBJ) user/linker.ld
 	$(LD) -T user/linker.ld -nostdlib -static -z max-page-size=4096 -o $@ $(USER_LIB_OBJ) $<
@@ -425,6 +433,10 @@ test-web:
 
 test-network: $(ISO)
 	python3 scripts/network-test.py $(ISO)
+
+.PHONY: test-code
+test-code: $(IMG)
+	python3 scripts/code-test.py $(IMG) $(OVMF_CODE) $(OVMF_VARS)
 
 .PHONY: test-preview
 test-preview: $(IMG)

@@ -47,6 +47,24 @@ inline size_t previous_start(const char* text, size_t length) {
     return i;
 }
 
-constexpr unsigned FONT_GLYPHS = 386;
-inline unsigned glyph(uint32_t c) { return c < 384 ? c : c == 0x20AC ? 384 : c == 0x2C7 ? 385 : '?'; }
+// Glyphs after U+0000..U+017F, sorted; tools/mkfont.py reads this list.
+// Box drawing, blocks and arrows let full-screen programs draw frames.
+constexpr uint16_t FONT_EXTRA[] = {
+    0x02C7, 0x2013, 0x2014, 0x2022, 0x2026, 0x20AC, 0x2190, 0x2191, 0x2192, 0x2193,
+    0x2500, 0x2502, 0x250C, 0x2510, 0x2514, 0x2518, 0x251C, 0x2524, 0x252C, 0x2534, 0x253C,
+    0x2550, 0x2551, 0x2580, 0x2584, 0x2588, 0x2591, 0x2592, 0x2593,
+    0x25A0, 0x25B2, 0x25B6, 0x25B8, 0x25BC, 0x25BE, 0x25C0, 0x25CB, 0x25CF,
+    0x2605, 0x2713, 0x2717,
+};
+constexpr unsigned FONT_GLYPHS = 384 + sizeof(FONT_EXTRA) / sizeof(FONT_EXTRA[0]);
+inline unsigned glyph(uint32_t c) {
+    if (c < 384) return c;
+    unsigned lo = 0, hi = sizeof(FONT_EXTRA) / sizeof(FONT_EXTRA[0]);
+    while (lo < hi) {
+        unsigned mid = (lo + hi) / 2;
+        if (FONT_EXTRA[mid] == c) return 384 + mid;
+        if (FONT_EXTRA[mid] < c) lo = mid + 1; else hi = mid;
+    }
+    return '?';
+}
 }

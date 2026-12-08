@@ -96,6 +96,43 @@ For example, add `muj-projekt.cz`, start `bg preview /home/paulie/web`, then
 open `http://muj-projekt.cz:8080/` in Enoa Web. Files are read on every
 request, so reloading shows what was just saved.
 
+## Enoa Studio (`code`)
+
+![Enoa Studio: files, editor with HTML highlighting and the live preview](images/enoa-studio-0.8.png)
+
+`code /home/paulie/web` opens a project folder (created if missing) in a
+three-pane development environment: files on the left, the editor in the
+middle and a live preview of the page on the right. On the first start the
+folder gets `studio.conf`:
+
+```ini
+domain=web.local      # resolves to this machine only, works offline
+port=8080             # local server port
+run=                  # command for Ctrl+R; {file} = the open file
+```
+
+Studio adds the domain to `/etc/studio.domains` and starts
+`preview -q FOLDER PORT` in the background (or reuses a server that already
+serves this folder; another project's port is skipped). The preview pane
+fetches the page over HTTP from that server and renders it as text with
+colours: headings, paragraphs, lists, links, bold, code, `<pre>`, images as
+`[obrazek: alt]`, form fields, tables, entities and inline `color:` styles.
+Saving refreshes it; opening an `.html` file switches the preview to it.
+
+| Keys | |
+|---|---|
+| Ctrl+E | file tree ⇄ editor (arrows, Enter/→ open, ← collapse, Del delete) |
+| Ctrl+P / Ctrl+W | preview on/off / scroll the preview |
+| Ctrl+S | save (and refresh the preview; saving studio.conf applies it) |
+| Ctrl+R | run: `run=` from studio.conf, Lua files with `lua`, HTML refreshes |
+| Ctrl+N | new file in the selected folder (`name/` makes a folder) |
+| Ctrl+L | reload the preview |
+| Ctrl+Q | quit; the project's server keeps running |
+
+The editor keys are the same as in `edit` (find, go to line, undo, cut and
+paste lines); both programs share `user/lib/textedit`. `make test-code`
+covers the whole flow without a network card.
+
 `preview DIR [PORT]` serves a whole folder: `index.html` (or `index.htm`) for
 a folder, a file listing when there is none, content types for HTML, CSS,
 JavaScript, JSON, images, fonts, audio and video, 301 for a folder without

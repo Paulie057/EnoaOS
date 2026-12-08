@@ -69,6 +69,11 @@ Podrobný návod a skript, který virtuál vytvoří: [docs/VIRTUALBOX.md](docs/
 z položky UEFI. Funguje víc jader procesoru, USB klávesnice, myš, huby i flashky (FAT32 i exFAT v `/media`), NVMe i SATA
 disky a síť Intel I219 / Realtek RTL8111; Wi-Fi a touchpady zatím ne. Viz [docs/HARDWARE.md](docs/HARDWARE.md).
 
+**Enoa Studio:** `code /home/paulie/web` otevře vývojové prostředí: vlevo soubory, uprostřed editor,
+vpravo živý náhled stránky, který se obnoví po každém uložení (^S). Složka dostane `studio.conf`
+s vlastní doménou (např. `web.local`), která funguje jen v tomto počítači, a spustí se lokální server.
+^R spustí aktuální soubor (Lua) nebo příkaz `run=` z konfigurace.
+
 **Programování přímo v systému:** `edit main.c` otevře celoobrazovkový editor (^S uložit, ^Q konec,
 ^F hledat, ^G na řádek, ^Z zpět), `lua` spustí interaktivní Lua (Ctrl+D konec), `lua skript.lua` spustí skript.
 C programy se sestavují proti `user/libc`, viz [docs/SYSCALLS.md](docs/SYSCALLS.md#c-programs).

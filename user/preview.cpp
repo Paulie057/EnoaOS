@@ -15,6 +15,8 @@ namespace {
 
 char root[200];            // folder being served, no trailing slash
 char index_file[200];      // file served for "/" (empty = index.html / index.htm)
+bool quiet;                // -q: no request log (Enoa Studio runs it in the background)
+char root_header[260];     // X-Enoa-Root, so Studio can tell which project owns a port
 
 struct Mime { const char* ext; const char* type; };
 const Mime MIMES[] = {
@@ -68,11 +70,11 @@ bool headers_done(const char* r, int n) {
 }
 
 void respond_status(int fd, int code, const char* text, bool head, const char* extra = "") {
-    char body[256], hdr[400];
+    char body[256], hdr[700];
     int bl = snprintf(body, sizeof body, "<!doctype html><meta charset=utf-8><title>%d</title>"
                       "<h1>%d %s</h1><p>EnoaOS preview</p>\n", code, code, text);
     int hl = snprintf(hdr, sizeof hdr, "HTTP/1.0 %d %s\r\nContent-Type: text/html; charset=utf-8\r\n"
-                      "Content-Length: %d\r\nCache-Control: no-store\r\nConnection: close\r\n%s\r\n", code, text, bl, extra);
+                      "Content-Length: %d\r\nCache-Control: no-store\r\nConnection: close\r\n%s%s\r\n", code, text, bl, root_header, extra);
     write_all(fd, hdr, hl);
     if (!head) write_all(fd, body, bl);
 }
@@ -100,9 +102,9 @@ void listing(int fd, const char* fs_path, const char* url, bool head) {
     sys::DirEntry e;
     for (uint64_t i = 0; readdir(fs_path, i, &e) >= 0 && n < 65000; i++)
         n += snprintf(page + n, 65536 - n, "<a href=\"%s%s\">%s%s</a>\n", e.name, e.is_dir ? "/" : "", e.name, e.is_dir ? "/" : "");
-    char hdr[200];
+    char hdr[480];
     int hl = snprintf(hdr, sizeof hdr, "HTTP/1.0 200 OK\r\nContent-Type: text/html; charset=utf-8\r\n"
-                      "Content-Length: %d\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n", n);
+                      "Content-Length: %d\r\nCache-Control: no-store\r\nConnection: close\r\n%s\r\n", n, root_header);
     write_all(fd, hdr, hl);
     if (!head) write_all(fd, page, n);
     free(page);
@@ -135,9 +137,9 @@ int serve(int fd, char* req, int* bytes_out) {
 
     int file = open(path);
     if (file < 0) { respond_status(fd, 404, "Not Found", head); return 404; }
-    char hdr[300];
+    char hdr[560];
     int hl = snprintf(hdr, sizeof hdr, "HTTP/1.0 200 OK\r\nContent-Type: %s\r\nContent-Length: %lu\r\n"
-                      "Cache-Control: no-store\r\nConnection: close\r\n\r\n", mime_of(path), (unsigned long)size);
+                      "Cache-Control: no-store\r\nConnection: close\r\n%s\r\n", mime_of(path), (unsigned long)size, root_header);
     bool ok = write_all(fd, hdr, hl) == hl;
     if (ok && !head) {
         char buf[8192]; long n;
@@ -161,7 +163,7 @@ void handle(int fd) {
     int code = serve(fd, req, &bytes);
     char* eol = req; while (*eol && *eol != '\r' && *eol != '\n') eol++;
     *eol = 0;
-    printf("%d  %s  (%d B)\n", code, req, bytes);
+    if (!quiet) printf("%d  %s  (%d B)\n", code, req, bytes);
 }
 
 } // namespace
@@ -169,12 +171,14 @@ void handle(int fd) {
 int main() {
     const char* a = args();
     while (*a == ' ') a++;
+    if (a[0] == '-' && a[1] == 'q' && (a[2] == ' ' || !a[2])) { quiet = true; a += 2; while (*a == ' ') a++; }
     int n = 0;
     while (a[n] && a[n] != ' ' && n < (int)sizeof(root) - 1) { root[n] = a[n]; n++; }
     root[n] = 0;
     int port = 8080;
     for (const char* p = a + n; *p; p++) if (*p >= '0' && *p <= '9') { port = 0; while (*p >= '0' && *p <= '9') port = port * 10 + (*p++ - '0'); break; }
-    if (root[0] != '/' || port < 1 || port > 65535) { print("pouziti: preview /SLOZKA|/SOUBOR.html [PORT]\n"); return 1; }
+    if (root[0] != '/' || port < 1 || port > 65535) { print("pouziti: preview [-q] /SLOZKA|/SOUBOR.html [PORT]\n"); return 1; }
+    snprintf(root_header, sizeof root_header, "X-Enoa-Root: %s\r\n", root);
     while (n > 1 && root[n - 1] == '/') root[--n] = 0;
     if (!is_dir(root)) {                                    // a single file: its folder is the root
         uint64_t size;
@@ -186,7 +190,7 @@ int main() {
     } else if (!strcmp(root, "/")) root[0] = 0;
     int listener = net_listen(port);
     if (listener < 0) { printf("preview: port %d je obsazeny nebo nedostupny (%s)\n", port, error_text(listener)); return 1; }
-    printf("preview: %s na http://127.0.0.1:%d/ (domeny z /etc/studio.domains), Ctrl+C konec\n",
+    if (!quiet) printf("preview: %s na http://127.0.0.1:%d/ (domeny z /etc/studio.domains), Ctrl+C konec\n",
            index_file[0] ? index_file : (root[0] ? root : "/"), port);
     for (;;) {
         int client = net_accept(listener);
