@@ -4,7 +4,10 @@ This key pair exists so that anyone can build EnoaOS, issue test licenses and
 run the automated tests. **It is public on purpose.** A kernel built with it
 shows `DEV KEY` in `license` output and accepts licenses anyone can create.
 
-Official EnoaOS releases are built with EnoaSoft's production public key:
+`keys/dev/update/` is the development key pair for update packages; it is
+separate from the license key, like the production keys.
+
+Official EnoaOS releases are built with EnoaSoft's production keys (docs/RELEASE.md):
 
 ```sh
 python3 tools/enoa-license.py keygen --out ~/enoasoft-keys/prod   # once, on an offline machine

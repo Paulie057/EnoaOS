@@ -62,6 +62,13 @@ struct Loaded {
     ~Loaded() { kfree(data); }
 };
 
+// Update packages are verified with their own Ed25519 key, never the license
+// key (see docs/UPDATES.md, "Signing keys").
+const uint8_t UPDATE_PUBLIC_KEY[32] = {
+#include "update_pubkey.inc"
+};
+const uint8_t* update_key() { return UPDATE_PUBLIC_KEY; }
+
 int load(const char* path, Loaded& L, const char** why) {
     vfs::Inode n;
     if (!vfs::lookup(path, n) || n.dir) { *why = "soubor nenalezen"; return vfs::E_NOENT; }
@@ -78,7 +85,7 @@ int load(const char* path, Loaded& L, const char** why) {
     uint8_t msg[14 + 64];
     memcpy(msg, DOMAIN, 14);
     memcpy(msg + 14, digest, 64);
-    if (!crypto::ed25519_verify(L.data + body, msg, sizeof(msg), license::signing_key())) {
+    if (!crypto::ed25519_verify(L.data + body, msg, sizeof(msg), update_key())) {
         *why = "neplatny podpis - balicek nevydal EnoaSoft nebo byl zmenen";
         return vfs::E_INVAL;
     }
@@ -112,6 +119,16 @@ int write_file_p(const char* path, const void* data, uint64_t size) {
 } // namespace
 
 namespace updater {
+
+bool dev_key() {
+#ifdef ENOA_DEV_UPDATE_KEY
+    return true;
+#else
+    return false;
+#endif
+}
+
+const uint8_t* signing_key() { return UPDATE_PUBLIC_KEY; }
 
 int verify(const char* path, Manifest* m, const char** why) {
     Loaded L;

@@ -17,7 +17,7 @@ python3 tools/check-web.py
 
 Nahraj **obsah** `build/web-enoaos/` do serverové složky pro `/enoaos/`.
 Stejný obsah je v `build/enoaos-web.zip`. GitHub Actions ho přikládá jako
-artefakt `enoaos-web`. Obsahuje HTML/CSS/JS, obě distribuční média,
+artefakt `enoaos-web-dev` (sestavený s vývojovými klíči, jen pro test; veřejné vydání viz docs/RELEASE.md). Obsahuje HTML/CSS/JS, obě distribuční média,
 `releases.json`, `channel.json` a `SHA256SUMS`. Metadata i odkazy vznikají
 ze skutečných souborů; chybějící metadata na webu nabídnou GitHub Actions.
 

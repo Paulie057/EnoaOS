@@ -46,7 +46,7 @@ def package(version, keyfile, out):
                     "--root", STAGE, "--out", str(out)], check=True, capture_output=True)
     return out
 
-good = package("99.0.0", "keys/dev/private.pem", www / "releases/enoaos-99.0.0.enu")
+good = package("99.0.0", "keys/dev/update/private.pem", www / "releases/enoaos-99.0.0.enu")
 foreign = work / "foreign.pem"
 foreign.write_bytes(ed25519.Ed25519PrivateKey.generate().private_bytes(
     serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()))

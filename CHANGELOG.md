@@ -6,6 +6,16 @@ All notable changes to EnoaOS are documented here. The format follows
 
 ## [Unreleased]
 
+### Security
+- Update packages are verified with their own Ed25519 key (`UPDATE_PUBKEY`,
+  development copy in `keys/dev/update/`), no longer with the license key; a
+  package signed with the license key is rejected. Transition for systems up
+  to 0.8.0 in docs/UPDATES.md.
+- `make release` refuses development keys (recognised by fingerprint), a
+  mismatched update key pair and one key for both jobs before building, and
+  checks the ISO for embedded development keys. `package-web.py --release`
+  does the same for the website. `make test-update-keys`.
+
 ### Added
 - Local project preview (from the `studio/local-preview` branch): loopback
   listeners (`NET_LISTEN` 27, `NET_ACCEPT` 28), project domains in

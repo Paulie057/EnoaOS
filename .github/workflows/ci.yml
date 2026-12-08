@@ -69,15 +69,18 @@ jobs:
       - name: Install from ISO, update, rollback (QEMU, like VirtualBox)
         run: make test-install
 
-      - name: Build website and release channel
+      - name: Update key separation and release gate
+        run: make test-update-keys
+
+      - name: Build website and release channel (development keys, not for publication)
         run: |
           python3 tools/package-web.py --iso build/enoaos-$(cat VERSION).iso --update build/enoaos-$(cat VERSION).enu
           python3 tools/check-web.py
 
-      - name: Upload website for enoasoft.cz/enoaos
+      - name: Upload development website (CI build; public releases use make release, docs/RELEASE.md)
         uses: actions/upload-artifact@v4
         with:
-          name: enoaos-web
+          name: enoaos-web-dev
           path: build/enoaos-web.zip
           retention-days: 45
 

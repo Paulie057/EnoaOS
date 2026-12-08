@@ -165,7 +165,7 @@ bool check(Release& r, char* message, size_t size) {
     bool dev = false;
     json::get_bool(body, "development_key", &dev);
     r.development_key = dev;
-    if (dev != license::dev_key()) {
+    if (dev != updater::dev_key()) {
         ksnprintf(message, size, dev ? "kanal nabizi vyvojova sestaveni, tento system je produkcni"
                                      : "kanal nabizi produkcni sestaveni, tento system pouziva vyvojovy klic");
         return false;
