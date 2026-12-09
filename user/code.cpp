@@ -90,23 +90,15 @@ void load_project() {
     }
 }
 
-// the project domain must be listed in /etc/studio.domains to resolve locally
+// the project domain resolves to this machine once the system has it listed;
+// programs cannot write /etc, so the kernel's domain service does it
+char domain_note[120];
 void register_domain() {
-    char buf[4096];
-    long n = read_file("/etc/studio.domains", buf, sizeof buf);
-    if (n > 0) {
-        for (char* line = buf; *line;) {
-            char* end = line; while (*end && *end != '\n') end++;
-            char saved = *end; *end = 0;
-            char tmp[128]; snprintf(tmp, sizeof tmp, "%s", line); trim(tmp);
-            *end = saved;
-            if (!strcmp(tmp, domain)) return;
-            line = *end ? end + 1 : end;
-        }
-    }
-    char add[110];
-    int len = snprintf(add, sizeof add, "%s%s\n", n > 0 && buf[n - 1] != '\n' ? "\n" : "", domain);
-    write_file("/etc/studio.domains", add, len, true);
+    int r = project_domain(domain);
+    if (r == sys::E_ACCES) snprintf(domain_note, sizeof domain_note, "domena %s je vyhrazena systemu, pouzivam localhost", domain);
+    else if (r < 0) snprintf(domain_note, sizeof domain_note, "domenu %s nelze zaregistrovat: %s", domain, error_text(r));
+    else { domain_note[0] = 0; return; }
+    snprintf(domain, sizeof domain, "localhost");
 }
 
 // ---- tiny HTTP client against our own server
@@ -807,7 +799,8 @@ int main() {
     compute_layout();
     open_file(first);
     for (int i = 0; i < nnodes; i++) if (!strcmp(nodes[i].path, first)) tree_sel = i;
-    snprintf(message, sizeof message, "Projekt %s, nahled na http://%s:%d/ (%s)", root[0] ? root : "/", domain, port, server_note);
+    if (domain_note[0]) snprintf(message, sizeof message, "\x1b[93m%s\x1b[0m", domain_note);
+    else snprintf(message, sizeof message, "Projekt %s, nahled na http://%s:%d/ (%s)", root[0] ? root : "/", domain, port, server_note);
 
     bool quit_armed = false;
     for (;;) {

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-EnoaSoft-Source-Available
 // Copyright (c) 2026 EnoaSoft. All rights reserved.
 #include "appearance.h"
+#include "fs_policy.h"
 #include "license.h"
 #include "../drivers/console.h"
 #include "../fs/vfs.h"
@@ -45,6 +46,7 @@ const Theme* themes(int* count) { *count = N_THEMES; return THEMES; }
 const char* current_theme() { return active->name; }
 
 int set_theme(const char* name) {
+    fs_policy::Grant grant_(fs_policy::SETTINGS | fs_policy::SYSTEM);   // maintenance scope for this operation only
     const Theme* t = find_theme(name);
     if (!t) return vfs::E_NOENT;
     if (t != &THEMES[0] && !license::custom_wallpaper()) return vfs::E_PERM;
@@ -118,6 +120,7 @@ int list(Bundle* out, int max) {
 }
 
 int install(const char* name) {
+    fs_policy::Grant grant_(fs_policy::SYSTEM);   // maintenance scope for this operation only
     if (!bundle_allowed(name)) return vfs::E_PERM;
     char src[96], dst[96];
     ksnprintf(src, sizeof(src), "/system/bundles/%s", name);

@@ -15,6 +15,7 @@ struct Thread {
     char        name[24];
     ThreadState state;
     bool        holds_bkl;      // owns the big kernel lock (released while switched out)
+    uint32_t    fs_grant;       // fs_policy scopes held right now (0 for user threads)
     uint8_t*    kstack;
     uint64_t    kstack_top;
     uint64_t    wake_tick;

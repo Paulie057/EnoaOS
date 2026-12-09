@@ -96,6 +96,7 @@ bool same_host(const char* a, const char* b) {
 }
 
 bool hosts_lookup(const char* host, ip_addr_t* out) {
+    if (same_host(host, "localhost")) { ip_addr_set_loopback(0, out); return true; }
     // One project hostname per line. This table always wins over hosts and DNS.
     uint8_t* names; uint64_t bytes;
     if (vfs::read_all("/etc/studio.domains", &names, &bytes)) {

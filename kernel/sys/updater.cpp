@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-EnoaSoft-Source-Available
 // Copyright (c) 2026 EnoaSoft. All rights reserved.
 #include "updater.h"
+#include "fs_policy.h"
 #include "installer.h"
 #include "license.h"
 #include "system.h"
@@ -137,6 +138,7 @@ int last_backup(char* version, int size) {
 }
 
 int apply(const char* path, bool force, const char** why) {
+    fs_policy::Grant grant_(fs_policy::BOOT | fs_policy::SYSTEM | fs_policy::UPDATE);   // maintenance scope for this operation only
     Loaded L;
     int e = load(path, L, why);
     if (e) return e;
@@ -183,6 +185,7 @@ int apply(const char* path, bool force, const char** why) {
 }
 
 int rollback(char* restored, int size, const char** why) {
+    fs_policy::Grant grant_(fs_policy::BOOT | fs_policy::SYSTEM | fs_policy::UPDATE);   // maintenance scope for this operation only
     char ver[16];
     if (last_backup(ver, sizeof(ver))) { *why = "zadna zaloha"; return vfs::E_NOENT; }
     char bdir[64]; ksnprintf(bdir, sizeof(bdir), "%s/%s", BACKUP_ROOT, ver);

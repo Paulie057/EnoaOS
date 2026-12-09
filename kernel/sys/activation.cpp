@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-EnoaSoft-Source-Available
 // Copyright (c) 2026 EnoaSoft. All rights reserved.
 #include "activation.h"
+#include "fs_policy.h"
 #include "users.h"
 #include "../drivers/rtc.h"
 #include "../drivers/serial.h"
@@ -88,6 +89,7 @@ bool parse_token(const char* text, Token& t) {
 }
 
 void fingerprint(uint8_t out[16]) {
+    fs_policy::Grant grant_(fs_policy::LICENSE | fs_policy::SYSTEM);   // maintenance scope for this operation only
     char id[40];
     if (!read_text(MACHINE_FILE, id, sizeof(id))) {
         uint8_t r[16]; crypto::random_bytes(r, sizeof(r));
@@ -105,6 +107,7 @@ void fingerprint(uint8_t out[16]) {
 }
 
 uint64_t install_time() {
+    fs_policy::Grant grant_(fs_policy::LICENSE | fs_policy::SYSTEM);   // maintenance scope for this operation only
     char t[24];
     if (read_text(INSTALL_FILE, t, sizeof(t))) {
         uint64_t v = 0;
@@ -160,6 +163,7 @@ void log(const char* fmt, const char* a) {
 }
 
 void worker(void*) {
+    fs_policy::Grant grant_(fs_policy::LICENSE | fs_policy::SYSTEM);   // maintenance scope for this operation only
     sched::sleep_ms(5000);
     for (;;) {
         uint64_t wait_ms = 60ULL * 60 * 1000;                     // retry hourly on failure
@@ -193,6 +197,7 @@ void machine_id(char out[33]) {
 }
 
 void evaluate(license::Info& li) {
+    fs_policy::Grant grant_(fs_policy::LICENSE | fs_policy::SYSTEM);   // maintenance scope for this operation only
     li.activated = false; li.activated_until = 0; li.seats_used = 0; li.grace_days = 0;
     if (!li.valid || li.edition == license::FREE) return;
     char text[256];
@@ -217,6 +222,7 @@ void evaluate(license::Info& li) {
 }
 
 void license_installed() {
+    fs_policy::Grant grant_(fs_policy::LICENSE | fs_policy::SYSTEM);   // maintenance scope for this operation only
     vfs::unlink(TOKEN_FILE);
     char buf[24]; int n = ksnprintf(buf, sizeof(buf), "%lu\n", rtc::unix_time());
     vfs::mkdir("/etc");
@@ -224,6 +230,7 @@ void license_installed() {
 }
 
 void license_removed() {
+    fs_policy::Grant grant_(fs_policy::LICENSE | fs_policy::SYSTEM);   // maintenance scope for this operation only
     char msg[160];
     if (net::online()) deactivate_online(msg, sizeof(msg));
     vfs::unlink(TOKEN_FILE);
@@ -231,6 +238,7 @@ void license_removed() {
 }
 
 bool activate_online(char* message, size_t size) {
+    fs_policy::Grant grant_(fs_policy::LICENSE | fs_policy::SYSTEM);   // maintenance scope for this operation only
     MutexGuard g(online_lock);
     char key[256];
     if (!load_license(key, sizeof(key))) { ksnprintf(message, size, "neni nainstalovana zadna licence"); return false; }
@@ -248,6 +256,7 @@ bool activate_online(char* message, size_t size) {
 }
 
 bool deactivate_online(char* message, size_t size) {
+    fs_policy::Grant grant_(fs_policy::LICENSE | fs_policy::SYSTEM);   // maintenance scope for this operation only
     MutexGuard g(online_lock);
     char key[256];
     if (!load_license(key, sizeof(key))) { ksnprintf(message, size, "neni nainstalovana zadna licence"); return false; }

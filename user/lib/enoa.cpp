@@ -35,6 +35,7 @@ const char* error_text(long e) {
     switch (e) {
     case sys::E_NOENT: return "soubor neexistuje";
     case sys::E_PERM: return "operace neni povolena";
+    case sys::E_ACCES: return "chranena systemova data (nelze menit z programu)";
     case sys::E_INTR: return "preruseno";
     case sys::E_IO: return "chyba vstupu/vystupu";
     case sys::E_NOMEM: return "nedostatek pameti";
