@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-EnoaSoft-Source-Available
 // Copyright (c) 2026 EnoaSoft. All rights reserved.
 // EnoaOS kernel entry point.
+#include "sys/slots.h"
 #include "../common/bootinfo.h"
 #include "arch/x86_64/acpi.h"
 #include "arch/x86_64/apic.h"
@@ -178,6 +179,7 @@ extern "C" [[noreturn]] void kmain(enoa::BootInfo* bi) {
             vfs::Inode marker;
             if (pass == 0 && !vfs::lookup("/EnoaOS/kernel.elf", marker)) { delete vfs::unmount_root(); continue; }
             ok("VFS: / = %s (fat32, %lu MiB)", d->name, fs->total_bytes() >> 20);
+            slots::init(bi);
         }
     if (!vfs::root_fs()) { kset_color(color::RED); kprintf("  [CHYBA] korenovy souborovy system nenalezen\n"); kreset_color(); }
 

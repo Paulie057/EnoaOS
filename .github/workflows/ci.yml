@@ -72,6 +72,9 @@ jobs:
       - name: Start-up diagnostics and full memory map
         run: make test-boot-diag
 
+      - name: A/B updates survive power loss
+        run: make test-ab-update
+
       - name: Install from ISO, update, rollback (QEMU, like VirtualBox)
         run: make test-install
 

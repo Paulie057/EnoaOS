@@ -134,3 +134,49 @@ download and the installation after a reboot.
 
 - A/B kernel slots with automatic fallback when a new kernel fails to boot.
 - Delta packages.
+
+## A/B slots and power loss
+
+Since the A/B update, the system files exist up to three times on the EFI
+partition: the original layout (`/EnoaOS/kernel.elf`, `/bin`, `/system`)
+and the slots `/EnoaOS/slots/a` and `/EnoaOS/slots/b`. The running slot is
+seen at the usual paths through VFS aliases (`/bin`, `/system` except
+`/system/update` and `/system/backup`, `/etc/os-release`, `/readme.txt`).
+
+Installing a package (`update apply`, or the pre-login updater for a
+downloaded one):
+
+1. the slot that is not running is marked empty in the boot state, so
+   nothing can start it while it changes;
+2. the slot is cleared and the package written into it
+   (`/EnoaOS/kernel.elf` -> `slot/kernel.elf`, `/EFI/BOOT/BOOTX64.EFI` ->
+   `slot/loader/`, the rest at its path inside the slot);
+3. every file is read back and its SHA-256 compared with the package;
+4. the slot is recorded as `pending` with 3 tries.
+
+EnoaBoot starts a pending slot and uses up a try each time; the kernel
+confirms the start when the login prompt appears, which makes the slot
+`active`. If the tries run out, the previous active system starts again
+and the attempt is dropped. A new boot loader from the package is copied
+to `\EFI\BOOT\BOOTX64.EFI` only after that confirmation (the previous one
+is kept as `\EFI\EnoaOS\BOOTX64-prev.EFI`).
+
+The boot state is `/EnoaOS/bootstate.0` and `.1`: 48-byte records with a
+sequence number and CRC-32. Every change overwrites the older copy, so a
+power loss in the middle of a write leaves the newer complete copy. With no
+valid copy EnoaBoot starts the original layout.
+
+Space during "Vyber systemu" opens the boot menu: 1 the default system,
+2 the previous system just this once (an update waiting for its start keeps
+its tries), 3 diagnostics (both state copies, slot versions).
+`update rollback` makes the previous system active (or drops an update
+that has not started yet); `update` shows the slots and the rollback target.
+Reinstalling from the ISO (`install` -> upgrade) returns to the original
+layout and removes the slots.
+
+What is still not covered: replacing the boot loader itself is a single
+file write on the shared EFI partition (done only after a confirmed start,
+with the previous copy kept); FAT32 metadata written by the kernel is not
+journaled, so a power loss during a write can leave lost clusters (the
+slot design keeps them away from the running system, but `fsck` is not
+run automatically).

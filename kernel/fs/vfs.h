@@ -80,6 +80,15 @@ bool normalize(const char* cwd, const char* path, char* out, int out_size);
 bool lookup(const char* path, Inode& out);
 bool list(const char* path, ListFn fn, void* ctx);
 
+// Path aliases: a path under `from` resolves under `to` (case-insensitive,
+// whole components, longest `from` wins; to == nullptr keeps the path as is,
+// for exceptions). Used for the A/B system slots: /bin -> /EnoaOS/slots/a/bin.
+void set_alias(const char* from, const char* to);
+// `path` with an alias applied; returns path itself or `buf`.
+const char* resolve_alias(const char* path, char* buf, int size);
+// Removes a directory tree (files first). OK if it did not exist.
+int remove_tree(const char* path);
+
 File*   open(const char* path, uint32_t flags = O_READ, int* error = nullptr);
 int64_t read(File* f, void* buf, uint64_t len);
 int64_t write(File* f, const void* buf, uint64_t len);

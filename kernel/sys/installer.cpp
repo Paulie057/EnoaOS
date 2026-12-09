@@ -251,6 +251,11 @@ int upgrade(BlockDevice* disk) {
     if (e) return e;
     char old[16] = "?";
     sys_info::installed_version(MNT, old, sizeof(old));
+    // a fresh install of the original layout: forget A/B slots, EnoaBoot
+    // starts the files written below (bootstate missing = original layout)
+    vfs::unlink("/mnt/EnoaOS/bootstate.0");
+    vfs::unlink("/mnt/EnoaOS/bootstate.1");
+    vfs::remove_tree("/mnt/EnoaOS/slots");
     // keep the previous kernel for a manual fallback
     uint8_t* k; uint64_t ks;
     if (vfs::read_all("/mnt/EnoaOS/kernel.elf", &k, &ks)) { vfs::write_all("/mnt/EnoaOS/kernel.prev", k, ks); kfree(k); }

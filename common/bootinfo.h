@@ -56,6 +56,9 @@ struct BootInfo {
     char        bootloader[32];
     uint64_t    initrd_phys;   // RAM disk image loaded by the bootloader (live/installer boot), 0 if none
     uint64_t    initrd_size;
+    uint8_t     slot;          // system started: bootstate::LEGACY, SLOT_A or SLOT_B
+    uint8_t     trial;         // 1 = first starts of an update; the kernel confirms a good start
+    uint8_t     _pad[6];
 };
 
 } // namespace enoa

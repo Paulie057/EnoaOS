@@ -3,6 +3,7 @@
 #include "../sys/fs_policy.h"
 #include "vfs.h"
 #include "../lib/string.h"
+#include "../lib/print.h"
 #include "../mm/heap.h"
 #include "../lib/spinlock.h"
 #include "../sched/sched.h"
@@ -162,8 +163,40 @@ bool normalize(const char* cwd, const char* path, char* out, int size) {
     return true;
 }
 
+// ------------------------------------------------------------------ aliases
+namespace {
+struct Alias { char from[48]; char to[64]; bool keep; };
+Alias aliases[12]; int alias_count;
+char lower_c(char c) { return c >= 'A' && c <= 'Z' ? (char)(c + 32) : c; }
+size_t prefix_ci(const char* path, const char* from) {      // length if `from` is a component prefix of path, else 0
+    size_t n = strlen(from);
+    for (size_t i = 0; i < n; i++) if (lower_c(path[i]) != lower_c(from[i])) return 0;
+    return path[n] == 0 || path[n] == '/' ? n : 0;
+}
+}
+
+void set_alias(const char* from, const char* to) {
+    if (alias_count == 12 || strlen(from) >= 48 || (to && strlen(to) >= 64)) return;
+    Alias& a = aliases[alias_count++];
+    memcpy(a.from, from, strlen(from) + 1);
+    a.keep = !to;
+    if (to) memcpy(a.to, to, strlen(to) + 1); else a.to[0] = 0;
+}
+
+const char* resolve_alias(const char* path, char* buf, int size) {
+    const Alias* best = nullptr; size_t best_len = 0;
+    for (int i = 0; i < alias_count; i++) {
+        size_t n = prefix_ci(path, aliases[i].from);
+        if (n && n > best_len) { best = &aliases[i]; best_len = n; }
+    }
+    if (!best || best->keep) return path;
+    ksnprintf(buf, size, "%s%s", best->to, path + best_len);
+    return buf;
+}
+
 bool lookup(const char* path, Inode& out) {
     if (path[0] != '/') return false;
+    char abuf[PATH_MAX]; path = resolve_alias(path, abuf, sizeof(abuf));
     const char* p;
     Pin pin(pin_path(path, &p));
     if (!pin.m) return false;
@@ -186,6 +219,7 @@ bool lookup(const char* path, Inode& out) {
 }
 
 bool list(const char* path, ListFn fn, void* ctx) {
+    char abuf[PATH_MAX]; path = resolve_alias(path, abuf, sizeof(abuf));
     Pin pin(pin_path(path, nullptr));
     Inode dir;
     if (!pin.m || !lookup(path, dir) || !dir.dir) return false;
@@ -200,6 +234,7 @@ File* open(const char* path, uint32_t flags, int* error) {
         if (int e = fs_policy::check(path, fs_policy::MODIFY)) return fail(e);   // the one gate for changing files
         if (!pin.m->fs->writable()) return fail(E_ROFS);
     }
+    char abuf[PATH_MAX]; path = resolve_alias(path, abuf, sizeof(abuf));
     Inode n;
     bool exists=lookup(path,n);
     if(exists && (flags & O_CREATE) && (flags & O_EXCL))return fail(E_EXIST);
@@ -243,6 +278,7 @@ void close(File* f) { delete f; }
 
 int mkdir(const char* path) {
     if (int e = fs_policy::check(path, fs_policy::MAKE_DIR)) return e;
+    char abuf[PATH_MAX]; path = resolve_alias(path, abuf, sizeof(abuf));
     Pin pin(pin_path(path, nullptr));
     Inode n;
     if (lookup(path, n)) return E_EXIST;
@@ -255,6 +291,7 @@ int mkdir(const char* path) {
 
 int unlink(const char* path) {
     if (int e = fs_policy::check(path, fs_policy::REMOVE)) return e;
+    char abuf[PATH_MAX]; path = resolve_alias(path, abuf, sizeof(abuf));
     Pin pin(pin_path(path, nullptr));
     char parent[PATH_MAX], name[128];
     Inode dir;
@@ -305,4 +342,37 @@ const char* strerror(int e) {
     }
 }
 
+}
+
+namespace vfs {
+namespace {
+struct TreeCtx { char names[64][128]; bool dirs[64]; int n; bool more; };
+bool collect(const DirEntry& e, void* c) {
+    auto* t = (TreeCtx*)c;
+    if (!strcmp(e.name, ".") || !strcmp(e.name, "..")) return true;
+    if (t->n == 64) { t->more = true; return false; }
+    memcpy(t->names[t->n], e.name, strlen(e.name) + 1); t->dirs[t->n] = e.dir; t->n++;
+    return true;
+}
+}
+int remove_tree(const char* path) {
+    Inode n;
+    if (!lookup(path, n)) return OK;
+    if (!n.dir) return unlink(path);
+    auto* t = new TreeCtx;
+    if (!t) return E_IO;
+    int e = OK;
+    for (int round = 0; round < 1000 && !e; round++) {          // batches of 64 entries
+        t->n = 0; t->more = false;
+        list(path, collect, t);
+        if (!t->n) break;
+        for (int i = 0; i < t->n && !e; i++) {
+            char child[PATH_MAX];
+            ksnprintf(child, sizeof(child), "%s/%s", path, t->names[i]);
+            e = t->dirs[i] ? remove_tree(child) : unlink(child);
+        }
+    }
+    delete t;
+    return e ? e : unlink(path);
+}
 }

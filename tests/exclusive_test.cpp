@@ -10,6 +10,10 @@ void* kmalloc(size_t n){return std::malloc(n);}void kfree(void* p){std::free(p);
 // rules, so every change is allowed here.
 #include "../kernel/sys/fs_policy.h"
 namespace fs_policy { int check(const char*, Op) { return 0; } }
+// vfs.cpp formats alias paths with ksnprintf; the host's vsnprintf does it here
+#include <cstdarg>
+#include <cstdio>
+int ksnprintf(char* buf, size_t size, const char* fmt, ...) { va_list ap; va_start(ap, fmt); int n = std::vsnprintf(buf, size, fmt, ap); va_end(ap); return n; }
 namespace sched { void sleep_ms(uint64_t) {} }   // unmount waits for busy mounts; none here
 struct Fake: vfs::FileSystem {
  bool exists=true;unsigned creates=0,writes=0;const char* type()const override{return "test";}
