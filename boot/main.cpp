@@ -8,6 +8,8 @@
 // 4. exits boot services, converts the memory map
 // 5. switches CR3 / stack and jumps to the kernel with a BootInfo*
 #include "efi.h"
+#include "elf_check.h"
+#include "memmap.h"
 #include "../common/bootinfo.h"
 
 using namespace enoa;
@@ -28,7 +30,21 @@ static EFI_SYSTEM_TABLE*  ST;
 static EFI_BOOT_SERVICES* BS;
 static EFI_HANDLE         IMAGE;
 
+// COM1 output for the time after ExitBootServices. Before that the firmware
+// itself copies the console to the serial port where it is configured to
+// (OVMF does); writing there too would interleave the two copies.
+static inline void outb(uint16_t port, uint8_t v) { asm volatile("outb %0, %1" :: "a"(v), "Nd"(port)); }
+static inline uint8_t inb(uint16_t port) { uint8_t v; asm volatile("inb %1, %0" : "=a"(v) : "Nd"(port)); return v; }
+static void serial_char(char c) {
+    for (int i = 0; i < 10000 && !(inb(0x3F8 + 5) & 0x20); i++) {}
+    outb(0x3F8, (uint8_t)c);
+}
 static void print(const CHAR16* s) { ST->ConOut->OutputString(ST->ConOut, s); }
+static void print_ascii(const char* s) {                      // CHAR16 conversion for messages from elf_check.h
+    CHAR16 buf[128]; int i = 0;
+    while (s[i] && i < 127) { buf[i] = (CHAR16)(uint8_t)s[i]; i++; }
+    buf[i] = 0; print(buf);
+}
 
 static void print_hex(uint64_t v) {
     CHAR16 buf[19]; buf[0] = L'0'; buf[1] = L'x';
@@ -50,10 +66,21 @@ static void print_dec(uint64_t v) {
     for (;;) BS->Stall(1000000);
 }
 
-static void step(const CHAR16* msg) {
-    ST->ConOut->SetAttribute(ST->ConOut, 0x0B); print(L"  * ");
+// Numbered start-up phases on screen and COM1: when a machine stops, the
+// last "[EnoaBoot N/10]" line says where; "[EnoaOS] prevzato" is the kernel's
+// first acknowledgement.
+constexpr int PHASES = 8;
+static void phase(int n, const CHAR16* msg) {             // printed when the phase starts
+    ST->ConOut->SetAttribute(ST->ConOut, 0x0B);
+    print(L"[EnoaBoot "); print_dec(n); print(L"/"); print_dec(PHASES); print(L"] ");
     ST->ConOut->SetAttribute(ST->ConOut, 0x07); print(msg); print(L"\r\n");
 }
+static void step(const CHAR16* msg) {                     // detail inside a phase
+    print(L"      "); print(msg); print(L"\r\n");
+}
+// after ExitBootServices: serial only
+static void serial_str(const char* s) { for (; *s; s++) serial_char(*s); }
+static void serial_dec(uint64_t v) { char b[21]; int i = 20; b[i] = 0; do { b[--i] = (char)('0' + v % 10); v /= 10; } while (v); serial_str(b + i); }
 
 static uint64_t alloc_pages(UINTN n) {
     EFI_PHYSICAL_ADDRESS addr = 0;
@@ -66,16 +93,7 @@ static uint64_t alloc_pages(UINTN n) {
     return addr;
 }
 
-// ------------------------------------------------------------------ ELF
-struct Elf64_Ehdr {
-    uint8_t  e_ident[16]; uint16_t e_type, e_machine; uint32_t e_version;
-    uint64_t e_entry, e_phoff, e_shoff; uint32_t e_flags;
-    uint16_t e_ehsize, e_phentsize, e_phnum, e_shentsize, e_shnum, e_shstrndx;
-};
-struct Elf64_Phdr {
-    uint32_t p_type, p_flags; uint64_t p_offset, p_vaddr, p_paddr, p_filesz, p_memsz, p_align;
-};
-constexpr uint32_t PT_LOAD = 1;
+// ------------------------------------------------------------------ ELF (validated in elf_check.h)
 
 // ------------------------------------------------------------------ paging
 constexpr uint64_t PTE_P = 1, PTE_W = 2, PTE_PS = 0x80;
@@ -343,6 +361,7 @@ extern "C" EFI_STATUS EFIAPI efi_main(EFI_HANDLE image, EFI_SYSTEM_TABLE* st) {
     ST->ConOut->ClearScreen(ST->ConOut);
     ST->ConOut->SetAttribute(ST->ConOut, 0x0E);
     print(L"EnoaBoot 0.2 - EnoaSoft\r\n\r\n");
+    phase(1, L"Firmware UEFI predal rizeni zavadeci");
 
     // Boot info lives in kernel-owned memory so it survives ExitBootServices.
     uint64_t bi_phys = alloc_pages(1);
@@ -353,54 +372,58 @@ extern "C" EFI_STATUS EFIAPI efi_main(EFI_HANDLE image, EFI_SYSTEM_TABLE* st) {
     memcpy(bi->bootloader, name, sizeof(name));
 
     read_config();
+    phase(2, L"Grafika (GOP)");
     setup_gop(bi);
-    step(L"Grafika (GOP) nastavena");
     print(L"      "); print_dec(bi->fb.width); print(L"x"); print_dec(bi->fb.height); print(L"\r\n");
     bi->rsdp_phys = find_rsdp();
 
     // ---- kernel ----
+    phase(3, L"Nacitam a overuji \\EnoaOS\\kernel.elf");
     UINTN ksize; uint8_t* kfile = (uint8_t*)read_file(L"\\EnoaOS\\kernel.elf", &ksize);
-    auto* eh = (Elf64_Ehdr*)kfile;
-    if (memcmp(eh->e_ident, "\x7f" "ELF", 4) || eh->e_ident[4] != 2 || eh->e_machine != 0x3E)
-        fail(L"kernel.elf neni x86_64 ELF64");
-
-    uint64_t vmin = ~0ULL, vmax = 0;
-    for (int i = 0; i < eh->e_phnum; i++) {
-        auto* ph = (Elf64_Phdr*)(kfile + eh->e_phoff + i * eh->e_phentsize);
-        if (ph->p_type != PT_LOAD || !ph->p_memsz) continue;
-        if (ph->p_vaddr < vmin) vmin = ph->p_vaddr;
-        if (ph->p_vaddr + ph->p_memsz > vmax) vmax = ph->p_vaddr + ph->p_memsz;
+    // Everything about the file is checked before memory is allocated or copied.
+    elf::Image img;
+    if (const char* why = elf::check(kfile, ksize, img)) {
+        ST->ConOut->SetAttribute(ST->ConOut, 0x0C);
+        print(L"\r\n[EnoaBoot] CHYBA: neplatny kernel: "); print_ascii(why); print(L"\r\n");
+        print(L"           Kernel nebyl spusten. Obnovte \\EnoaOS\\kernel.elf (instalacni ISO, update rollback).\r\n");
+        for (;;) BS->Stall(1000000);
     }
-    vmin &= ~0xFFFULL; vmax = (vmax + 0xFFF) & ~0xFFFULL;
+    uint64_t vmin = img.vmin, vmax = img.vmax;
     uint64_t kpages = (vmax - vmin) / 4096;
     uint64_t kphys  = alloc_pages(kpages);
+    auto* eh = (const elf::Ehdr*)kfile;
     for (int i = 0; i < eh->e_phnum; i++) {
-        auto* ph = (Elf64_Phdr*)(kfile + eh->e_phoff + i * eh->e_phentsize);
-        if (ph->p_type != PT_LOAD) continue;
+        auto* ph = (const elf::Phdr*)(kfile + eh->e_phoff + i * sizeof(elf::Phdr));
+        if (ph->p_type != elf::PT_LOAD || !ph->p_memsz) continue;
         memcpy((void*)(kphys + ph->p_vaddr - vmin), kfile + ph->p_offset, ph->p_filesz);
     }
-    uint64_t kentry = eh->e_entry;
+    uint64_t kentry = img.entry;
     bi->kernel_phys = kphys; bi->kernel_virt = vmin; bi->kernel_size = vmax - vmin;
-    step(L"Kernel nacten"); print(L"      "); print_dec((vmax - vmin) / 1024); print(L" KiB @ "); print_hex(vmin); print(L"\r\n");
+    print(L"      "); print_dec((vmax - vmin) / 1024); print(L" KiB @ "); print_hex(vmin); print(L"\r\n");
 
+    phase(4, L"RAM disk a zaznam ve firmwaru");
     if (load_initrd(bi)) {
         step(L"RAM disk nacten (live / instalace)");
         print(L"      "); print_dec(bi->initrd_size / 1024); print(L" KiB\r\n");
-    } else ensure_boot_entry();
+    } else { step(L"RAM disk neni (start z disku)"); ensure_boot_entry(); }
 
     // ---- stack (64 KiB) + memory map output buffer ----
     constexpr uint64_t STACK_PAGES = 16;
     uint64_t stack_phys = alloc_pages(STACK_PAGES);
-    constexpr uint64_t MAP_PAGES = 8;
-    uint64_t map_out = alloc_pages(MAP_PAGES);
-    uint64_t map_cap = MAP_PAGES * 4096 / sizeof(MemRegion);
 
     // ---- probe memory map for highest physical address ----
+    phase(5, L"Mapa pameti");
     UINTN msize = 0, mkey, dsize; uint32_t dver;
     BS->GetMemoryMap(&msize, nullptr, &mkey, &dsize, &dver);
     msize += 32 * dsize;
     EFI_MEMORY_DESCRIPTOR* mmap;
     if (EFI_ERROR(BS->AllocatePool(EfiLoaderData, msize, (void**)&mmap))) fail(L"AllocatePool mmap");
+    // Output buffer for the whole map: one MemRegion per descriptor the
+    // buffer above can hold, so the conversion after ExitBootServices can
+    // never drop entries. If the map outgrows msize, GetMemoryMap fails
+    // loudly below instead.
+    uint64_t map_cap = memmap::capacity(msize, dsize);
+    uint64_t map_out = alloc_pages((map_cap * sizeof(MemRegion) + 4095) / 4096);
     UINTN tmp = msize;
     EFI_STATUS s = BS->GetMemoryMap(&tmp, mmap, &mkey, &dsize, &dver);
     if (EFI_ERROR(s)) fail(L"GetMemoryMap", s);
@@ -425,14 +448,16 @@ extern "C" EFI_STATUS EFIAPI efi_main(EFI_HANDLE image, EFI_SYSTEM_TABLE* st) {
     for (int i = 0; i < 256; i++) if (pml4[i]) pml4[256 + i] = pml4[i];          // HHDM shares tables
     for (uint64_t p = 0; p < kpages; p++) map_4k(pml4, vmin + p * 4096, kphys + p * 4096);
     bi->pml4_phys = (uint64_t)pml4;
-    step(L"Strankovani pripraveno"); print(L"      HHDM pokryva "); print_dec(gibs); print(L" GiB\r\n");
+    phase(6, L"Strankovani pripraveno"); print(L"      HHDM pokryva "); print_dec(gibs); print(L" GiB\r\n");
 
-    step(L"Spoustim kernel...");
+    print(L"      mapa: rezerva "); print_dec(map_cap); print(L" oblasti\r\n");
+    phase(7, L"Ukoncuji boot services a spoustim kernel");
 
     // ---- exit boot services (retry if the map changed) ----
     for (int tries = 0;; tries++) {
         tmp = msize;
         s = BS->GetMemoryMap(&tmp, mmap, &mkey, &dsize, &dver);
+        if (s == EFI_BUFFER_TOO_SMALL) fail(L"mapa pameti prerostla rezervu zavadece", s);
         if (EFI_ERROR(s)) fail(L"GetMemoryMap", s);
         s = BS->ExitBootServices(IMAGE, mkey);
         if (!EFI_ERROR(s)) break;
@@ -442,15 +467,15 @@ extern "C" EFI_STATUS EFIAPI efi_main(EFI_HANDLE image, EFI_SYSTEM_TABLE* st) {
     asm volatile("cli");
 
     // ---- convert + merge memory map ----
-    auto* out = (MemRegion*)map_out; uint64_t n = 0;
-    for (UINTN off = 0; off < tmp && n < map_cap; off += dsize) {
-        auto* d = (EFI_MEMORY_DESCRIPTOR*)((uint8_t*)mmap + off);
-        uint32_t t = convert_type(d->Type);
-        uint64_t base = d->PhysicalStart, len = d->NumberOfPages * 4096;
-        if (n && out[n - 1].type == t && out[n - 1].base + out[n - 1].length == base) { out[n - 1].length += len; continue; }
-        out[n++] = MemRegion{base, len, t, 0};
+    auto* out = (MemRegion*)map_out;
+    uint64_t n = memmap::convert((const uint8_t*)mmap, tmp, dsize, out, map_cap, convert_type);
+    if (n == ~0ULL) {                                    // impossible by construction; never truncate silently
+        serial_str("[EnoaBoot] CHYBA: mapa pameti se nevejde do rezervy, start zastaven\r\n");
+        for (;;) asm volatile("hlt");
     }
     bi->mem_count = n;
+    serial_str("[EnoaBoot 8/8] Boot services ukonceny, mapa "); serial_dec(n);
+    serial_str(" oblasti (popisovacu "); serial_dec(tmp / dsize); serial_str("), predavam rizeni kernelu\r\n");
     bi->mem_regions = HHDM_BASE + map_out;
 
     uint64_t stack_top = HHDM_BASE + stack_phys + STACK_PAGES * 4096;
