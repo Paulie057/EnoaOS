@@ -6,6 +6,10 @@
 #include <cstring>
 #include <cstdio>
 void* kmalloc(size_t n){return std::malloc(n);}void kfree(void* p){std::free(p);}
+// The VFS asks fs_policy before changing files; this test exercises other
+// rules, so every change is allowed here.
+#include "../kernel/sys/fs_policy.h"
+namespace fs_policy { int check(const char*, Op) { return 0; } }
 namespace sched { void sleep_ms(uint64_t) {} }   // unmount waits for busy mounts; none here
 struct Fake: vfs::FileSystem {
  bool exists=true;unsigned creates=0,writes=0;const char* type()const override{return "test";}
