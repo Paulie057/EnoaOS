@@ -69,6 +69,9 @@ jobs:
       - name: EnoaBoot refuses damaged kernels (host cases + QEMU)
         run: make test-boot-elf
 
+      - name: Start-up diagnostics and full memory map
+        run: make test-boot-diag
+
       - name: Install from ISO, update, rollback (QEMU, like VirtualBox)
         run: make test-install
 

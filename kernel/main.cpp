@@ -105,7 +105,16 @@ static void statusd(void*) {
 extern "C" [[noreturn]] void kmain(enoa::BootInfo* bi) {
     serial::init();
     serial::write("\r\n[EnoaOS] kernel start\r\n");
-    if (bi->magic != enoa::BOOTINFO_MAGIC) cpu::halt_forever();
+    if (bi->magic != enoa::BOOTINFO_MAGIC) { serial::write("[EnoaOS] CHYBA: neplatne informace od zavadece\r\n"); cpu::halt_forever(); }
+    {   // first acknowledgement: what the kernel received (pairs with "[EnoaBoot 8/8]")
+        char line[200];
+        uint64_t usable = 0;
+        auto* r = (const enoa::MemRegion*)bi->mem_regions;
+        for (uint64_t i = 0; i < bi->mem_count; i++) if (r[i].type == enoa::MEM_USABLE) usable += r[i].length;
+        ksnprintf(line, sizeof(line), "[EnoaOS] prevzato od zavadece: mapa %lu oblasti, %lu MiB volne, obraz %ux%u, RSDP 0x%lx\r\n",
+                  bi->mem_count, usable >> 20, bi->fb.width, bi->fb.height, bi->rsdp_phys);
+        serial::write(line);
+    }
 
     console::init(bi->fb);
     console::set_status("EnoaOS " ENOA_VERSION, "boot...");

@@ -9,6 +9,7 @@
 // 5. switches CR3 / stack and jumps to the kernel with a BootInfo*
 #include "efi.h"
 #include "elf_check.h"
+#include "memmap.h"
 #include "../common/bootinfo.h"
 
 using namespace enoa;
@@ -29,18 +30,16 @@ static EFI_SYSTEM_TABLE*  ST;
 static EFI_BOOT_SERVICES* BS;
 static EFI_HANDLE         IMAGE;
 
-// COM1 mirror of everything the loader prints, so a stop before the kernel
-// is visible on the serial console too (harmless where no UART exists).
+// COM1 output for the time after ExitBootServices. Before that the firmware
+// itself copies the console to the serial port where it is configured to
+// (OVMF does); writing there too would interleave the two copies.
 static inline void outb(uint16_t port, uint8_t v) { asm volatile("outb %0, %1" :: "a"(v), "Nd"(port)); }
 static inline uint8_t inb(uint16_t port) { uint8_t v; asm volatile("inb %1, %0" : "=a"(v) : "Nd"(port)); return v; }
 static void serial_char(char c) {
     for (int i = 0; i < 10000 && !(inb(0x3F8 + 5) & 0x20); i++) {}
     outb(0x3F8, (uint8_t)c);
 }
-static void print(const CHAR16* s) {
-    ST->ConOut->OutputString(ST->ConOut, s);
-    for (const CHAR16* p = s; *p; p++) serial_char(*p < 128 ? (char)*p : '?');
-}
+static void print(const CHAR16* s) { ST->ConOut->OutputString(ST->ConOut, s); }
 static void print_ascii(const char* s) {                      // CHAR16 conversion for messages from elf_check.h
     CHAR16 buf[128]; int i = 0;
     while (s[i] && i < 127) { buf[i] = (CHAR16)(uint8_t)s[i]; i++; }
@@ -67,10 +66,21 @@ static void print_dec(uint64_t v) {
     for (;;) BS->Stall(1000000);
 }
 
-static void step(const CHAR16* msg) {
-    ST->ConOut->SetAttribute(ST->ConOut, 0x0B); print(L"  * ");
+// Numbered start-up phases on screen and COM1: when a machine stops, the
+// last "[EnoaBoot N/10]" line says where; "[EnoaOS] prevzato" is the kernel's
+// first acknowledgement.
+constexpr int PHASES = 8;
+static void phase(int n, const CHAR16* msg) {             // printed when the phase starts
+    ST->ConOut->SetAttribute(ST->ConOut, 0x0B);
+    print(L"[EnoaBoot "); print_dec(n); print(L"/"); print_dec(PHASES); print(L"] ");
     ST->ConOut->SetAttribute(ST->ConOut, 0x07); print(msg); print(L"\r\n");
 }
+static void step(const CHAR16* msg) {                     // detail inside a phase
+    print(L"      "); print(msg); print(L"\r\n");
+}
+// after ExitBootServices: serial only
+static void serial_str(const char* s) { for (; *s; s++) serial_char(*s); }
+static void serial_dec(uint64_t v) { char b[21]; int i = 20; b[i] = 0; do { b[--i] = (char)('0' + v % 10); v /= 10; } while (v); serial_str(b + i); }
 
 static uint64_t alloc_pages(UINTN n) {
     EFI_PHYSICAL_ADDRESS addr = 0;
@@ -351,6 +361,7 @@ extern "C" EFI_STATUS EFIAPI efi_main(EFI_HANDLE image, EFI_SYSTEM_TABLE* st) {
     ST->ConOut->ClearScreen(ST->ConOut);
     ST->ConOut->SetAttribute(ST->ConOut, 0x0E);
     print(L"EnoaBoot 0.2 - EnoaSoft\r\n\r\n");
+    phase(1, L"Firmware UEFI predal rizeni zavadeci");
 
     // Boot info lives in kernel-owned memory so it survives ExitBootServices.
     uint64_t bi_phys = alloc_pages(1);
@@ -361,12 +372,13 @@ extern "C" EFI_STATUS EFIAPI efi_main(EFI_HANDLE image, EFI_SYSTEM_TABLE* st) {
     memcpy(bi->bootloader, name, sizeof(name));
 
     read_config();
+    phase(2, L"Grafika (GOP)");
     setup_gop(bi);
-    step(L"Grafika (GOP) nastavena");
     print(L"      "); print_dec(bi->fb.width); print(L"x"); print_dec(bi->fb.height); print(L"\r\n");
     bi->rsdp_phys = find_rsdp();
 
     // ---- kernel ----
+    phase(3, L"Nacitam a overuji \\EnoaOS\\kernel.elf");
     UINTN ksize; uint8_t* kfile = (uint8_t*)read_file(L"\\EnoaOS\\kernel.elf", &ksize);
     // Everything about the file is checked before memory is allocated or copied.
     elf::Image img;
@@ -387,18 +399,20 @@ extern "C" EFI_STATUS EFIAPI efi_main(EFI_HANDLE image, EFI_SYSTEM_TABLE* st) {
     }
     uint64_t kentry = img.entry;
     bi->kernel_phys = kphys; bi->kernel_virt = vmin; bi->kernel_size = vmax - vmin;
-    step(L"Kernel nacten"); print(L"      "); print_dec((vmax - vmin) / 1024); print(L" KiB @ "); print_hex(vmin); print(L"\r\n");
+    print(L"      "); print_dec((vmax - vmin) / 1024); print(L" KiB @ "); print_hex(vmin); print(L"\r\n");
 
+    phase(4, L"RAM disk a zaznam ve firmwaru");
     if (load_initrd(bi)) {
         step(L"RAM disk nacten (live / instalace)");
         print(L"      "); print_dec(bi->initrd_size / 1024); print(L" KiB\r\n");
-    } else ensure_boot_entry();
+    } else { step(L"RAM disk neni (start z disku)"); ensure_boot_entry(); }
 
     // ---- stack (64 KiB) + memory map output buffer ----
     constexpr uint64_t STACK_PAGES = 16;
     uint64_t stack_phys = alloc_pages(STACK_PAGES);
 
     // ---- probe memory map for highest physical address ----
+    phase(5, L"Mapa pameti");
     UINTN msize = 0, mkey, dsize; uint32_t dver;
     BS->GetMemoryMap(&msize, nullptr, &mkey, &dsize, &dver);
     msize += 32 * dsize;
@@ -408,7 +422,7 @@ extern "C" EFI_STATUS EFIAPI efi_main(EFI_HANDLE image, EFI_SYSTEM_TABLE* st) {
     // buffer above can hold, so the conversion after ExitBootServices can
     // never drop entries. If the map outgrows msize, GetMemoryMap fails
     // loudly below instead.
-    uint64_t map_cap = msize / dsize + 1;
+    uint64_t map_cap = memmap::capacity(msize, dsize);
     uint64_t map_out = alloc_pages((map_cap * sizeof(MemRegion) + 4095) / 4096);
     UINTN tmp = msize;
     EFI_STATUS s = BS->GetMemoryMap(&tmp, mmap, &mkey, &dsize, &dver);
@@ -434,9 +448,10 @@ extern "C" EFI_STATUS EFIAPI efi_main(EFI_HANDLE image, EFI_SYSTEM_TABLE* st) {
     for (int i = 0; i < 256; i++) if (pml4[i]) pml4[256 + i] = pml4[i];          // HHDM shares tables
     for (uint64_t p = 0; p < kpages; p++) map_4k(pml4, vmin + p * 4096, kphys + p * 4096);
     bi->pml4_phys = (uint64_t)pml4;
-    step(L"Strankovani pripraveno"); print(L"      HHDM pokryva "); print_dec(gibs); print(L" GiB\r\n");
+    phase(6, L"Strankovani pripraveno"); print(L"      HHDM pokryva "); print_dec(gibs); print(L" GiB\r\n");
 
-    step(L"Spoustim kernel...");
+    print(L"      mapa: rezerva "); print_dec(map_cap); print(L" oblasti\r\n");
+    phase(7, L"Ukoncuji boot services a spoustim kernel");
 
     // ---- exit boot services (retry if the map changed) ----
     for (int tries = 0;; tries++) {
@@ -452,15 +467,15 @@ extern "C" EFI_STATUS EFIAPI efi_main(EFI_HANDLE image, EFI_SYSTEM_TABLE* st) {
     asm volatile("cli");
 
     // ---- convert + merge memory map ----
-    auto* out = (MemRegion*)map_out; uint64_t n = 0;
-    for (UINTN off = 0; off < tmp && n < map_cap; off += dsize) {
-        auto* d = (EFI_MEMORY_DESCRIPTOR*)((uint8_t*)mmap + off);
-        uint32_t t = convert_type(d->Type);
-        uint64_t base = d->PhysicalStart, len = d->NumberOfPages * 4096;
-        if (n && out[n - 1].type == t && out[n - 1].base + out[n - 1].length == base) { out[n - 1].length += len; continue; }
-        out[n++] = MemRegion{base, len, t, 0};
+    auto* out = (MemRegion*)map_out;
+    uint64_t n = memmap::convert((const uint8_t*)mmap, tmp, dsize, out, map_cap, convert_type);
+    if (n == ~0ULL) {                                    // impossible by construction; never truncate silently
+        serial_str("[EnoaBoot] CHYBA: mapa pameti se nevejde do rezervy, start zastaven\r\n");
+        for (;;) asm volatile("hlt");
     }
     bi->mem_count = n;
+    serial_str("[EnoaBoot 8/8] Boot services ukonceny, mapa "); serial_dec(n);
+    serial_str(" oblasti (popisovacu "); serial_dec(tmp / dsize); serial_str("), predavam rizeni kernelu\r\n");
     bi->mem_regions = HHDM_BASE + map_out;
 
     uint64_t stack_top = HHDM_BASE + stack_phys + STACK_PAGES * 4096;

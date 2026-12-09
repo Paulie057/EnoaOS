@@ -13,7 +13,13 @@ All notable changes to EnoaOS are documented here. The format follows
   entry point in an executable segment, at most 256 MiB. A damaged kernel
   stops with a readable message instead of being started. `make test-boot-elf`.
 - The loader sizes its memory-map buffer from the firmware map (it used to
-  drop entries beyond 8 pages silently) and mirrors its output to COM1.
+  drop entries beyond 8 pages silently); the conversion is shared code
+  tested on the host with 5000 descriptors.
+- Start-up diagnostics: EnoaBoot numbers its phases `[EnoaBoot 1/8]` ..
+  `[EnoaBoot 8/8]` (the last one on COM1 after ExitBootServices, with the
+  number of regions handed over) and the kernel's first serial line
+  acknowledges what it received (`[EnoaOS] prevzato od zavadece: mapa N
+  oblasti, ...`). `make test-boot-diag`.
 
 ### Added
 - Local project preview (from the `studio/local-preview` branch): loopback

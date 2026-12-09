@@ -134,7 +134,7 @@ $(BUILD)/kernel/net/ping.o: KERNEL_CXXFLAGS += $(LWIP_INCLUDES)
 $(BUILD)/kernel/net/tls.o: $(BEARSSL_STAMP)
 $(BUILD)/kernel/net/tls.o: KERNEL_CXXFLAGS += $(BEARSSL_INCLUDES)
 
-$(BOOT_EFI): $(BOOT_SRC) boot/efi.h boot/elf_check.h common/bootinfo.h
+$(BOOT_EFI): $(BOOT_SRC) boot/efi.h boot/elf_check.h boot/memmap.h common/bootinfo.h
 	@mkdir -p $(dir $@)
 	$(CXX) $(BOOT_CXXFLAGS) -c $(BOOT_SRC) -o $(BUILD)/boot.obj
 	$(LLDLINK) /subsystem:efi_application /entry:efi_main /nodefaultlib /out:$@ $(BUILD)/boot.obj
@@ -351,6 +351,14 @@ test-boot-elf: $(IMG) tests/elf_check_test.cpp boot/elf_check.h
 	clang++ -std=c++20 -O1 -Wall -Wextra -o $(BUILD)/tests/elf_check_test tests/elf_check_test.cpp
 	$(BUILD)/tests/elf_check_test $(KERNEL_ELF)
 	python3 scripts/elf-boot-test.py $(IMG) $(OVMF_CODE) $(OVMF_VARS)
+
+# start-up diagnostics: memory map conversion on the host, phases + kernel acknowledgement in QEMU
+.PHONY: test-boot-diag
+test-boot-diag: $(IMG) tests/memmap_test.cpp boot/memmap.h
+	@mkdir -p $(BUILD)/tests
+	clang++ -std=c++20 -O1 -Wall -Wextra -o $(BUILD)/tests/memmap_test tests/memmap_test.cpp
+	$(BUILD)/tests/memmap_test
+	python3 scripts/boot-diag-test.py $(IMG) $(OVMF_CODE) $(OVMF_VARS)
 
 test-license:
 	scripts/license-test.sh
