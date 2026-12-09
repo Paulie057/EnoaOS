@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: LicenseRef-EnoaSoft-Source-Available
 // Copyright (c) 2026 EnoaSoft. All rights reserved.
 #include "updater.h"
+#include "slots.h"
+#include "../lib/crypto.h"
 #include "fs_policy.h"
 #include "installer.h"
 #include "license.h"
@@ -154,7 +156,22 @@ int last_backup(char* version, int size) {
     return k ? vfs::OK : vfs::E_NOENT;
 }
 
+// Package path -> place inside a slot ("/EnoaOS/kernel.elf" -> "<slot>/kernel.elf",
+// "/EFI/BOOT/BOOTX64.EFI" -> "<slot>/loader/BOOTX64.EFI", "/bin/x" -> "<slot>/bin/x").
+void slot_path(const char* slot_dir, const char* p, char* out, size_t size) {
+    if (!strncmp(p, "/EnoaOS/", 8)) ksnprintf(out, size, "%s/%s", slot_dir, p + 8);
+    else if (!strncmp(p, "/EFI/", 5)) {
+        const char* base = p; for (const char* q = p; *q; q++) if (*q == '/') base = q + 1;
+        ksnprintf(out, size, "%s/loader/%s", slot_dir, base);
+    } else ksnprintf(out, size, "%s%s", slot_dir, p);
+}
+
+// The update goes to the slot that is not running. The boot state never
+// points at a slot while it is being written: first the target is marked
+// empty, then filled and verified, and only then offered to EnoaBoot as
+// `pending`. A power loss at any moment leaves the running system intact.
 int apply(const char* path, bool force, const char** why) {
+    namespace bs = enoa::bootstate;
     fs_policy::Grant grant_(fs_policy::BOOT | fs_policy::SYSTEM | fs_policy::UPDATE);   // maintenance scope for this operation only
     Loaded L;
     int e = load(path, L, why);
@@ -166,43 +183,84 @@ int apply(const char* path, bool force, const char** why) {
     if (!force && sys_info::compare_versions(newv, installed) <= 0) { *why = "balicek neni novejsi nez nainstalovana verze (--force)"; return vfs::E_INVAL; }
     if (minv[0] && sys_info::compare_versions(installed, minv) < 0) { *why = "nainstalovana verze je prilis stara, nejdriv nainstaluj starsi aktualizaci"; return vfs::E_INVAL; }
 
-    // ---- backup of everything the package touches
-    char bdir[64]; ksnprintf(bdir, sizeof(bdir), "%s/%s", BACKUP_ROOT, installed);
-    installer::mkdir_p(bdir);
-    char* manifest = (char*)kmalloc(L.h->file_count * 120 + 16);
-    int mlen = 0;
-    for (uint32_t i = 0; i < L.h->file_count; i++) {
-        const char* p = L.entries[i].path;
-        uint8_t* old; uint64_t old_size;
-        if (vfs::read_all(p, &old, &old_size)) {
-            char bp[vfs::PATH_MAX]; ksnprintf(bp, sizeof(bp), "%s%s", bdir, p);
-            e = write_file_p(bp, old, old_size);
-            kfree(old);
-            if (e) { kfree(manifest); *why = "zaloha selhala (malo mista?)"; return e; }
-            mlen += ksnprintf(manifest + mlen, 120, "R %s\n", p);
-        } else {
-            mlen += ksnprintf(manifest + mlen, 120, "A %s\n", p);
-        }
-    }
-    char mp[96]; ksnprintf(mp, sizeof(mp), "%s/manifest", bdir);
-    e = vfs::write_all(mp, manifest, mlen);
-    kfree(manifest);
-    if (e) { *why = "zaloha selhala"; return e; }
+    bs::State st; int which;
+    slots::read_state(st, which);                 // no state yet: legacy system active
+    if (st.pending != bs::NONE) { *why = "predchozi aktualizace ceka na spusteni - nejdriv restartuj"; return vfs::E_INVAL; }
+    uint8_t run = slots::running();
+    uint8_t target = bs::other(run);
+    const char* tdir = slots::dir(target);
 
-    // ---- install
+    // 1. the target slot is about to change: nothing may start it
+    st.version[target - 1][0] = 0;
+    if (st.active == target) st.active = run;
+    st.once = bs::NONE;
+    if ((e = slots::write_state(st, which))) { *why = "stav startu nelze zapsat"; return e; }
+    slots::fault("before-files");
+
+    // 2. a clean copy of the package in the target slot
+    vfs::remove_tree(tdir);
+    if ((e = installer::mkdir_p(tdir))) { *why = "slot nelze zalozit"; return e; }
     const uint8_t* data = L.files;
+    char dest[vfs::PATH_MAX];
     for (uint32_t i = 0; i < L.h->file_count; i++) {
-        e = write_file_p(L.entries[i].path, data, L.entries[i].size);
-        if (e) { *why = "zapis selhal - pouzij update rollback"; return e; }
+        slot_path(tdir, L.entries[i].path, dest, sizeof(dest));
+        if ((e = write_file_p(dest, data, L.entries[i].size))) { *why = "zapis do slotu selhal (malo mista?) - bezici system zustava"; return e; }
+        data += L.entries[i].size;
+        slots::fault("after-files", (int)i + 1);
+    }
+    char rel[96]; ksnprintf(rel, sizeof(rel), "%s", tdir);
+    if ((e = sys_info::write_os_release(rel, newv))) { *why = "zapis verze do slotu selhal"; return e; }
+    // write_os_release(root) writes <root>/etc/os-release; the slot keeps it at <slot>/os-release
+    {
+        char from[vfs::PATH_MAX], to[vfs::PATH_MAX];
+        ksnprintf(from, sizeof(from), "%s/etc/os-release", tdir); ksnprintf(to, sizeof(to), "%s/os-release", tdir);
+        uint8_t* d; uint64_t n;
+        if (vfs::read_all(from, &d, &n)) { e = vfs::write_all(to, d, n); kfree(d); if (e) { *why = "zapis verze do slotu selhal"; return e; } }
+    }
+
+    // 3. read everything back and compare with the signed package
+    slots::fault("before-verify");
+    data = L.files;
+    for (uint32_t i = 0; i < L.h->file_count; i++) {
+        slot_path(tdir, L.entries[i].path, dest, sizeof(dest));
+        uint8_t* back; uint64_t n;
+        uint8_t want[32], got[32];
+        crypto::sha256(data, L.entries[i].size, want);
+        bool ok = vfs::read_all(dest, &back, &n) && n == L.entries[i].size;
+        if (ok) { crypto::sha256(back, n, got); kfree(back); ok = !memcmp(want, got, 32); }
+        if (!ok) { *why = "kontrola zapsaneho slotu selhala - bezici system zustava"; return vfs::E_IO; }
         data += L.entries[i].size;
     }
-    char lp[64]; ksnprintf(lp, sizeof(lp), "%s/last", BACKUP_ROOT);
-    vfs::write_all(lp, installed, strlen(installed));
-    return sys_info::write_os_release("/", newv);
+
+    // 4. offer it to EnoaBoot: tried at most TRIES times until a start is confirmed
+    memcpy(st.version[target - 1], newv, 15); st.version[target - 1][15] = 0;
+    st.pending = target;
+    st.tries = bs::TRIES;
+    if ((e = slots::write_state(st, which))) { *why = "stav startu nelze zapsat"; return e; }
+    slots::fault("after-state");
+    return vfs::OK;
 }
 
 int rollback(char* restored, int size, const char** why) {
     fs_policy::Grant grant_(fs_policy::BOOT | fs_policy::SYSTEM | fs_policy::UPDATE);   // maintenance scope for this operation only
+    {   // A/B: start the previous system again (the files of both stay)
+        namespace bs = enoa::bootstate;
+        bs::State st; int which;
+        if (slots::read_state(st, which)) {
+            uint8_t run = slots::running();
+            uint8_t prev = st.pending != bs::NONE ? st.active                 // update not started yet: drop it
+                         : run == bs::LEGACY ? bs::NONE
+                         : (st.version[bs::other(run) - 1][0] ? bs::other(run) : bs::LEGACY);
+            if (prev == bs::NONE || (prev == run && st.pending == bs::NONE)) { *why = "neni predchozi system"; return vfs::E_NOENT; }
+            if (st.pending != bs::NONE) { st.version[st.pending - 1][0] = 0; st.pending = bs::NONE; }
+            st.active = prev; st.once = bs::NONE;
+            int e = slots::write_state(st, which);
+            if (e) { *why = "stav startu nelze zapsat"; return e; }
+            const char* v = prev == bs::LEGACY ? "puvodni" : st.version[prev - 1];
+            int k = 0; while (v[k] && k < size - 1) { restored[k] = v[k]; k++; } restored[k] = 0;
+            return vfs::OK;
+        }
+    }
     char ver[16];
     if (last_backup(ver, sizeof(ver))) { *why = "zadna zaloha"; return vfs::E_NOENT; }
     char bdir[64]; ksnprintf(bdir, sizeof(bdir), "%s/%s", BACKUP_ROOT, ver);

@@ -7,6 +7,15 @@ All notable changes to EnoaOS are documented here. The format follows
 ## [Unreleased]
 
 ### Security
+- Updates that survive power loss: a package is written to the A/B slot that
+  is not running (`/EnoaOS/slots/a|b`), read back and compared with the signed
+  package, and only then offered to EnoaBoot, which tries it at most 3 times
+  until the kernel confirms a good start; until then the previous system is
+  untouched and starts again by itself. The boot state is kept in two copies
+  with sequence number and CRC (`common/bootstate.h`). Space in the loader
+  opens a menu with the previous system and diagnostics. `update rollback`
+  switches back without copying files. `make test-ab-update` cuts the update
+  off at every phase.
 - Protected system data: programs (whoever started them), the shell's file
   commands and the file manager can no longer change boot files, the
   kernel, system programs, accounts, licenses, settings or update state.

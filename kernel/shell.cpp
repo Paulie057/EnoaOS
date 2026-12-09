@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-EnoaSoft-Source-Available
 // Copyright (c) 2026 EnoaSoft. All rights reserved.
+#include "sys/slots.h"
 #include "sys/fs_policy.h"
 #include "shell.h"
 #include "../common/utf8.h"
@@ -925,8 +926,10 @@ void cmd_update(const char* arg) {
         sys_info::installed_version("/", v, sizeof(v));
         kprintf("  nainstalovana verze : %s\n  bezici jadro        : %s\n", v, sys_info::version());
         char prev[16];
-        if (updater::last_backup(prev, sizeof(prev)) == vfs::OK) kprintf("  zaloha pro navrat   : %s   (update rollback)\n", prev);
-        else kprintf("  zaloha pro navrat   : zadna\n");
+        if (!slots::print_status()) {               // original layout without slots: file backups
+            if (updater::last_backup(prev, sizeof(prev)) == vfs::OK) kprintf("  zaloha pro navrat   : %s   (update rollback)\n", prev);
+            else kprintf("  zaloha pro navrat   : zadna\n");
+        }
         const uint8_t* uk = updater::signing_key();
         kprintf("  klic aktualizaci    : %02x%02x%02x%02x%02x%02x%02x%02x...%s\n", uk[0], uk[1], uk[2], uk[3], uk[4], uk[5], uk[6], uk[7],
                 updater::dev_key() ? "  (VYVOJOVY - jen pro testy)" : "");
@@ -1307,6 +1310,7 @@ void run(const enoa::BootInfo* bi) {
         }
     }
     prelogin_update();
+    slots::confirm_if_trial();               // the system came up: an update that was started is kept
     if (!users::configured()) { { IrqGuard g; console::show_terminal(true); } first_boot_setup(); }
     for (;;) {
         if (!users::configured()) {                  // read-only disk: emergency session

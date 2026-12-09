@@ -10,6 +10,7 @@
 #include "efi.h"
 #include "elf_check.h"
 #include "memmap.h"
+#include "../common/bootstate.h"
 #include "../common/bootinfo.h"
 
 using namespace enoa;
@@ -225,6 +226,120 @@ static EFI_FILE_PROTOCOL* open_root() {
     return root;
 }
 
+// ------------------------------------------------------------------ A/B slots
+namespace bs = enoa::bootstate;
+
+static bool read_exact(const CHAR16* path, void* buf, UINTN size) {
+    EFI_FILE_PROTOCOL* root = open_root(); EFI_FILE_PROTOCOL* f;
+    bool ok = false;
+    if (!EFI_ERROR(root->Open(root, &f, path, EFI_FILE_MODE_READ, 0))) {
+        UINTN n = size;
+        ok = !EFI_ERROR(f->Read(f, &n, buf)) && n == size;
+        f->Close(f);
+    }
+    root->Close(root);
+    return ok;
+}
+static bool write_exact(const CHAR16* path, const void* buf, UINTN size) {
+    EFI_FILE_PROTOCOL* root = open_root(); EFI_FILE_PROTOCOL* f;
+    bool ok = false;
+    if (!EFI_ERROR(root->Open(root, &f, path, EFI_FILE_MODE_READ | EFI_FILE_MODE_WRITE | EFI_FILE_MODE_CREATE, 0))) {
+        UINTN n = size;
+        f->SetPosition(f, 0);
+        ok = !EFI_ERROR(f->Write(f, &n, buf)) && n == size && !EFI_ERROR(f->Flush(f));
+        f->Close(f);
+    }
+    root->Close(root);
+    return ok;
+}
+
+static const CHAR16* const STATE_PATH[2] = {L"\\EnoaOS\\bootstate.0", L"\\EnoaOS\\bootstate.1"};
+static bs::State boot_state; static int state_copy = -1; static bool have_state;
+
+static void print_slot(uint8_t slot) {
+    if (slot == bs::LEGACY) { print(L"puvodni system"); return; }
+    print(L"slot "); CHAR16 c[2] = {(CHAR16)bs::slot_letter(slot), 0}; print(c);
+    const char* v = boot_state.version[slot - 1];
+    if (v[0]) { print(L" (EnoaOS "); print_ascii(v); print(L")"); }
+}
+
+static void diagnostics() {
+    print(L"\r\n  --- Diagnostika startu ---\r\n");
+    for (int i = 0; i < 2; i++) {
+        bs::State c{}; bool r = read_exact(STATE_PATH[i], &c, sizeof(c));
+        print(L"  bootstate."); print_dec(i); print(L": ");
+        if (!r) { print(L"chybi\r\n"); continue; }
+        if (!bs::valid(c)) { print(L"POSKOZENY (ignoruje se)\r\n"); continue; }
+        print(L"seq "); print_dec(c.seq); print(L", aktivni "); CHAR16 a[2] = {(CHAR16)bs::slot_letter(c.active), 0}; print(a);
+        if (c.pending != bs::NONE) { print(L", ceka na potvrzeni "); CHAR16 p[2] = {(CHAR16)bs::slot_letter(c.pending), 0}; print(p); print(L" (pokusu "); print_dec(c.tries); print(L")"); }
+        print(L"\r\n");
+    }
+    print(L"  slot a: "); print_ascii(boot_state.version[0][0] ? boot_state.version[0] : "-");
+    print(L", slot b: "); print_ascii(boot_state.version[1][0] ? boot_state.version[1] : "-"); print(L"\r\n");
+    print(L"  Zavadec vypisuje faze [EnoaBoot N/8]; kernel potvrdi start radkem [EnoaOS] prevzato.\r\n");
+    print(L"  Libovolna klavesa = zpet do nabidky\r\n");
+    EFI_INPUT_KEY k;
+    while (EFI_ERROR(ST->ConIn->ReadKeyStroke(ST->ConIn, &k))) BS->Stall(20000);
+}
+
+static bool key_within(UINTN ms) {
+    EFI_INPUT_KEY k;
+    for (UINTN t = 0; t < ms; t += 20) { if (!EFI_ERROR(ST->ConIn->ReadKeyStroke(ST->ConIn, &k))) return true; BS->Stall(20000); }
+    return false;
+}
+
+// Chooses the system to start. Writes the state back when a try is used up.
+static uint8_t choose_slot(bool& trial) {
+    trial = false;
+    bs::State c[2]; bool r0 = read_exact(STATE_PATH[0], &c[0], sizeof(bs::State)), r1 = read_exact(STATE_PATH[1], &c[1], sizeof(bs::State));
+    boot_state = bs::pick(r0 ? &c[0] : nullptr, r1 ? &c[1] : nullptr, state_copy);
+    have_state = state_copy >= 0;
+    if (!have_state) return bs::LEGACY;                    // no slots yet: the original layout
+    bs::State before = boot_state;
+    bs::Decision d = bs::decide(boot_state);
+    uint8_t previous = d.slot == boot_state.active ? (boot_state.active == bs::SLOT_A || boot_state.active == bs::SLOT_B ?
+                       (boot_state.version[bs::other(boot_state.active) - 1][0] ? bs::other(boot_state.active) : bs::LEGACY) : bs::NONE)
+                       : boot_state.active;
+    print(L"      start: "); print_slot(d.slot); if (d.trial) { print(L", zkusebni start (zbyva "); print_dec(boot_state.tries); print(L")"); }
+    print(L"\r\n      [Mezernik] nabidka: predchozi system, diagnostika\r\n");
+    if (key_within(1000)) {
+        BS->Stall(300000);
+        ST->ConIn->Reset(ST->ConIn, false);             // drop the keys that opened the menu
+        for (;;) {
+            print(L"\r\n  1  "); print_slot(d.slot); print(L"\r\n");
+            if (previous != bs::NONE && previous != d.slot) { print(L"  2  predchozi: "); print_slot(previous); print(L"\r\n"); }
+            print(L"  3  diagnostika\r\n  volba: ");
+            EFI_INPUT_KEY k;
+            for (;;) {                                  // only 1, 2, 3 or Enter choose; anything else is ignored
+                while (EFI_ERROR(ST->ConIn->ReadKeyStroke(ST->ConIn, &k))) BS->Stall(20000);
+                if (k.UnicodeChar == '1' || k.UnicodeChar == '2' || k.UnicodeChar == '3' || k.UnicodeChar == '\r') break;
+            }
+            print(L"\r\n");
+            if (k.UnicodeChar == '3') { diagnostics(); continue; }
+            if (k.UnicodeChar == '2' && previous != bs::NONE && previous != d.slot) {
+                boot_state = before;                    // the update keeps its tries
+                print(L"      start: "); print_slot(previous); print(L" (jen tentokrat)\r\n");
+                return previous;
+            }
+            break;
+        }
+    }
+    if (d.state_changed) {
+        boot_state.seq = before.seq + 1;
+        bs::seal(boot_state);
+        int to = bs::next_copy(state_copy);
+        if (!write_exact(STATE_PATH[to], &boot_state, sizeof(boot_state)))
+            print(L"      (stav startu nelze zapsat - disk jen pro cteni?)\r\n");
+        else state_copy = to;
+    }
+    trial = d.trial;
+    return d.slot;
+}
+
+static const CHAR16* kernel_path(uint8_t slot) {
+    return slot == bs::SLOT_A ? L"\\EnoaOS\\slots\\a\\kernel.elf" : slot == bs::SLOT_B ? L"\\EnoaOS\\slots\\b\\kernel.elf" : L"\\EnoaOS\\kernel.elf";
+}
+
 // Optional RAM disk (live / installer boot): read straight into kernel-owned pages.
 static bool load_initrd(BootInfo* bi) {
     EFI_FILE_PROTOCOL* root = open_root();
@@ -244,7 +359,7 @@ static bool load_initrd(BootInfo* bi) {
     return true;
 }
 
-static void* read_file(const CHAR16* path, UINTN* out_size) {
+static void* read_file(const CHAR16* path, UINTN* out_size, bool required = true) {
     EFI_LOADED_IMAGE_PROTOCOL* li;
     EFI_STATUS st = BS->HandleProtocol(IMAGE, &LOADED_IMAGE_GUID, (void**)&li);
     if (EFI_ERROR(st)) fail(L"LoadedImage", st);
@@ -255,7 +370,7 @@ static void* read_file(const CHAR16* path, UINTN* out_size) {
     st = fs->OpenVolume(fs, &root);
     if (EFI_ERROR(st)) fail(L"OpenVolume", st);
     st = root->Open(root, &file, path, EFI_FILE_MODE_READ, 0);
-    if (EFI_ERROR(st)) fail(L"nelze otevrit \\EnoaOS\\kernel.elf", st);
+    if (EFI_ERROR(st)) { if (!required) { root->Close(root); return nullptr; } fail(L"nelze otevrit soubor kernelu", st); }
 
     uint64_t size = 0;
     file->SetPosition(file, 0xFFFFFFFFFFFFFFFFULL);
@@ -378,11 +493,22 @@ extern "C" EFI_STATUS EFIAPI efi_main(EFI_HANDLE image, EFI_SYSTEM_TABLE* st) {
     bi->rsdp_phys = find_rsdp();
 
     // ---- kernel ----
-    phase(3, L"Nacitam a overuji \\EnoaOS\\kernel.elf");
-    UINTN ksize; uint8_t* kfile = (uint8_t*)read_file(L"\\EnoaOS\\kernel.elf", &ksize);
+    phase(3, L"Vyber systemu, nacitam a overuji kernel");
+    bool trial = false;
+    uint8_t slot = choose_slot(trial);
+    UINTN ksize = 0; uint8_t* kfile = (uint8_t*)read_file(kernel_path(slot), &ksize, false);
     // Everything about the file is checked before memory is allocated or copied.
     elf::Image img;
-    if (const char* why = elf::check(kfile, ksize, img)) {
+    const char* bad = kfile ? elf::check(kfile, ksize, img) : "soubor kernelu chybi";
+    if (bad && slot != bs::LEGACY && have_state) {           // an update that cannot start: the previous system can
+        uint8_t back = boot_state.active != slot ? boot_state.active : bs::LEGACY;
+        print(L"      "); print_slot(slot); print(L" nelze spustit: "); print_ascii(bad); print(L"\r\n      startuji "); print_slot(back); print(L"\r\n");
+        slot = back; trial = false;
+        kfile = (uint8_t*)read_file(kernel_path(slot), &ksize, false);
+        bad = kfile ? elf::check(kfile, ksize, img) : "soubor kernelu chybi";
+    }
+    bi->slot = slot; bi->trial = trial ? 1 : 0;
+    if (const char* why = bad) {
         ST->ConOut->SetAttribute(ST->ConOut, 0x0C);
         print(L"\r\n[EnoaBoot] CHYBA: neplatny kernel: "); print_ascii(why); print(L"\r\n");
         print(L"           Kernel nebyl spusten. Obnovte \\EnoaOS\\kernel.elf (instalacni ISO, update rollback).\r\n");

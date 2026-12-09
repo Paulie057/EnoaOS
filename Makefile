@@ -389,6 +389,15 @@ test-boot-diag: $(IMG) tests/memmap_test.cpp boot/memmap.h
 	$(BUILD)/tests/memmap_test
 	python3 scripts/boot-diag-test.py $(IMG) $(OVMF_CODE) $(OVMF_VARS)
 
+# A/B updates: boot state on the host, then the update flow and power loss at every phase in QEMU
+.PHONY: test-ab-update
+test-ab-update: $(IMG) $(STAGE)/.done tests/bootstate_test.cpp common/bootstate.h
+	@mkdir -p $(BUILD)/tests
+	clang++ -std=c++20 -O1 -Wall -Wextra -o $(BUILD)/tests/bootstate_test tests/bootstate_test.cpp
+	$(BUILD)/tests/bootstate_test
+	python3 scripts/ab-update-test.py $(IMG) $(OVMF_CODE) $(OVMF_VARS) $(STAGE) flow
+	python3 scripts/ab-update-test.py $(IMG) $(OVMF_CODE) $(OVMF_VARS) $(STAGE) power
+
 test-license:
 	scripts/license-test.sh
 

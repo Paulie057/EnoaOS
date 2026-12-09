@@ -95,7 +95,7 @@ struct EFI_SYSTEM_TABLE {
     CHAR16* FirmwareVendor;
     uint32_t FirmwareRevision;
     EFI_HANDLE ConsoleInHandle;
-    void* ConIn;
+    struct EFI_SIMPLE_TEXT_INPUT_PROTOCOL* ConIn;
     EFI_HANDLE ConsoleOutHandle;
     EFI_SIMPLE_TEXT_OUTPUT_PROTOCOL* ConOut;
     EFI_HANDLE StandardErrorHandle;
@@ -134,6 +134,14 @@ struct EFI_LOADED_IMAGE_PROTOCOL {
     // ... rest unused
 };
 
+// ---- Keyboard ----
+struct EFI_INPUT_KEY { uint16_t ScanCode; CHAR16 UnicodeChar; };
+struct EFI_SIMPLE_TEXT_INPUT_PROTOCOL {
+    EFI_STATUS (EFIAPI *Reset)(EFI_SIMPLE_TEXT_INPUT_PROTOCOL*, bool);
+    EFI_STATUS (EFIAPI *ReadKeyStroke)(EFI_SIMPLE_TEXT_INPUT_PROTOCOL*, EFI_INPUT_KEY*);
+    void* WaitForKey;
+};
+
 // ---- File system ----
 struct EFI_FILE_PROTOCOL {
     uint64_t Revision;
@@ -141,12 +149,15 @@ struct EFI_FILE_PROTOCOL {
     EFI_STATUS (EFIAPI *Close)(EFI_FILE_PROTOCOL*);
     void* Delete;
     EFI_STATUS (EFIAPI *Read)(EFI_FILE_PROTOCOL*, UINTN*, void*);
-    void* Write;
+    EFI_STATUS (EFIAPI *Write)(EFI_FILE_PROTOCOL*, UINTN*, const void*);
     EFI_STATUS (EFIAPI *GetPosition)(EFI_FILE_PROTOCOL*, uint64_t*);
     EFI_STATUS (EFIAPI *SetPosition)(EFI_FILE_PROTOCOL*, uint64_t);
-    void* GetInfo; void* SetInfo; void* Flush;
+    void* GetInfo; void* SetInfo;
+    EFI_STATUS (EFIAPI *Flush)(EFI_FILE_PROTOCOL*);
 };
 constexpr uint64_t EFI_FILE_MODE_READ = 1;
+constexpr uint64_t EFI_FILE_MODE_WRITE = 2;
+constexpr uint64_t EFI_FILE_MODE_CREATE = 0x8000000000000000ULL;
 
 struct EFI_SIMPLE_FILE_SYSTEM_PROTOCOL {
     uint64_t Revision;
