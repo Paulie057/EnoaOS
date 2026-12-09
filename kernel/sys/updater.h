@@ -14,6 +14,8 @@ struct Manifest {
 };
 
 int verify(const char* path, Manifest* out, const char** why);            // signature + structure
+bool dev_key();                         // built with the public development update key
+const uint8_t* signing_key();           // Ed25519 public key that update packages must be signed with
 int apply(const char* path, bool force, const char** why);                 // backup, install, os-release
 int rollback(char* restored_version, int size, const char** why);
 int last_backup(char* version, int size);

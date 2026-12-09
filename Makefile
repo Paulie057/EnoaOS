@@ -86,8 +86,16 @@ KERNEL_CXXFLAGS += -DENOA_ACTIVATION_URL='"$(ACTIVATION_URL)"'
 UPDATE_CHANNEL_URL ?= https://enoasoft.cz/enoaos/channel.json
 KERNEL_CXXFLAGS += -DENOA_UPDATE_CHANNEL_URL='"$(UPDATE_CHANNEL_URL)"'
 PUBKEY_INC     := $(BUILD)/gen/license_pubkey.inc
-ifeq ($(abspath $(LICENSE_PUBKEY)),$(abspath keys/dev/public.key))
+# Update packages are trusted through their own key (never the license key).
+UPDATE_PUBKEY  ?= keys/dev/update/public.key
+UPDATE_PUBKEY_INC := $(BUILD)/gen/update_pubkey.inc
+# Development keys are recognised by content (fingerprint), not by file name.
+DEV_KEY_CHECK  := python3 tools/release-check.py is-dev
+ifeq ($(shell $(DEV_KEY_CHECK) $(LICENSE_PUBKEY) && echo yes),yes)
 KERNEL_CXXFLAGS += -DENOA_DEV_LICENSE_KEY=1
+endif
+ifeq ($(shell $(DEV_KEY_CHECK) $(UPDATE_PUBKEY) && echo yes),yes)
+KERNEL_CXXFLAGS += -DENOA_DEV_UPDATE_KEY=1
 endif
 
 IMG := $(BUILD)/enoaos.img
@@ -153,8 +161,11 @@ $(FONT_INC): tools/mkfont.py common/utf8.h
 $(PUBKEY_INC): $(LICENSE_PUBKEY)
 	@mkdir -p $(dir $@)
 	python3 -c "import sys; d=open(sys.argv[1],'rb').read(); assert len(d)==32, 'public key must be 32 raw bytes'; print(','.join('0x%02x'%b for b in d))" $< > $@
+$(UPDATE_PUBKEY_INC): $(UPDATE_PUBKEY)
+	@mkdir -p $(dir $@)
+	python3 -c "import sys; d=open(sys.argv[1],'rb').read(); assert len(d)==32, 'public key must be 32 raw bytes'; print(','.join('0x%02x'%b for b in d))" $< > $@
 
-$(BUILD)/kernel/%.o: kernel/%.cpp $(FONT_INC) $(PUBKEY_INC) VERSION
+$(BUILD)/kernel/%.o: kernel/%.cpp $(FONT_INC) $(PUBKEY_INC) $(UPDATE_PUBKEY_INC) VERSION
 	@mkdir -p $(dir $@)
 	$(CXX) $(KERNEL_CXXFLAGS) -MMD -MP -c $< -o $@
 
@@ -289,11 +300,29 @@ $(BUILD)/enoaos-$(VERSION).vdi: $(IMG)
 	@echo "==> $@ hotovo"
 
 # ---- signed update package
-UPDATE_KEY ?= keys/dev/private.pem
+UPDATE_KEY ?= keys/dev/update/private.pem
 UPDATE     := $(BUILD)/enoaos-$(VERSION).enu
 update: $(UPDATE)
-$(UPDATE): $(STAGE)/.done tools/enoa-update.py
+$(UPDATE): $(STAGE)/.done tools/enoa-update.py $(UPDATE_KEY)
 	python3 tools/enoa-update.py build --key $(UPDATE_KEY) --version $(VERSION) --root $(STAGE) --out $@
+
+# ---- public release: production keys only, checked before anything is built
+# make release LICENSE_PUBKEY=... UPDATE_PUBKEY=... UPDATE_KEY=...   (docs/RELEASE.md)
+RELEASE_DIR := $(BUILD)/release
+.PHONY: release release-preflight test-update-keys
+release-preflight:
+	python3 tools/release-check.py preflight --license-pub "$(LICENSE_PUBKEY)" --update-pub "$(UPDATE_PUBKEY)" --update-key "$(UPDATE_KEY)"
+release: release-preflight
+	$(MAKE) iso update
+	python3 tools/release-check.py scan $(BUILD)/enoaos-$(VERSION).iso --expect-update "$(UPDATE_PUBKEY)" --expect-license "$(LICENSE_PUBKEY)"
+	python3 tools/enoa-update.py verify --pub "$(UPDATE_PUBKEY)" $(UPDATE)
+	@mkdir -p $(RELEASE_DIR)
+	cp $(BUILD)/enoaos-$(VERSION).iso $(UPDATE) $(RELEASE_DIR)/
+	cd $(RELEASE_DIR) && sha256sum enoaos-$(VERSION).iso enoaos-$(VERSION).enu > SHA256SUMS
+	@echo "==> release in $(RELEASE_DIR); publish with tools/package-web.py --release --pub $(UPDATE_PUBKEY)"
+
+test-update-keys: $(IMG) $(UPDATE)
+	python3 scripts/update-keys-test.py $(IMG) $(OVMF_CODE) $(OVMF_VARS) $(STAGE) $(VERSION)
 
 $(BUILD)/OVMF_VARS.fd:
 	cp $(OVMF_VARS) $@
@@ -368,7 +397,8 @@ help:
 	@echo "  make test-edit    full-screen editor in QEMU"
 	@echo "  make test-lua     Lua 5.4 + libc: REPL and the official test suite in QEMU"
 	@echo "  make clean    remove $(BUILD)/ (resets the disk image)"
-	@echo "Variables: OVMF_CODE OVMF_VARS QEMU QEMUFLAGS FONT_TTF LICENSE_PUBKEY UPDATE_KEY"
+	@echo "Variables: OVMF_CODE OVMF_VARS QEMU QEMUFLAGS FONT_TTF LICENSE_PUBKEY UPDATE_PUBKEY UPDATE_KEY"
+	@echo "Release:   make release (production keys only, docs/RELEASE.md)"
 
 
 -include $(KERNEL_OBJ:.o=.d)

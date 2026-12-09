@@ -927,6 +927,9 @@ void cmd_update(const char* arg) {
         char prev[16];
         if (updater::last_backup(prev, sizeof(prev)) == vfs::OK) kprintf("  zaloha pro navrat   : %s   (update rollback)\n", prev);
         else kprintf("  zaloha pro navrat   : zadna\n");
+        const uint8_t* uk = updater::signing_key();
+        kprintf("  klic aktualizaci    : %02x%02x%02x%02x%02x%02x%02x%02x...%s\n", uk[0], uk[1], uk[2], uk[3], uk[4], uk[5], uk[6], uk[7],
+                updater::dev_key() ? "  (VYVOJOVY - jen pro testy)" : "");
         kprintf("  kanal               : %s\n  automaticky         : %s  (update policy off|notify|auto)\n",
                 update_channel::url(), update_channel::policy_name(update_channel::policy()));
         char staged[16];

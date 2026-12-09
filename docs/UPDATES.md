@@ -31,10 +31,47 @@ in `install` replaces the system files in the same way.
 ## For EnoaSoft: building a package
 
 ```sh
-make update                                     # build/enoaos-$(VERSION).enu, signed with the DEV key
-make update UPDATE_KEY=~/enoasoft-keys/prod/private.pem    # release
-python3 tools/enoa-update.py verify --pub keys/dev/public.key build/enoaos-0.6.0.enu
+make update                                     # build/enoaos-$(VERSION).enu, signed with the DEV update key
+python3 tools/enoa-update.py verify --pub keys/dev/update/public.key build/enoaos-0.8.0.enu
 ```
+
+Public releases go through `make release` (docs/RELEASE.md), which refuses
+development keys before anything is built.
+
+## Signing keys
+
+Updates and licenses are trusted through **separate** Ed25519 keys:
+
+| | build variable | development copy (public) |
+|---|---|---|
+| licenses | `LICENSE_PUBKEY` | `keys/dev/public.key` |
+| update packages | `UPDATE_PUBKEY` (verify), `UPDATE_KEY` (sign) | `keys/dev/update/` |
+
+The kernel verifies packages only with the compiled-in update key
+(`updater::signing_key()`); a package signed with the license key is
+rejected. `update` shows the key's first bytes and whether it is the
+development key. Development keys are recognised by the fingerprint of the
+public key (`tools/release-check.py is-dev`), not by file name.
+
+### Systems that still trust the license key
+
+EnoaOS up to 0.8.0 verifies packages with the license key. The first
+release with a separate update key reaches those systems in one of two
+ways:
+
+1. **Bridge package** (systems with a production license key): build that
+   release's `.enu` once more, signed with the production *license* private
+   key, and offer it only on the channel those versions read:
+   `python3 tools/enoa-update.py build --key LICENSE_PRIVATE.pem --version X.Y.Z --root build/stage --out enoaos-X.Y.Z-bridge.enu`.
+   After installing it the system trusts only the update key. Later
+   packages are signed with the update key alone.
+2. **Reinstall or `install` → upgrade from the release ISO** (keeps user
+   data). This is the required path for systems built with the
+   development key: a package signed with a public key proves nothing, so
+   such systems should not be moved to production trust by an update.
+
+`make release` never signs with the license key; the bridge is a separate,
+manual step on the offline signing machine.
 
 The package contains everything in the build's system tree (`build/stage`):
 bootloader, kernel, programs and bundles. `--min-version` can require a

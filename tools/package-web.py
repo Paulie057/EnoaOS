@@ -12,7 +12,8 @@ def main():
     parser.add_argument("--update",required=True)
     parser.add_argument("--out",default="build/web-enoaos")
     parser.add_argument("--base-url",default="https://enoasoft.cz/enoaos/")
-    parser.add_argument("--pub",default="keys/dev/public.key")
+    parser.add_argument("--pub",default="keys/dev/update/public.key",help="update public key the package must verify with")
+    parser.add_argument("--release",action="store_true",help="public release: refuse development keys and packages")
     args=parser.parse_args()
     base=urlparse(args.base_url)
     if base.scheme!="https" or not base.netloc or base.query or base.fragment:
@@ -46,7 +47,11 @@ def main():
         digest=hashlib.sha256(target.read_bytes()).hexdigest()
         return dict(url="releases/"+name,size=target.stat().st_size,sha256=digest)
     image=artifact(iso,".iso"); update=artifact(package,".enu")
-    development=pathlib.Path(args.pub).read_bytes()==pathlib.Path("keys/dev/public.key").read_bytes()
+    development=subprocess.run([sys.executable,"tools/release-check.py","is-dev",args.pub]).returncode==0   # by content
+    if args.release:
+        if development: parser.error("--release: the update key is a development key (tools/release-check.py)")
+        scan=subprocess.run([sys.executable,"tools/release-check.py","scan",str(iso),"--expect-update",args.pub])
+        if scan.returncode: parser.error("--release: the ISO embeds a development key or not the release update key")
     release=dict(schema=1,version=version,development_key=development,iso=image,update=update)
     channel=dict(schema=1,version=version,package_url=args.base_url.rstrip("/")+"/"+update["url"],
                  size=update["size"],sha256=update["sha256"],development_key=development)
