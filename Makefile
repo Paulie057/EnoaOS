@@ -142,10 +142,30 @@ $(BUILD)/kernel/net/ping.o: KERNEL_CXXFLAGS += $(LWIP_INCLUDES)
 $(BUILD)/kernel/net/tls.o: $(BEARSSL_STAMP)
 $(BUILD)/kernel/net/tls.o: KERNEL_CXXFLAGS += $(BEARSSL_INCLUDES)
 
-$(BOOT_EFI): $(BOOT_SRC) boot/efi.h boot/elf_check.h boot/memmap.h common/bootinfo.h
+# Verified boot: the loader carries the boot public key and checks kernel.elf.sig
+# and initrd.img.sig; the loader itself is signed for UEFI Secure Boot (db key).
+BOOT_PUBKEY ?= keys/dev/boot/public.key
+BOOT_KEY    ?= keys/dev/boot/private.pem
+SB_DB_KEY   ?= keys/dev/secureboot/db.key
+SB_DB_CERT  ?= keys/dev/secureboot/db.crt
+SBSIGN      ?= $(shell command -v sbsign)
+BOOT_PUBKEY_INC := $(BUILD)/gen/boot_pubkey.inc
+BOOT_EFI_UNSIGNED := $(BUILD)/BOOTX64.unsigned.efi
+$(BOOT_PUBKEY_INC): $(BOOT_PUBKEY)
 	@mkdir -p $(dir $@)
-	$(CXX) $(BOOT_CXXFLAGS) -c $(BOOT_SRC) -o $(BUILD)/boot.obj
-	$(LLDLINK) /subsystem:efi_application /entry:efi_main /nodefaultlib /out:$@ $(BUILD)/boot.obj
+	python3 -c "import sys; d=open(sys.argv[1],'rb').read(); assert len(d)==32, 'public key must be 32 raw bytes'; print(','.join('0x%02x'%b for b in d))" $< > $@
+$(BOOT_EFI_UNSIGNED): $(BOOT_SRC) boot/efi.h boot/elf_check.h boot/memmap.h common/bootinfo.h common/bootstate.h kernel/lib/ed25519.cpp kernel/lib/ed25519.h $(BOOT_PUBKEY_INC)
+	@mkdir -p $(dir $@)
+	$(CXX) $(BOOT_CXXFLAGS) -I$(BUILD)/gen -c $(BOOT_SRC) -o $(BUILD)/boot.obj
+	$(CXX) $(BOOT_CXXFLAGS) -c kernel/lib/ed25519.cpp -o $(BUILD)/boot-ed25519.obj
+	$(LLDLINK) /subsystem:efi_application /entry:efi_main /nodefaultlib /out:$@ $(BUILD)/boot.obj $(BUILD)/boot-ed25519.obj
+$(BOOT_EFI): $(BOOT_EFI_UNSIGNED) $(SB_DB_KEY) $(SB_DB_CERT)
+ifeq ($(SBSIGN),)
+	@echo "  (sbsign not found: BOOTX64.EFI stays unsigned for Secure Boot; apt install sbsigntool)"
+	cp $< $@
+else
+	$(SBSIGN) --key $(SB_DB_KEY) --cert $(SB_DB_CERT) --output $@ $< 2>&1 | grep -v "^Signing" || true
+endif
 
 ICON_INC := $(BUILD)/gen/desktop-icons.inc
 $(BUILD)/kernel/drivers/console.o test-desktop test-windows test-dock: $(ICON_INC)
@@ -237,7 +257,7 @@ $(KERNEL_ELF): $(KERNEL_OBJ) $(BEARSSL_LIB) kernel/linker.ld
 
 # ---- system tree: everything that ends up on a disk, in the live image and in updates
 STAGE := $(BUILD)/stage
-$(STAGE)/.done: $(BOOT_EFI) $(KERNEL_ELF) $(USER_ELFS) $(shell find rootfs -type f) VERSION
+$(STAGE)/.done: $(BOOT_EFI) $(KERNEL_ELF) $(BOOT_KEY) tools/enoa-boot-sign.py $(USER_ELFS) $(shell find rootfs -type f) VERSION
 	rm -rf $(STAGE) && mkdir -p $(STAGE)/EFI/BOOT $(STAGE)/EnoaOS $(STAGE)/bin $(STAGE)/etc
 	cp -r rootfs/. $(STAGE)/
 	cp $(LWIP)/COPYING $(STAGE)/system/lwip-license.txt
@@ -246,6 +266,7 @@ $(STAGE)/.done: $(BOOT_EFI) $(KERNEL_ELF) $(USER_ELFS) $(shell find rootfs -type
 	mkdir -p $(STAGE)/system/ssl && cp $(CA_BUNDLE) $(STAGE)/system/ssl/ca-bundle.pem
 	cp $(BOOT_EFI) $(STAGE)/EFI/BOOT/BOOTX64.EFI
 	$(STRIP) --strip-debug -o $(STAGE)/EnoaOS/kernel.elf $(KERNEL_ELF)   # debug info stays in $(KERNEL_ELF) for gdb
+	python3 tools/enoa-boot-sign.py sign --key $(BOOT_KEY) --kind kernel $(STAGE)/EnoaOS/kernel.elf
 	for p in $(USER_PROGS); do $(STRIP) --strip-debug -o $(STAGE)/bin/$$p $(BUILD)/user/$$p.elf; done
 	cp $(BUILD)/user/enoa.elf $(STAGE)/system/bundles/enoasoft/enoa
 	printf 'NAME="EnoaOS"\nID=enoaos\nVERSION="%s"\nVERSION_CODENAME=Genesis\nPRETTY_NAME="EnoaOS %s"\nHOME_URL="https://github.com/Paulie057/EnoaOS"\n' $(VERSION) $(VERSION) > $(STAGE)/etc/os-release
@@ -282,8 +303,10 @@ $(ISO): $(STAGE)/.done $(BIOS_MSG)
 	mkfs.fat -C -n ENOAEFI $(EFIBOOT) 24576 >/dev/null
 	mmd   -i $(EFIBOOT) ::/EFI ::/EFI/BOOT ::/EnoaOS
 	mcopy -i $(EFIBOOT) $(BOOT_EFI) ::/EFI/BOOT/BOOTX64.EFI
-	mcopy -i $(EFIBOOT) $(KERNEL_ELF) ::/EnoaOS/kernel.elf
+	mcopy -i $(EFIBOOT) $(STAGE)/EnoaOS/kernel.elf $(STAGE)/EnoaOS/kernel.elf.sig ::/EnoaOS/
+	python3 tools/enoa-boot-sign.py sign --key $(BOOT_KEY) --kind initrd $(LIVE_IMG)
 	mcopy -i $(EFIBOOT) $(LIVE_IMG) ::/EnoaOS/initrd.img
+	mcopy -i $(EFIBOOT) $(LIVE_IMG).sig ::/EnoaOS/initrd.img.sig
 	rm -rf $(BUILD)/isoroot && mkdir -p $(BUILD)/isoroot
 	cp $(EFIBOOT) $(BUILD)/isoroot/efiboot.img
 	cp $(BIOS_MSG) $(BUILD)/isoroot/nouefi.bin
@@ -311,14 +334,17 @@ $(UPDATE): $(STAGE)/.done tools/enoa-update.py $(UPDATE_KEY)
 RELEASE_DIR := $(BUILD)/release
 .PHONY: release release-preflight test-update-keys
 release-preflight:
-	python3 tools/release-check.py preflight --license-pub "$(LICENSE_PUBKEY)" --update-pub "$(UPDATE_PUBKEY)" --update-key "$(UPDATE_KEY)"
+	python3 tools/release-check.py preflight --license-pub "$(LICENSE_PUBKEY)" --update-pub "$(UPDATE_PUBKEY)" --update-key "$(UPDATE_KEY)" \
+	    --boot-pub "$(BOOT_PUBKEY)" --boot-key "$(BOOT_KEY)" --sb-db-cert "$(SB_DB_CERT)" --sb-db-key "$(SB_DB_KEY)"
 release: release-preflight
 	$(MAKE) iso update
-	python3 tools/release-check.py scan $(BUILD)/enoaos-$(VERSION).iso --expect-update "$(UPDATE_PUBKEY)" --expect-license "$(LICENSE_PUBKEY)"
+	python3 tools/release-check.py scan $(BUILD)/enoaos-$(VERSION).iso --expect-update "$(UPDATE_PUBKEY)" --expect-license "$(LICENSE_PUBKEY)" --expect-boot "$(BOOT_PUBKEY)"
+	sbverify --cert "$(SB_DB_CERT)" $(BOOT_EFI)
 	python3 tools/enoa-update.py verify --pub "$(UPDATE_PUBKEY)" $(UPDATE)
 	@mkdir -p $(RELEASE_DIR)
 	cp $(BUILD)/enoaos-$(VERSION).iso $(UPDATE) $(RELEASE_DIR)/
-	cd $(RELEASE_DIR) && sha256sum enoaos-$(VERSION).iso enoaos-$(VERSION).enu > SHA256SUMS
+	openssl x509 -in "$(SB_DB_CERT)" -outform DER -out $(RELEASE_DIR)/EnoaSoft-SecureBoot-db.cer
+	cd $(RELEASE_DIR) && sha256sum enoaos-$(VERSION).iso enoaos-$(VERSION).enu EnoaSoft-SecureBoot-db.cer > SHA256SUMS
 	@echo "==> release in $(RELEASE_DIR); publish with tools/package-web.py --release --pub $(UPDATE_PUBKEY)"
 
 test-update-keys: $(IMG) $(UPDATE)
@@ -390,6 +416,13 @@ test-boot-diag: $(IMG) tests/memmap_test.cpp boot/memmap.h
 	python3 scripts/boot-diag-test.py $(IMG) $(OVMF_CODE) $(OVMF_VARS)
 
 # A/B updates: boot state on the host, then the update flow and power loss at every phase in QEMU
+.PHONY: test-secure-boot
+# verified boot with Secure Boot on (OVMF secboot + development PK/KEK/db; needs sbsign, virt-fw-vars)
+OVMF_SECBOOT_CODE ?= /usr/share/OVMF/OVMF_CODE_4M.secboot.fd
+OVMF_VARS_TEMPLATE ?= /usr/share/OVMF/OVMF_VARS_4M.fd
+test-secure-boot: $(IMG) $(ISO)
+	python3 scripts/secure-boot-test.py $(IMG) $(LIVE_IMG) $(BOOT_EFI_UNSIGNED) $(OVMF_SECBOOT_CODE) $(OVMF_VARS_TEMPLATE) $(OVMF_CODE)
+
 .PHONY: test-ab-update
 test-ab-update: $(IMG) $(STAGE)/.done tests/bootstate_test.cpp common/bootstate.h
 	@mkdir -p $(BUILD)/tests

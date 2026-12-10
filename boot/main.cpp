@@ -10,6 +10,7 @@
 #include "efi.h"
 #include "elf_check.h"
 #include "memmap.h"
+#include "../kernel/lib/ed25519.h"
 #include "../common/bootstate.h"
 #include "../common/bootinfo.h"
 
@@ -226,6 +227,53 @@ static EFI_FILE_PROTOCOL* open_root() {
     return root;
 }
 
+// ------------------------------------------------------------------ verified boot
+// Kernel and RAM disk carry Ed25519 signatures (FILE.sig) made with
+// EnoaSoft's boot key; the public half is compiled into this loader, which
+// UEFI Secure Boot itself verifies. With Secure Boot on, an unsigned or
+// changed kernel/RAM disk is refused; with it off the loader only warns
+// (anyone could replace the loader then). docs/SECURE_BOOT.md.
+static bool read_exact(const CHAR16* path, void* buf, UINTN size);   // A/B section below
+static const uint8_t BOOT_PUBLIC_KEY[32] = {
+#include "boot_pubkey.inc"
+};
+static bool secure_boot;
+
+static bool secure_boot_enabled() {
+    uint8_t v = 0; UINTN n = 1; uint32_t attr;
+    return !EFI_ERROR(ST->RuntimeServices->GetVariable(L"SecureBoot", &GLOBAL_VAR_GUID, &attr, &n, &v)) && n == 1 && v == 1;
+}
+
+// nullptr when `data` is signed for `kind`, else the reason
+static const char* check_signature(const CHAR16* sig_path, const char* kind, const void* data, UINTN size) {
+    uint8_t sig[64];
+    if (!read_exact(sig_path, sig, sizeof(sig))) return "chybi podpis (.sig)";
+    uint8_t msg[15 + 8 + 64]; UINTN m = 0;
+    const char* prefix = "EnoaOS boot v1";
+    for (const char* p = prefix; *p; p++) msg[m++] = (uint8_t)*p;
+    msg[m++] = 0;
+    for (const char* p = kind; *p; p++) msg[m++] = (uint8_t)*p;
+    msg[m++] = 0;
+    crypto::sha512(data, size, msg + m); m += 64;
+    return crypto::ed25519_verify(sig, msg, m, BOOT_PUBLIC_KEY) ? nullptr : "podpis nesouhlasi (soubor byl zmenen nebo podepsan jinym klicem)";
+}
+
+// Applies the policy: refusal with Secure Boot, a warning without it.
+static const char* verify_or_warn(const CHAR16* sig_path, const char* kind, const void* data, UINTN size) {
+    const char* why = check_signature(sig_path, kind, data, size);
+    if (!why) { print(L"      podpis "); print_ascii(kind); print(L": overen\r\n"); return nullptr; }
+    if (secure_boot) return why;
+    ST->ConOut->SetAttribute(ST->ConOut, 0x0E);
+    print(L"      VAROVANI: "); print_ascii(kind); print(L" - "); print_ascii(why); print(L" (Secure Boot vypnut, pokracuji)\r\n");
+    ST->ConOut->SetAttribute(ST->ConOut, 0x07);
+    return nullptr;
+}
+
+static const CHAR16* sig_path_for(uint8_t slot) {
+    namespace bs2 = enoa::bootstate;
+    return slot == bs2::SLOT_A ? L"\\EnoaOS\\slots\\a\\kernel.elf.sig" : slot == bs2::SLOT_B ? L"\\EnoaOS\\slots\\b\\kernel.elf.sig" : L"\\EnoaOS\\kernel.elf.sig";
+}
+
 // ------------------------------------------------------------------ A/B slots
 namespace bs = enoa::bootstate;
 
@@ -354,6 +402,11 @@ static bool load_initrd(BootInfo* bi) {
     EFI_STATUS st = file->Read(file, &n, (void*)phys);
     if (EFI_ERROR(st) || n != size) fail(L"cteni initrd.img", st);
     file->Close(file); root->Close(root);
+    if (const char* why = verify_or_warn(L"\\EnoaOS\\initrd.img.sig", "initrd", (const void*)phys, size)) {
+        ST->ConOut->SetAttribute(ST->ConOut, 0x0C);
+        print(L"\r\n[EnoaBoot] CHYBA: RAM disk odmitnut (Secure Boot): "); print_ascii(why); print(L"\r\n");
+        for (;;) BS->Stall(1000000);
+    }
     bi->initrd_phys = phys;
     bi->initrd_size = size;
     return true;
@@ -477,6 +530,9 @@ extern "C" EFI_STATUS EFIAPI efi_main(EFI_HANDLE image, EFI_SYSTEM_TABLE* st) {
     ST->ConOut->SetAttribute(ST->ConOut, 0x0E);
     print(L"EnoaBoot 0.2 - EnoaSoft\r\n\r\n");
     phase(1, L"Firmware UEFI predal rizeni zavadeci");
+    secure_boot = secure_boot_enabled();
+    print(secure_boot ? L"      Secure Boot: zapnut - kernel a RAM disk musi byt podepsane\r\n"
+                      : L"      Secure Boot: vypnut\r\n");
 
     // Boot info lives in kernel-owned memory so it survives ExitBootServices.
     uint64_t bi_phys = alloc_pages(1);
@@ -500,12 +556,14 @@ extern "C" EFI_STATUS EFIAPI efi_main(EFI_HANDLE image, EFI_SYSTEM_TABLE* st) {
     // Everything about the file is checked before memory is allocated or copied.
     elf::Image img;
     const char* bad = kfile ? elf::check(kfile, ksize, img) : "soubor kernelu chybi";
+    if (!bad) bad = verify_or_warn(sig_path_for(slot), "kernel", kfile, ksize);
     if (bad && slot != bs::LEGACY && have_state) {           // an update that cannot start: the previous system can
         uint8_t back = boot_state.active != slot ? boot_state.active : bs::LEGACY;
         print(L"      "); print_slot(slot); print(L" nelze spustit: "); print_ascii(bad); print(L"\r\n      startuji "); print_slot(back); print(L"\r\n");
         slot = back; trial = false;
         kfile = (uint8_t*)read_file(kernel_path(slot), &ksize, false);
         bad = kfile ? elf::check(kfile, ksize, img) : "soubor kernelu chybi";
+        if (!bad) bad = verify_or_warn(sig_path_for(slot), "kernel", kfile, ksize);
     }
     bi->slot = slot; bi->trial = trial ? 1 : 0;
     if (const char* why = bad) {

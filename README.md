@@ -90,7 +90,8 @@ Ubuntu 24.04 / Debian 12 (other Linux distributions work with equivalent package
 ```sh
 sudo apt install clang lld nasm python3-pil fonts-dejavu-core \
                  mtools dosfstools gdisk qemu-system-x86 qemu-utils ovmf \
-                 xorriso python3-cryptography exfatprogs
+                 xorriso python3-cryptography exfatprogs sbsigntool
+pip install --break-system-packages virt-firmware   # only for make test-secure-boot
 ```
 
 ### Build and run

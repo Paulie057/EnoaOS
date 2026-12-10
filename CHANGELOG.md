@@ -7,6 +7,12 @@ All notable changes to EnoaOS are documented here. The format follows
 ## [Unreleased]
 
 ### Security
+- Verified boot with EnoaSoft's own keys: `BOOTX64.EFI` is signed for UEFI
+  Secure Boot (`sbsign`, db key), EnoaBoot checks Ed25519 signatures of the
+  kernel and the RAM disk with a boot key compiled into it and refuses them
+  under Secure Boot (warns without it). `make release` also gates the boot
+  and db keys and ships `EnoaSoft-SecureBoot-db.cer`. docs/SECURE_BOOT.md,
+  `make test-secure-boot`.
 - Updates that survive power loss: a package is written to the A/B slot that
   is not running (`/EnoaOS/slots/a|b`), read back and compared with the signed
   package, and only then offered to EnoaBoot, which tries it at most 3 times

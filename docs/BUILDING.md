@@ -7,6 +7,8 @@
 | clang ≥ 16 | C++20 compiler for all targets | `clang` |
 | lld | `lld-link` (PE32+ bootloader), `ld.lld` (ELF kernel and programs) | `lld` |
 | nasm | assembly | `nasm` |
+| sbsign | signs BOOTX64.EFI for Secure Boot (unsigned without it) | `sbsigntool` |
+| virt-fw-vars | enrolls test keys in OVMF for `make test-secure-boot` | `pip install virt-firmware` |
 | git | fetches pinned lwIP, BearSSL and Lua sources at build time | `git` |
 | llvm-strip or strip | removes debug info from the installed kernel and programs | `llvm` or `binutils` |
 | Python 3 + Pillow | font generator | `python3-pil` |
