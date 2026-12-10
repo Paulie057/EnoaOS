@@ -1,0 +1,38 @@
+# SPDX-License-Identifier: LicenseRef-EnoaSoft-Source-Available
+# Copyright (c) 2026 EnoaSoft. All rights reserved.
+name: Gemini design review
+on:
+  workflow_dispatch:
+    inputs:
+      screenshot:
+        description: PNG filename in docs/images
+        default: enoa-studio-0.8.png
+        required: true
+      brief:
+        description: What should Gemini design or review?
+        required: true
+permissions:
+  contents: read
+jobs:
+  review:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Review screenshot
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GEMINI_MODEL: ${{ vars.GEMINI_MODEL }}
+          SCREENSHOT: ${{ inputs.screenshot }}
+          BRIEF: ${{ inputs.brief }}
+        run: |
+          [[ "$SCREENSHOT" =~ ^[[:alnum:]_-][[:alnum:]_.-]*\.png$ ]]
+          image="docs/images/$SCREENSHOT"
+          [[ -f "$image" && ! -L "$image" ]]
+          python3 tools/design-review.py -- "$image" "$BRIEF" > design-review.md
+      - uses: actions/upload-artifact@v4
+        with:
+          name: gemini-design-review
+          path: design-review.md
