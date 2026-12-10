@@ -51,6 +51,12 @@ BEARSSL_LIB := $(BUILD)/libbearssl.a
 BEARSSL_DEFS := -DBR_AES_X86NI=0 -DBR_SSE2=0 -DBR_POWER8=0 -DBR_RDRAND=0 -DBR_USE_URANDOM=0 -DBR_USE_GETENTROPY=0 \
                 -DBR_USE_UNIX_TIME=0 -DBR_USE_WIN32_RAND=0 -DBR_USE_WIN32_TIME=0 -DBR_INT128=1
 BEARSSL_INCLUDES := -Ikernel/net/port -I$(BEARSSL)/inc
+# TinyCC (LGPL-2.1), pinned commit of the official mirror: the C compiler on EnoaOS.
+TCC      := $(BUILD)/tinycc
+TCC_REV  := 79ba990875c3c316f8cd06672896063e38f40887
+TCC_STAMP := $(TCC)/.enoa-$(TCC_REV)
+TCC_HOST := $(BUILD)/tcc-host
+TCC_SYSROOT := $(STAGE)/lib/tcc
 # Lua 5.4.7 (MIT), pinned release commit of the official repository.
 LUA     := $(BUILD)/lua
 LUA_REV := 1ab3208a1fceb12fca8f24ba57d6e13c5bff15e3
@@ -63,14 +69,14 @@ FONT_INC   := $(BUILD)/gen/font8x16.inc
 FONT_TTF   ?= /usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf
 
 # ---- user programs: static ELF64, installed to /bin on the disk ----
-USER_PROGS    := hello bounce primes crash spawner cat ls mandel fputest note ping fetch par memtest edit lua preview code
+USER_PROGS    := hello bounce primes crash spawner cat ls mandel fputest note ping fetch par memtest edit lua preview code tcc
 BUNDLE_PROGS  := enoa
 USER_ALL      := $(USER_PROGS) $(BUNDLE_PROGS)
 USER_CXXFLAGS := $(COMMON_FLAGS) -target x86_64-unknown-none-elf -fno-pic -fno-pie
 # C programs: EnoaOS libc (user/libc) on top of libenoa's allocator and printf engine
 USER_CFLAGS   := -std=gnu11 -target x86_64-unknown-none-elf -ffreestanding -nostdlibinc -isystem user/libc/include \
                  -fno-pic -fno-pie -fno-stack-protector -mno-red-zone -O2 -g -Wall -Wextra -Wno-unused-parameter
-LIBC_OBJ      := $(BUILD)/user/libc/libc.o $(BUILD)/user/libc/stdio.o $(BUILD)/user/libc/math.o \
+LIBC_OBJ      := $(BUILD)/user/libc/libc.o $(BUILD)/user/libc/stdio.o $(BUILD)/user/libc/math.o $(BUILD)/user/libc/posix.o \
                  $(BUILD)/user/libc/setjmp.o $(BUILD)/user/libc/check.o
 USER_LIB_OBJ  := $(BUILD)/user/lib/enoa.o $(BUILD)/user/lib/malloc.o $(BUILD)/user/lib/format.o $(BUILD)/user/lib/crt0.o
 USER_ELFS     := $(USER_ALL:%=$(BUILD)/user/%.elf)
@@ -221,6 +227,51 @@ $(BUILD)/user/libc/check.o: user/libc/src/check.cpp user/libc/src/sys.h common/s
 	@mkdir -p $(dir $@)
 	$(CXX) $(USER_CXXFLAGS) -c $< -o $@
 
+$(TCC_STAMP):
+	@mkdir -p $(TCC)
+	git -C $(TCC) init -q
+	git -C $(TCC) fetch -q --depth 1 https://github.com/TinyCC/tinycc.git $(TCC_REV)
+	git -C $(TCC) checkout -q --detach $(TCC_REV)
+	touch $@
+
+# Host build of the same source: generates tccdefs_.h and builds libtcc1.a
+# (TinyCC's runtime helpers, compiled by TinyCC itself).
+$(TCC_HOST)/.done: $(TCC_STAMP)
+	rm -rf $(TCC_HOST) && mkdir -p $(TCC_HOST)
+	git -C $(TCC) archive $(TCC_REV) | tar -x -C $(TCC_HOST)
+	cd $(TCC_HOST) && ./configure --prefix=/lib/tcc > /dev/null && $(MAKE) -s tcc libtcc1.a > /dev/null
+	touch $@
+
+$(BUILD)/user/tcc.o: $(TCC_HOST)/.done user/tcc/config.h $(wildcard user/libc/include/*.h user/libc/include/sys/*.h)
+	@mkdir -p $(BUILD)/tcc-src
+	git -C $(TCC) archive $(TCC_REV) | tar -x -C $(BUILD)/tcc-src
+	cp $(TCC_HOST)/tccdefs_.h $(BUILD)/tcc-src/
+	@echo "  CC   tinycc/tcc.c (EnoaOS)"
+	@$(CC_USER) $(USER_CFLAGS) -w -Iuser/tcc -I$(BUILD)/tcc-src -DONE_SOURCE=1 -Dmain=__enoa_c_main -c $(BUILD)/tcc-src/tcc.c -o $@
+
+$(BUILD)/user/tcc.elf: $(BUILD)/user/tcc.o $(LIBC_OBJ) $(BUILD)/user/libc/cstart.o $(USER_LIB_OBJ) user/linker.ld $(BUILD)/user/libc/tcc-sysroot.done
+	$(LD) -T user/linker.ld -nostdlib -static -z max-page-size=4096 -o $@ $(USER_LIB_OBJ) $(LIBC_OBJ) $(BUILD)/user/libc/cstart.o $(BUILD)/user/tcc.o
+
+# What TinyCC finds on EnoaOS under /lib/tcc: headers, crt1.o, libc.a, libtcc1.a.
+$(BUILD)/user/libc/crt1.o: user/libc/src/crt1.asm
+	@mkdir -p $(dir $@)
+	$(NASM) -f elf64 $< -o $@
+$(BUILD)/user/libc/tcc-sysroot.done: $(TCC_HOST)/.done $(LIBC_OBJ) $(USER_LIB_OBJ) $(BUILD)/user/libc/crt1.o $(wildcard user/libc/include/*.h user/libc/include/sys/*.h user/libc/tcc-include/*.h)
+	rm -rf $(BUILD)/tcc-sysroot && mkdir -p $(BUILD)/tcc-sysroot/include/sys $(BUILD)/tcc-sysroot/lib
+	cp $(TCC_HOST)/include/*.h $(BUILD)/tcc-sysroot/include/
+	cp user/libc/include/*.h $(BUILD)/tcc-sysroot/include/
+	cp user/libc/include/sys/*.h $(BUILD)/tcc-sysroot/include/sys/
+	cp user/libc/tcc-include/*.h $(BUILD)/tcc-sysroot/include/
+	cp $(TCC_HOST)/libtcc1.a $(BUILD)/user/libc/crt1.o $(BUILD)/tcc-sysroot/lib/
+	: > $(BUILD)/tcc-sysroot/lib/crti.o.s
+	printf '' | $(NASM) -f elf64 -o $(BUILD)/tcc-sysroot/lib/crti.o /dev/stdin
+	cp $(BUILD)/tcc-sysroot/lib/crti.o $(BUILD)/tcc-sysroot/lib/crtn.o
+	rm -f $(BUILD)/tcc-sysroot/lib/crti.o.s
+	rm -rf $(BUILD)/tcc-libc && mkdir -p $(BUILD)/tcc-libc
+	for o in $(filter-out %/crt0.o %/check.o,$(LIBC_OBJ) $(USER_LIB_OBJ)); do $(STRIP) --strip-debug -o $(BUILD)/tcc-libc/$$(basename $$o) $$o; done
+	cd $(BUILD)/tcc-libc && ar rcs ../tcc-sysroot/lib/libc.a *.o
+	touch $@
+
 $(LUA_STAMP):
 	@mkdir -p $(LUA)
 	git -C $(LUA) init -q
@@ -234,8 +285,8 @@ $(BUILD)/lua-obj/%.o: $(LUA_STAMP) $(wildcard user/libc/include/*.h)
 	@echo "  CC   lua/$*.c"
 	@$(CC_USER) $(USER_CFLAGS) -std=gnu99 -Wno-sign-compare -Wno-string-plus-int $(EXTRA_LUA) -c $(LUA)/$*.c -o $@
 
-$(BUILD)/user/lua.elf: $(LUA_OBJ) $(LIBC_OBJ) $(USER_LIB_OBJ) user/linker.ld
-	$(LD) -T user/linker.ld -nostdlib -static -z max-page-size=4096 -o $@ $(USER_LIB_OBJ) $(LIBC_OBJ) $(LUA_OBJ)
+$(BUILD)/user/lua.elf: $(LUA_OBJ) $(LIBC_OBJ) $(BUILD)/user/libc/cstart.o $(USER_LIB_OBJ) user/linker.ld
+	$(LD) -T user/linker.ld -nostdlib -static -z max-page-size=4096 -o $@ $(USER_LIB_OBJ) $(LIBC_OBJ) $(BUILD)/user/libc/cstart.o $(LUA_OBJ)
 
 $(BUILD)/user/%.o: user/%.cpp user/lib/enoa.h common/syscalls.h
 	@mkdir -p $(dir $@)
@@ -262,6 +313,8 @@ $(STAGE)/.done: $(BOOT_EFI) $(KERNEL_ELF) $(BOOT_KEY) tools/enoa-boot-sign.py SE
 	cp -r rootfs/. $(STAGE)/
 	cp $(LWIP)/COPYING $(STAGE)/system/lwip-license.txt
 	cp $(BEARSSL)/LICENSE.txt $(STAGE)/system/bearssl-license.txt
+	mkdir -p $(STAGE)/lib/tcc && cp -r $(BUILD)/tcc-sysroot/. $(STAGE)/lib/tcc/
+	cp $(TCC)/COPYING $(STAGE)/system/tinycc-license.txt
 	sed -n '/^\* Copyright (C) 1994/,/^\*\*\*\*/p' $(LUA)/lua.h | sed '$$d; s/^\* \{0,1\}//' > $(STAGE)/system/lua-license.txt
 	mkdir -p $(STAGE)/system/ssl && cp $(CA_BUNDLE) $(STAGE)/system/ssl/ca-bundle.pem
 	cp $(BOOT_EFI) $(STAGE)/EFI/BOOT/BOOTX64.EFI
@@ -530,6 +583,10 @@ test-protect: $(IMG)
 .PHONY: test-code
 test-code: $(IMG)
 	python3 scripts/code-test.py $(IMG) $(OVMF_CODE) $(OVMF_VARS)
+
+.PHONY: test-tcc
+test-tcc: $(IMG)
+	python3 scripts/tcc-test.py $(IMG) $(OVMF_CODE) $(OVMF_VARS)
 
 .PHONY: test-preview
 test-preview: $(IMG)

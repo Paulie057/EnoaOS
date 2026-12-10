@@ -177,3 +177,6 @@ float fmodf(float x, float y) { return (float)fmod(x, y); }
 float powf(float x, float y) { return (float)pow(x, y); }
 float sinf(float x) { return (float)sin(x); }
 float cosf(float x) { return (float)cos(x); }
+
+long double ldexpl(long double x, int e) { return scale_l(x, (ld)e); }
+long double frexpl(long double x, int* e) { double m = frexp((double)x, e); return (ld)m; }

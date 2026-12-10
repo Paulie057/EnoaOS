@@ -38,6 +38,8 @@ enum : long {
     SEEK       = 26,  // (fd, int64 offset, whence SEEK_*) -> new position; 0..size of the file
     NET_LISTEN = 27,  // (port) -> loopback-only listener fd
     NET_ACCEPT = 28,  // (listener fd) -> connected fd
+    GETCWD     = 30,  // (char* buf, size_t size) -> length of the working folder (absolute)
+    CHDIR      = 31,  // (const char* path) -> 0; changes the process's working folder
     PROJECT_DOMAIN = 29,  // (const char* name, flags: 0 add, 1 remove) -> 0; local-only Studio domains
     COUNT
 };

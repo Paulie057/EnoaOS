@@ -420,3 +420,16 @@ void perror(const char* s) {
     if (s && *s) fprintf(stderr, "%s: %s\n", s, strerror(errno));
     else fprintf(stderr, "%s\n", strerror(errno));
 }
+
+FILE* fdopen(int fd, const char* mode) {
+    int sf, fl = parse_mode(mode, &sf);
+    if (fl < 0) { errno = EINVAL; return NULL; }
+    FILE* f = calloc(1, sizeof(FILE));
+    if (!f) { errno = ENOMEM; return NULL; }
+    f->fd = fd; f->flags = fl & ~F_APPEND; f->mode = _IOFBF; f->unget = -1;
+    f->buf = malloc(BUFSIZ); f->cap = BUFSIZ; f->own_buf = 1;
+    if (!f->buf) { free(f); errno = ENOMEM; return NULL; }
+    f->next = open_files; open_files = f;
+    return f;
+}
+int fileno(FILE* f) { return f->fd; }

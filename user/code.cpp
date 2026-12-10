@@ -10,7 +10,7 @@
 // runs the current file or the project's `run` command.
 //
 //   Ctrl+E files/editor   Ctrl+P preview on/off   Ctrl+W focus preview
-//   Ctrl+S save           Ctrl+R run              Ctrl+N new file
+//   Ctrl+S save           Ctrl+R run (.lua, .c)       Ctrl+N new file
 //   Ctrl+L reload preview Ctrl+Q quit             (editor keys as in `edit`)
 #include "lib/textedit.h"
 using namespace enoa;
@@ -650,7 +650,7 @@ bool open_file(const char* path) {
 
 void run_current() {
     if (ed.dirty) ed.save();
-    char cmd[300] = "";
+    char cmd[300] = "", exe[260] = "";
     if (run_cmd[0]) {                                          // {file} -> open file
         int o = 0;
         for (const char* p = run_cmd; *p && o < (int)sizeof cmd - 1; p++) {
@@ -661,6 +661,10 @@ void run_current() {
     } else {
         int n = (int)strlen(ed.path);
         if (n > 4 && !strcmp(ed.path + n - 4, ".lua")) snprintf(cmd, sizeof cmd, "lua %s", ed.path);
+        else if (n > 2 && !strcmp(ed.path + n - 2, ".c")) {       // TinyCC: compile, then run
+            snprintf(exe, sizeof exe, "%.*s", n - 2, ed.path);
+            snprintf(cmd, sizeof cmd, "tcc -o %s %s", exe, ed.path);
+        }
         else if (n > 5 && (!strcmp(ed.path + n - 5, ".html") || !strcmp(ed.path + n - 4, ".htm"))) {
             refresh_preview(); show_preview = true;
             snprintf(message, sizeof message, "Nahled obnoven: http://%s:%d%s", domain, port, page_url);
@@ -679,6 +683,15 @@ void run_current() {
     uint64_t t0 = uptime_ms();
     int pid = spawn(prog, c);
     int code = pid < 0 ? pid : wait(pid);
+    if (pid >= 0 && exe[0]) {                                  // compiled: run the program
+        if (code) printf("\n\x1b[91mPreklad selhal.\x1b[0m\n");
+        else {
+            printf("\x1b[1;96m\xe2\x96\xb6 %s\x1b[0m\n\n", exe);
+            snprintf(prog, sizeof prog, "%s", exe);
+            pid = spawn(prog, "");
+            code = pid < 0 ? pid : wait(pid);
+        }
+    }
     if (pid < 0) printf("\n\x1b[91mNelze spustit %s: %s\x1b[0m\n", prog, error_text(pid));
     else printf("\n\x1b[%sm\xe2\x96\xa0 konec s kodem %d za %lu ms\x1b[0m  - stiskni klavesu\n", code ? "91" : "92", code, (unsigned long)(uptime_ms() - t0));
     read_key();
@@ -792,7 +805,7 @@ int main() {
     char first[400] = "";
     if (arg2[0]) snprintf(first, sizeof first, "%s", arg2);
     else {
-        static const char* CANDIDATES[] = {"index.html", "index.htm", "main.lua", "README.md", "studio.conf"};
+        static const char* CANDIDATES[] = {"index.html", "index.htm", "main.lua", "main.c", "README.md", "studio.conf"};
         for (const char* c : CANDIDATES) { snprintf(first, sizeof first, "%s/%s", root, c); sys::DirEntry e; if (stat(first, &e) >= 0) break; }
     }
     print("\x1b[2J");

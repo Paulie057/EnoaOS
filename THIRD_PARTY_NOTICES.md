@@ -76,3 +76,15 @@ original BSD notices. The image includes the upstream license in
 time from the official repository at a pinned commit. Copyright (C) 1994-2024
 Lua.org, PUC-Rio. MIT license; the full text is installed as
 `/system/lua-license.txt`.
+
+## TinyCC 0.9.28
+
+`/bin/tcc` and `/lib/tcc/lib/libtcc1.a` are built from Tiny C Compiler
+(https://bellard.org/tcc/, https://repo.or.cz/tinycc.git), fetched at build
+time from the GitHub mirror at commit
+`79ba990875c3c316f8cd06672896063e38f40887` without modifications; EnoaOS
+supplies only `user/tcc/config.h`. Copyright (C) 2001-2004 Fabrice Bellard
+and contributors. GNU Lesser General Public License 2.1; the full text is
+installed as `/system/tinycc-license.txt`. The corresponding source is the
+pinned upstream commit plus that configuration file (`make build/user/tcc.elf`
+rebuilds it). `/bin/tcc` is linked statically with EnoaOS's C library.

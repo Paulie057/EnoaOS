@@ -300,16 +300,10 @@ void* bsearch(const void* key, const void* base, size_t n, size_t size, int (*cm
 }
 
 /* ------------------------------------------------------------------ environment */
-static char* environment[] = {
-    "LUA_PATH=/lib/lua/?.lua;/lib/lua/?/init.lua;./?.lua;./?/init.lua",
-    "LUA_CPATH=",
-    "OS=EnoaOS",
-    "TERM=ansi",
-    NULL
-};
+extern char** environ;
 char* getenv(const char* name) {
     size_t n = strlen(name);
-    for (char** e = environment; *e; e++) if (!strncmp(*e, name, n) && (*e)[n] == '=') return *e + n + 1;
+    for (char** e = environ; *e; e++) if (!strncmp(*e, name, n) && (*e)[n] == '=') return *e + n + 1;
     return NULL;
 }
 
@@ -453,10 +447,11 @@ void __assert_fail(const char* expr, const char* file, int line) {
     abort();
 }
 
-/* C programs are built with -Dmain=__enoa_c_main; crt0 calls this main. */
+/* Start-up for C programs: splits the argument string into argv and runs
+   `entry`. clang-built programs get it from cstart.c (main renamed with
+   -Dmain=__enoa_c_main), programs built on EnoaOS by TinyCC from crt1.o. */
 extern const char* __enoa_args;
-int __enoa_c_main(int argc, char** argv);
-int main(void) {
+int __enoa_libc_start(int (*entry)(int, char**)) {
     start_ms = (uint64_t)sys0(SYS_UPTIME_MS);
     static char line[1024];
     static char* argv[64];
@@ -478,5 +473,5 @@ int main(void) {
         if (n >= sizeof(line)) break;
     }
     argv[argc] = NULL;
-    exit(__enoa_c_main(argc, argv));
+    exit(entry(argc, argv));
 }

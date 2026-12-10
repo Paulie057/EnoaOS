@@ -123,6 +123,8 @@ jobs:
         run: make -j"$(nproc)" all iso
       - name: Test offline project server
         run: make test-preview
+      - name: Compile C with TinyCC on EnoaOS
+        run: make test-tcc
       - name: Install graphically and export a Studio project
         run: make test-guides
 
