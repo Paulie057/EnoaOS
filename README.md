@@ -58,7 +58,7 @@ user programs and has local user accounts.
 
 | Area | What works today |
 |---|---|
-| **Boot** | `EnoaBoot`, a UEFI application written without gnu-efi: GOP video mode, ELF64 kernel loader, 4-level page tables (HHDM + higher-half kernel), memory map hand-off |
+| **Boot** | `EnoaBoot`, a UEFI application written without gnu-efi: GOP video mode, ELF64 kernel loader, 4-level page tables (HHDM + higher-half kernel), memory map hand-off · **verified boot** (Secure Boot with EnoaSoft's own keys, signed kernel and RAM disk) · validated kernel ELF · numbered start-up phases |
 | **Memory** | Bitmap physical allocator · own page tables with no identity map · W^X kernel sections + NX · kernel heap (`kmalloc`, `new`/`delete`) · per-process address spaces |
 | **CPU & interrupts** | **All CPU cores** (INIT-SIPI start-up, per-CPU GDT/TSS/timer via GS; programs, scheduler, memory allocators and file I/O run in parallel; wake-up IPIs) · GDT/TSS with IST stack for double faults · 256-vector IDT · ACPI (MADT, FADT, S5 power-off) · Local APIC timer · IOAPIC · legacy PIC disabled · FPU/SSE state saved on every switch |
 | **Scheduling** | Preemptive round-robin (50 ms slices) · kernel threads · sleep · wait queues · mutexes · dead-thread reaper |
@@ -66,7 +66,7 @@ user programs and has local user accounts.
 | **Real PCs** | USB 3 (xHCI) with hubs, keyboards, mice and flash drives (mounted under `/media`), hot-plug, NVMe SSDs, AHCI port spin-up, Intel I21x / Realtek RTL8111 Ethernet, native resolution, firmware boot entry, reset without PS/2 · [hardware guide](docs/HARDWARE.md) |
 | **Storage** | PCI enumeration · AHCI SATA and NVMe drivers · GPT and MBR partitions · FAT32 and **exFAT** read and write with long Unicode names and timestamps · VFS |
 | **System** | CMOS real-time clock · SHA-256/SHA-512 · RDRAND entropy · local user accounts (`/etc/passwd`, salted and stretched hashes) · first-boot setup · login |
-| **Install & update** | Installer/live ISO for VirtualBox and USB · live system from a RAM disk · GPT + FAT32 formatting · clean install or in-place upgrade keeping user data · signed `.enu` update packages with backup and rollback · online update channel over HTTPS |
+| **Install & update** | Installer/live ISO for VirtualBox and USB · live system from a RAM disk · GPT + FAT32 formatting · clean install or in-place upgrade keeping user data · signed `.enu` update packages (own update key) installed into **A/B slots** that survive power loss, with automatic fallback and rollback · online update channel over HTTPS |
 | **Licensing** | Ed25519-signed license keys verified offline · Free / Osobni / EnoaSoft editions · "Activate EnoaOS" watermark · edition-gated wallpapers and app bundles · key issuing tool |
 | **Developer tools** | ANSI/VT100 terminal (256 and true colours, cursor control, VT keys) · `edit`, a full-screen editor with syntax highlighting for C/C++, JS/TS, Python, Lua, Rust, Go, shell, JSON, Makefile and Markdown · **Lua 5.4** with an interactive REPL · a C library (`stdio`, `stdlib`, `string`, `math`, `setjmp`, `time`) for porting C code · `malloc`/`new` for programs · 1 MiB stacks |
 | **Shell** | `ls cd pwd cat mkdir rm touch cp echo >` · `run bg ps kill` · `disks lspci acpi cpu mem` · `whoami users useradd passwd logout` · `license wallpaper bundles` · `date uptime reboot shutdown` |
@@ -119,8 +119,9 @@ persists across reboots (`make clean` gives you a fresh image).
 
 ### Real hardware
 
-Write the ISO to a USB flash drive (Rufus in DD mode, or `dd`), turn Secure
-Boot off and pick the drive's UEFI entry in the boot menu. EnoaOS starts as a
+Write the ISO to a USB flash drive (Rufus in DD mode, or `dd`), either turn
+Secure Boot off or enroll EnoaSoft's db certificate
+([docs/SECURE_BOOT.md](docs/SECURE_BOOT.md)), and pick the drive's UEFI entry in the boot menu. EnoaOS starts as a
 live system and `install` puts it on an NVMe or SATA disk.
 
 All CPU cores, USB keyboards, mice, hubs and flash drives (FAT32 and exFAT),
