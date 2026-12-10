@@ -7,6 +7,8 @@ All notable changes to EnoaOS are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- Compact icon dock with hover labels, a memory readout on the desktop, smoother wallpaper gradients
+  and UTF-8 activation text.
 - C compiler on EnoaOS: TinyCC 0.9.28 as `/bin/tcc` builds static EnoaOS
   programs from C, with headers, `crt1.o`, `libc.a` and `libtcc1.a` in
   `/lib/tcc`. Enoa Studio's Ctrl+R compiles and runs `.c` files.

@@ -122,11 +122,14 @@ void blend_watermark(uint32_t rx, uint32_t ry, uint32_t rw, uint32_t rh) {
     static const uint32_t alpha[2]  = {150, 110};          // of 255
     for (int l = 0; l < 2; l++) {
         if (!wm[l]) continue;
-        size_t len = strlen(wm[l]);
-        for (size_t i = 0; i < len; i++) {
-            uint32_t gx = wm_x[l] + (uint32_t)i * CW, gy = wm_y[l];
+        utf8::Decoder decoder;
+        unsigned i = 0;
+        for (const char* c = wm[l]; *c; ++c) {
+            uint32_t cp;
+            if (!decoder.feed((uint8_t)*c, cp)) continue;
+            uint32_t gx = wm_x[l] + i++ * CW, gy = wm_y[l];
             if (gx + CW <= rx || gx >= rx + rw || gy + CH <= ry || gy >= ry + rh) continue;
-            const uint8_t* g = FONT[(uint8_t)wm[l][i] & 127];
+            const uint8_t* g = FONT[utf8::glyph(cp)];
             for (uint32_t y = 0; y < CH; y++) {
                 uint32_t py = gy + y;
                 if (py < ry || py >= ry + rh || py >= fb_h) continue;
@@ -167,13 +170,21 @@ void newline() {
     if (++cy >= nrows) { scroll(); cy = nrows - 1; }
 }
 
+unsigned glyph_count(const char* label) {
+    unsigned count = 0;
+    utf8::Decoder decoder;
+    uint32_t cp;
+    while (*label) if (decoder.feed((uint8_t)*label++, cp)) count++;
+    return count;
+}
+
 void layout_watermark() {
     wm_row0 = nrows;
     uint32_t reserve = desktop ? PANEL_H + 16 : 24;
     uint32_t y = fb_h > reserve + 2 * CH + 4 ? fb_h - reserve - 2 * CH - 4 : 0;
     for (int l = 0; l < 2; l++) {
         if (!wm[l]) continue;
-        uint32_t w = (uint32_t)strlen(wm[l]) * CW;
+        uint32_t w = glyph_count(wm[l]) * CW;
         wm_x[l] = fb_w > w + 24 ? fb_w - w - 24 : 0;
         wm_y[l] = y + l * (CH + 4);
         uint32_t row = wm_y[l] / CH;
@@ -202,24 +213,44 @@ uint32_t desktop_pixel(uint32_t x, uint32_t y, uint32_t base) {
     // Integer-only aurora ribbons: no FPU, external texture or GPU dependency.
     int nx = (int)((uint64_t)x * backdrop_scale_x >> 10);
     int ny = (int)((uint64_t)y * backdrop_scale_y >> 10);
-    // Two sweeping, asymmetric ridges. Screen-normalized integer math also works without SSE.
-    int curve = 580 - nx / 4 - ((nx-490)*(nx-490))/1400;
-    int ridge = ny - curve;
-    if (ridge < 0 && ridge > -270) base=mix(base,0x366C91,(270+ridge)*160/270,255);
-    if (ridge >= 0 && ridge < 145) base=mix(base,0x609AB1,(145-ridge)*146/145,255);
-    int fold = ny - (735 - nx/2 - nx*nx/5700);
-    if (fold >= 0 && fold < 180) base=mix(base,0x716C9F,(180-fold)*160/180,255);
-    return base;
+    int dx = nx - 180, dy = ny - 140;
+    int glow = 255 - ((dx * dx + dy * dy) >> 9);
+    if (glow > 0) base = mix(base, 0x1D3557, glow * 55 / 255, 255);
+    int ridge = ny - (580 - nx / 4 - ((nx - 490) * (nx - 490)) / 1400);
+    if (ridge > -280 && ridge < 150) {
+        int alpha = ridge < 0 ? (280 + ridge) * 145 / 280 : (150 - ridge) * 145 / 150;
+        base = mix(base, 0x3A7CA5, alpha, 255);
+        int distance = ridge < 0 ? -ridge : ridge;
+        if (distance < 18) base = mix(base, 0x7FC8D8, (18 - distance) * 70 / 18, 255);
+    }
+    int fold = ny - (735 - nx / 2 - nx * nx / 5700);
+    if (fold > -8 && fold < 180) {
+        int alpha = fold < 12 ? (fold + 8) * 150 / 20 : (180 - fold) * 150 / 168;
+        base = mix(base, 0x6B649E, alpha, 255);
+    }
+    static constexpr int noise[4][4] = {{-2,0,-1,1},{1,-1,2,0},{-1,1,-2,0},{2,0,1,-1}};
+    uint32_t rgb = 0;
+    for (int shift = 0; shift < 24; shift += 8) {
+        int v = int((base >> shift) & 255) + noise[y % 4][x % 4];
+        rgb |= uint32_t(v < 0 ? 0 : v > 255 ? 255 : v) << shift;
+    }
+    return rgb;
 }
 
-void round_rect(uint32_t x, uint32_t y, uint32_t w, uint32_t h, uint32_t radius, uint32_t color) {
+void round_rect(uint32_t x, uint32_t y, uint32_t w, uint32_t h, uint32_t radius, uint32_t color, unsigned alpha = 255) {
     if (radius > w / 2) radius = w / 2;
     if (radius > h / 2) radius = h / 2;
     for (uint32_t row = 0; row < h; row++) {
         uint32_t inset = 0;
         uint32_t dy = row < radius ? radius - row : row >= h - radius ? row - (h - radius) + 1 : 0;
         if (dy) while (inset < radius && (radius-inset)*(radius-inset)+dy*dy > radius*radius) inset++;
-        console::fill_rect(x + inset, y + row, w - inset * 2, 1, color);
+        if (alpha == 255) {
+            console::fill_rect(x + inset, y + row, w - inset * 2, 1, color);
+        } else if (y + row < fb_h) {
+            auto* line = line_ptr(y + row);
+            for (unsigned xx = x + inset; xx < x + w - inset && xx < fb_w; ++xx)
+                line[xx] = px(mix(unpx(line[xx]), color, alpha, 255));
+        }
     }
 }
 
@@ -235,8 +266,8 @@ void scaled_text(uint32_t x, uint32_t y, const char* label, uint32_t color, unsi
 }
 
 void shadow(uint32_t x, uint32_t y, uint32_t w, uint32_t h) {
-    round_rect(x + 7, y + 10, w, h, 14, 0x080D19);
-    round_rect(x + 3, y + 4, w, h, 12, 0x101827);
+    round_rect(x + 7, y + 10, w, h, 14, 0x020610, 45);
+    round_rect(x + 3, y + 4, w, h, 12, 0x020610, 90);
 }
 
 void layout() {
@@ -267,10 +298,15 @@ void paint_status() {
     if (!ready) return;
     if (desktop) {
         constexpr unsigned bg=0x141E2A, chip=0x243343;
-        console::fill_rect(0,0,fb_w,31,bg);
+        for (unsigned y = 0; y < 31; y++) {
+            auto* line = line_ptr(y);
+            uint32_t base = bg_at(y);
+            for (unsigned x = 0; x < fb_w; x++)
+                line[x] = px(mix(desktop_pixel(x, y, base), bg, 205, 255));
+        }
         console::fill_rect(0,31,fb_w,1,0x435769);
         app_icon(10,4,3,23);
-        text(42,8,"EnoaOS",0xEDFAFF,bg);
+        scaled_text(42,8,"EnoaOS",0xEDFAFF,1);
         if(fb_w>=640) {
             const char* title="Plocha";
             switch(active_overlay) {
@@ -281,7 +317,7 @@ void paint_status() {
             default: if(visible) title="Terminál"; break;
             }
             console::fill_rect(106,8,1,16,0x506273);
-            text(122,8,title,0xAFBFCD,bg);
+            scaled_text(122,8,title,0xAFBFCD,1);
         }
         unsigned x=fb_w-HEADER_NETWORK_RIGHT-HEADER_NETWORK_W;
         round_rect(x,4,HEADER_NETWORK_W,23,8,chip);
@@ -290,9 +326,10 @@ void paint_status() {
         console::fill_rect(x+11,11,11,6,chip);
         console::fill_rect(x+15,19,3,3,signal);
         text(x+30,8,net_label,0xDFEAF4,chip);
-        text(fb_w-136,8,input_cz?"CZ":"US",0xB9CCDD,bg);
-        console::fill_rect(fb_w-107,8,1,16,0x435769);
-        text(fb_w-92,8,clock_label,0xECF6FA,bg);
+        round_rect(fb_w-145,4,35,23,8,chip);
+        text(fb_w-136,8,input_cz?"CZ":"US",0xB9CCDD,chip);
+        round_rect(fb_w-102,4,90,23,8,chip);
+        text(fb_w-92,8,clock_label,0xECF6FA,chip);
         return;
     }
     console::fill_rect(0, 0, fb_w, CH, 0x2A2F3A);
@@ -321,7 +358,17 @@ void menu_item(uint32_t x, uint32_t y, uint32_t width, const char* label, unsign
 }
 
 struct Surface { int x,y,w,h;bool contains(int xx,int yy)const{return xx>=x&&yy>=y&&xx<x+w&&yy<y+h;} };
-Surface dock_box(){int w=fb_w>=640?544:fb_w-32;return {(int(fb_w)-w)/2,int(fb_h)-64,w,52};}
+Surface dock_box(){int w=270;return {(int(fb_w)-w)/2,int(fb_h)-64,w,52};}
+Surface dock_item(const Surface& dock, int index) {
+    return {dock.x + 8 + index * 64, dock.y + 4, 56, 44};
+}
+
+int dock_hit(int x, int y) {
+    auto dock = dock_box();
+    for (int i = 0; i < 4; ++i) if (dock_item(dock, i).contains(x, y)) return i;
+    return -1;
+}
+
 Surface launcher_box(){int w=fb_w>=640?560:fb_w-32,h=fb_h>=500?248:188;int y=int(fb_h)-72-h-12;if(y<32)y=32;return {(int(fb_w)-w)/2,y,w,h};}
 void app_icon(unsigned x,unsigned y,unsigned id,unsigned size){
     static constexpr uint32_t art[][64*64]={
@@ -369,23 +416,37 @@ void paint_shortcuts() {
     for(unsigned i=0;i<5u+installer_available;i++) {
         auto b=shortcut_box(i);
         app_icon(b.x+18,b.y+2,shortcut_icons[i],52);
-        unsigned chars=i==3?9:i==1?8:strlen(shortcut_names[i]);
+        unsigned chars=glyph_count(shortcut_names[i]);
         int x=b.x+(b.w-int(chars)*8)/2;
         scaled_text(x+1,b.y+61,shortcut_names[i],0x162334,1);
         scaled_text(x,b.y+60,shortcut_names[i],0xEEF4FF,1);
     }
 }
-void paint_dock(){
- auto b=dock_box();shadow(b.x,b.y,b.w,b.h);round_rect(b.x,b.y,b.w,b.h,16,0x344259);round_rect(b.x+1,b.y+1,b.w-2,b.h-2,15,0x142034);
- const char* labels[]={"Enoa","Terminal","Soubory","Nastaveni"};unsigned ids[]={3,0,1,2};
- unsigned step=(b.w-16)/4;
- for(unsigned i=0;i<4;i++){
- unsigned x=b.x+8+i*step;bool active=i==0?active_overlay==console::Overlay::Start:i==1?visible&&active_overlay==console::Overlay::None:i==2?active_overlay==console::Overlay::Files:active_overlay==console::Overlay::Settings;
- uint32_t bg=active?0x2A405E:0x142034;round_rect(x,b.y+5,step-4,42,10,bg);
- if(step>=110){app_icon(x+6,b.y+11,ids[i],30);text(x+42,b.y+19,labels[i],0xE2ECFA,bg);}
- else app_icon(x+(step-32)/2,b.y+10,ids[i],32);
- if(active)round_rect(x+step/2-10,b.y+45,20,2,1,0x91CEFF);
- }
+void paint_dock() {
+    auto dock = dock_box();
+    shadow(dock.x, dock.y, dock.w, dock.h);
+    round_rect(dock.x, dock.y, dock.w, dock.h, 16, 0x475569, 135);
+    round_rect(dock.x+1, dock.y+1, dock.w-2, dock.h-2, 15, 0x0C1424, 210);
+    console::fill_rect(dock.x+67, dock.y+13, 1, 26, 0x536479);
+    const char* labels[] = {"Enoa", "Terminál", "Soubory", "Nastavení"};
+    const unsigned icons[] = {3, 0, 1, 2};
+    const bool active[] = {active_overlay == console::Overlay::Start,
+                           visible && active_overlay == console::Overlay::None,
+                           active_overlay == console::Overlay::Files, active_overlay == console::Overlay::Settings};
+    int hover = pointer_on ? dock_hit(mx, my) : -1;
+    for (int i = 0; i < 4; ++i) {
+        auto item = dock_item(dock, i);
+        if (active[i] || i == hover)
+            round_rect(item.x, item.y, item.w, item.h, 10, 0x60A5FA, active[i] ? 65 : 42);
+        app_icon(item.x+12, item.y+(i == hover ? 3 : 5), icons[i], 32);
+        if (active[i]) round_rect(item.x+20, dock.y+46, 16, 3, 1, 0x7DD3FC);
+        if (i == hover) {
+            int w = glyph_count(labels[i]) * CW + 18;
+            int x = item.x + (item.w-w)/2;
+            round_rect(x, dock.y-27, w, 24, 7, 0x172638);
+            scaled_text(x+9, dock.y-23, labels[i], 0xF1F5F9, 1);
+        }
+    }
 }
 void paint_start() {
  auto b=launcher_box();unsigned x=b.x,y=b.y,w=b.w;bool large=b.h>200;
@@ -587,6 +648,22 @@ void paint_wizard() {
     round_rect(b.x+b.w-160,b.y+b.h-48,140,34,8,accent);
     text(b.x+b.w-146,b.y+b.h-39,wizard_action,0x122739,accent);
 }
+void paint_memory_widget() {
+    if (!desktop || visible || active_overlay != console::Overlay::None || fb_w < 800) return;
+    if (strncmp(status_right, "RAM ", 4)) return;
+    unsigned x = fb_w - 248;
+    round_rect(x, 48, 224, 60, 12, 0x38485D);
+    round_rect(x+1, 49, 222, 58, 11, 0x172334);
+    scaled_text(x+14, 55, "Paměť systému", 0x93C5DA, 1);
+    char memory[25]{};
+    unsigned n = 0;
+    while (n+1 < sizeof memory && status_right[4+n] && status_right[4+n] != '|') {
+        memory[n] = status_right[4+n];
+        ++n;
+    }
+    scaled_text(x+14, 80, memory, 0xEDF5FC, 1);
+}
+
 void paint_desktop() {
     for (uint32_t y = 0; y < fb_h; y++) {
         auto* line = line_ptr(y);
@@ -606,6 +683,7 @@ void paint_desktop() {
     else if(active_overlay==console::Overlay::Files)paint_files();
     else if(active_overlay==console::Overlay::Browser) paint_browser();
     else paint_terminal();
+    paint_memory_widget();
     paint_dock();
     paint_status();
 }
@@ -754,7 +832,7 @@ void set_status(const char* left, const char* right) {
     for (; right[i] && i + 1 < sizeof(status_right); i++) status_right[i] = right[i];
     status_right[i] = 0;
     if (active_overlay == Overlay::Login || active_overlay == Overlay::Update || active_overlay == Overlay::Wizard) return;
-    hide_pointer(); paint_status(); draw_pointer();
+    hide_pointer(); paint_status(); paint_memory_widget(); draw_pointer();
 }
 
 void draw_cursor(bool on) {
@@ -951,7 +1029,9 @@ void show_files(const char* path,const FileRow* rows,unsigned count,unsigned sel
  file_count=count>128?128:count;for(unsigned i=0;i<file_count;i++)file_rows[i]=rows[i];file_selected=selected;
  unsigned page=(files_height()-150)/28;if(!page)page=1;file_offset=(selected/page)*page;active_overlay=Overlay::Files;repaint();}
 int pointer_event(int dx,int dy,uint8_t b){
- if(!desktop||!pointer_on)return 0;hide_pointer();mx+=dx;my+=dy;if(mx<0)mx=0;if(my<0)my=0;if(mx>=int(fb_w))mx=fb_w-1;if(my>=int(fb_h))my=fb_h-1;
+ if(!desktop||!pointer_on)return 0;
+ int old_hover = dock_hit(mx,my);
+ hide_pointer();mx+=dx;my+=dy;if(mx<0)mx=0;if(my<0)my=0;if(mx>=int(fb_w))mx=fb_w-1;if(my>=int(fb_h))my=fb_h-1;
  bool click=(b&1)&&!(buttons&1);buttons=b;int key=0;
  if(!(b&1))drag=0;
  if(drag){int w=drag==1?win_w:files_width(),h=drag==1?win_h:files_height();int x=mx-grab_x,y=my-grab_y;
@@ -980,7 +1060,7 @@ int pointer_event(int dx,int dy,uint8_t b){
     else if(mx>=int(fb_w)-HEADER_NETWORK_RIGHT-HEADER_NETWORK_W && mx<int(fb_w)-HEADER_NETWORK_RIGHT) key=29;
     else if(mx>=int(fb_w)-145 && mx<int(fb_w)-110) key=30;
  }
- else if(dock.contains(mx,my)){unsigned cell=(mx-dock.x-8)/((dock.w-16)/4);const int keys[]={31,20,28,30};if(cell<4)key=keys[cell];}
+ else if(dock.contains(mx,my)){int cell=dock_hit(mx,my);const int keys[]={31,20,28,30};if(cell>=0)key=keys[cell];}
  else if((key=exposed_shortcut(mx,my))!=0) { /* launch on uncovered desktop */ }
  else if(active_overlay==Overlay::Files){
  int x=files_x,y=files_y,w=files_width(),h=files_height();
@@ -1006,7 +1086,11 @@ int pointer_event(int dx,int dy,uint8_t b){
     }
  }
 
- }draw_pointer();return key;
+ }
+ if(active_overlay!=Overlay::Login && active_overlay!=Overlay::Update && old_hover!=dock_hit(mx,my))
+     repaint();
+ else draw_pointer();
+ return key;
 }
 
 void write(const char* s) { while (*s) putc(*s++); }

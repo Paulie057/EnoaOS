@@ -57,7 +57,7 @@ int set_theme(const char* name) {
 }
 
 void refresh_watermark() {
-    if (license::watermark()) console::set_watermark("Aktivujte EnoaOS", "Edice Free - prikaz: license");
+    if (license::watermark()) console::set_watermark("Aktivujte EnoaOS", "Edice Free - příkaz: license");
     else console::set_watermark(nullptr, nullptr);
     if (!license::custom_wallpaper() && active != &THEMES[0]) {   // license removed: back to default
         active = &THEMES[0];
