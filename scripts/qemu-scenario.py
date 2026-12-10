@@ -21,6 +21,7 @@ ap.add_argument("--usb-stick", help="raw image (e.g. the ISO) as a bootable USB 
 ap.add_argument("--device", action="append", default=[], help="extra -device (repeatable)")
 ap.add_argument("--qdrive", action="append", default=[], help="extra -drive (repeatable)")
 ap.add_argument("--usb-bare", action="store_true", help="xHCI controller only, devices come from --device")
+ap.add_argument("--secure-boot", action="store_true", help="SMM machine for OVMF_CODE_4M.secboot.fd (pass enrolled vars)")
 ap.add_argument("--vars-persist", help="use this UEFI variable store directly (kept between runs)")
 ap.add_argument("--smp", default=os.environ.get("ENOA_SMP", "1"), help="number of CPUs (default: $ENOA_SMP or 1)")
 ap.add_argument("--mem", default="512"); ap.add_argument("--boot-wait", type=float, default=8)
@@ -36,10 +37,11 @@ if a.vars_persist:
     vars_fd = a.vars_persist
 else:
     subprocess.run(["cp", a.ovmf_vars, vars_fd], check=True)
-cmd = ["qemu-system-x86_64", "-machine", "q35" + (",i8042=off" if a.no_ps2 else ""), "-m", a.mem, "-smp", a.smp, "-no-reboot", "-display", "none",
+cmd = ["qemu-system-x86_64", "-machine", "q35" + (",i8042=off" if a.no_ps2 else "") + (",smm=on" if a.secure_boot else ""), "-m", a.mem, "-smp", a.smp, "-no-reboot", "-display", "none",
        "-drive", "if=pflash,format=raw,readonly=on,file=" + a.ovmf_code,
        "-drive", "if=pflash,format=raw,file=" + vars_fd, "-serial", "file:" + a.out + ".serial.txt",
        "-monitor", "unix:%s,server,nowait" % sock]
+if a.secure_boot: cmd += ["-global", "driver=cfi.pflash01,property=secure,value=on"]
 if a.e1000: cmd += ["-nic", "user,model=e1000"]
 if a.nic == "none": cmd += ["-nic", "none"]
 elif a.nic: cmd += ["-nic", "user,model=" + a.nic]

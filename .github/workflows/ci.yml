@@ -26,7 +26,8 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             clang lld nasm python3-pil fonts-dejavu-core \
-            mtools dosfstools gdisk qemu-system-x86 qemu-utils ovmf xorriso python3-cryptography exfatprogs
+            mtools dosfstools gdisk qemu-system-x86 qemu-utils ovmf xorriso python3-cryptography exfatprogs sbsigntool
+          pip install --break-system-packages virt-firmware   # Secure Boot test: enrolls keys into OVMF variables
 
       - name: Build disk image, ISO and update package
         run: |
@@ -74,6 +75,9 @@ jobs:
 
       - name: A/B updates survive power loss
         run: make test-ab-update
+
+      - name: Verified boot with Secure Boot
+        run: make test-secure-boot
 
       - name: Install from ISO, update, rollback (QEMU, like VirtualBox)
         run: make test-install

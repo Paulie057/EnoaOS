@@ -12,6 +12,8 @@ keys/prod*/
 *.pem
 !keys/dev/private.pem
 !keys/dev/update/private.pem
+!keys/dev/boot/private.pem
+
 *.iso
 *.enu
 *.vdi
