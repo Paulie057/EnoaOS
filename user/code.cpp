@@ -645,7 +645,8 @@ void follow_file(const char* path) {
     bool html = false;
     int n = (int)strlen(path);
     if ((n > 5 && !strcmp(path + n - 5, ".html")) || (n > 4 && !strcmp(path + n - 4, ".htm"))) html = true;
-    if (!html || strncmp(path, root, rl) || path[rl] != '/') return;
+    bool php = n >= 4 && !strcmp(path + n - 4, ".php");
+    if ((!html && !php) || strncmp(path, root, rl) || path[rl] != '/') return;
     const char* rel = path + rl;
     if (!strcmp(rel, "/index.html") || !strcmp(rel, "/index.htm")) rel = "/";
     snprintf(page_url, sizeof page_url, "%s", rel);
@@ -808,7 +809,7 @@ int main() {
     char first[400] = "";
     if (arg2[0]) snprintf(first, sizeof first, "%s", arg2);
     else {
-        static const char* CANDIDATES[] = {"index.html", "index.htm", "main.lua", "README.md", "studio.conf"};
+        static const char* CANDIDATES[] = {"index.html", "index.htm", "index.php", "main.lua", "README.md", "studio.conf"};
         for (const char* c : CANDIDATES) { snprintf(first, sizeof first, "%s/%s", root, c); sys::DirEntry e; if (stat(first, &e) >= 0) break; }
     }
     print("\x1b[2J");

@@ -131,10 +131,14 @@ int serve(int fd, char* req, int* bytes_out) {
         }
         char idx[440];
         snprintf(idx, sizeof idx, "%s/index.html", path);
-        if (!exists(idx, &size)) { snprintf(idx, sizeof idx, "%s/index.htm", path); if (!exists(idx, &size)) { listing(fd, path, url, head); return 200; } }
+        if (!exists(idx, &size)) { snprintf(idx, sizeof idx, "%s/index.htm", path); if (!exists(idx, &size)) { snprintf(idx, sizeof idx, "%s/index.php", path); if (!exists(idx, &size)) { listing(fd, path, url, head); return 200; } } }
         memcpy(path, idx, strlen(idx) + 1);
     } else if (!exists(path, &size)) { respond_status(fd, 404, "Not Found", head); return 404; }
 
+    if (ends_with_ci(path, ".php") || ends_with_ci(path, ".phtml")) {
+        respond_status(fd, 501, "PHP runtime required", head);
+        return 501;
+    }
     int file = open(path);
     if (file < 0) { respond_status(fd, 404, "Not Found", head); return 404; }
     char hdr[560];

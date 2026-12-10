@@ -1,0 +1,52 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: LicenseRef-EnoaSoft-Source-Available -->
+<!-- Copyright (c) 2026 EnoaSoft. All rights reserved. -->
+<html lang="cs"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Enoa Studio</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#101722;color:#dfebec;font:15px "Segoe UI",sans-serif}header,footer,.bar{display:flex;align-items:center;gap:14px;padding:12px 16px;background:#1a2532}header{height:56px;border-bottom:1px solid #354450}header strong{color:#92eace;font-size:19px}main{display:grid;grid-template-columns:minmax(145px,17%) minmax(200px,38%) minmax(240px,1fr);height:calc(100dvh - 94px)}section,nav{min-width:0;display:flex;flex-direction:column;border-right:1px solid #364451}.bar{height:46px;font-weight:600;justify-content:space-between}button,a{color:inherit;font:inherit}button{background:#263746;color:#e3eeee;border:0;border-radius:4px;padding:5px 9px;cursor:pointer}button:focus-visible,a:focus-visible{outline:2px solid #92eace}nav div{overflow:auto}nav button{display:block;width:100%;text-align:left;background:transparent;overflow-wrap:anywhere;padding:8px 14px}nav button[aria-current=true]{background:#24424a;color:#a6f6e1}textarea{flex:1;background:#101722;color:#dcebef;resize:none;border:none;padding:17px;font:14px/1.6 Consolas,monospace;tab-size:4}iframe{width:100%;flex:1;border:0;background:white}footer{height:38px;font-size:13px;color:#bed3d9}#file{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}a{font-size:13px}@media(max-width:720px){main{grid-template-columns:125px 1fr;height:auto}section{min-height:44vh}section:last-child{grid-column:1/-1}}
+</style>
+<header><strong>Enoa Studio</strong><span id="project"></span></header>
+<main><nav><span class="bar">Soubory</span><div id="tree"></div></nav>
+<section><div class="bar"><span id="file">Editor</span><label style="white-space:nowrap;font-size:12px"><input type="checkbox" id="auto"> Automaticky ukládat</label><button id="save" disabled>Uložit</button></div><textarea id="code" aria-label="Zdrojový kód" spellcheck="false" disabled></textarea></section>
+<section><div class="bar">Živý náhled <a id="open" target="_blank" rel="noreferrer">Otevřít zvlášť ↗</a></div><iframe title="Stránka projektu" id="view"></iframe></section></main>
+<footer role="status" id="status"></footer>
+<script>
+const $=id=>document.getElementById(id);
+const token=location.hash.slice(1);
+let timer;
+let origin, current='', revision='', saved='', page='/', busy=false;
+async function api(url,options={}){
+  const res=await fetch(url,{...options,headers:{'X-Studio-Key':token,...options.headers}});
+  if(!res.ok)throw Error(res.status===409?'Soubor se změnil na disku. Zkopíruj své úpravy a otevři ho znovu.':'Požadavek selhal ('+res.status+').');
+  return res.json();
+}
+function refresh(){const url=origin+page;$('view').src=url;$('open').href=url}
+async function select(name){
+  if(busy||($('code').value!==saved&&!confirm('Zahodit neuložené změny?')))return;
+  busy=true;$('code').disabled=true;
+  try{
+    const f=await api('/file?name='+encodeURIComponent(name));
+    current=name;revision=f.revision;saved=f.text;$('code').value=saved;$('file').textContent=name;
+    for(const b of $('tree').children)b.setAttribute('aria-current',String(b.textContent===name));
+    if(/\.(html?|php)$/i.test(name)){page='/'+name.split('/').map(encodeURIComponent).join('/');refresh()}
+    $('status').textContent='Uloženo';$('save').disabled=false;
+  }catch(e){$('status').textContent=e.message}finally{busy=false;$('code').disabled=!current}
+}
+function schedule(){clearTimeout(timer);if($('auto').checked&&$('code').value!==saved)timer=setTimeout(save,650)}
+$('auto').onchange=schedule;
+async function save(){
+  if(!current||busy)return;
+  busy=true;const source=$('code').value;
+  try{
+    const f=await api('/file?name='+encodeURIComponent(current),{method:'POST',headers:{'If-Match':revision},body:source});
+    revision=f.revision;saved=source;refresh();$('status').textContent=$('code').value===saved?'Uloženo · náhled obnoven':'Neuložené změny';
+  }catch(e){$('auto').checked=false;$('status').textContent=e.message}finally{busy=false;schedule()}
+}
+$('save').onclick=save;$('code').oninput=()=>{$('status').textContent='Neuložené změny';schedule()};
+document.onkeydown=e=>{if((e.ctrlKey||e.metaKey)&&e.key==='s'){e.preventDefault();save()}};
+window.onbeforeunload=e=>{if($('code').value!==saved){e.preventDefault();e.returnValue=''}};
+(async()=>{const p=await api('/project');origin=p.preview;$('project').textContent=p.name;
+ for(const name of p.files){const b=document.createElement('button');b.textContent=name;b.onclick=()=>select(name);$('tree').append(b)}
+ refresh();const first=['index.php','index.html','index.htm'].find(n=>p.files.includes(n))||p.files[0];if(first)await select(first)
+})().catch(e=>{$('status').textContent=e.message});
+</script></html>
