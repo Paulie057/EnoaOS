@@ -39,10 +39,11 @@ with tempfile.TemporaryDirectory() as d:
         subprocess.run(["mcopy", "-o", "-i", f"{img}@@1M", str(w / "f"), "::" + target], check=True)
     def get(img, path):
         return subprocess.run(["mtype", "-i", f"{img}@@1M", "::" + path], capture_output=True, check=True).stdout
-    def boot(img, secure=True):
+    def boot(img, secure=True, persist=None):
         args = [sys.executable, "scripts/qemu-scenario.py", str(w / "g"), "--disk", str(img), "--nic", "none",
                 "--boot-wait", "10", "--end-wait", "1"]
         args += ["--secure-boot", "--ovmf-code", SB_CODE, "--ovmf-vars", str(sb_vars)] if secure else ["--ovmf-code", CODE]
+        if persist: args += ["--vars-persist", str(persist)]
         subprocess.run(args, check=True, timeout=120, capture_output=True)
         return (w / "g.serial.txt").read_text(errors="replace").replace("\r", "")
     started = lambda log: "[EnoaOS] prevzato od zavadece" in log
@@ -82,6 +83,24 @@ with tempfile.TemporaryDirectory() as d:
     check("loader signed with a foreign key refused by the firmware", "[EnoaBoot 1/8]" not in log and not started(log), log)
     log = boot(image("unsigned", lambda img: put(img, Path(UNSIGNED).read_bytes(), "/EFI/BOOT/BOOTX64.EFI")))
     check("unsigned loader refused by the firmware", "[EnoaBoot 1/8]" not in log and not started(log), log)
+
+    # anti-rollback: the firmware variable keeps the highest security version that started
+    def resign(svn):
+        def edit(img):
+            (w / "k.elf").write_bytes(get(img, "/EnoaOS/kernel.elf"))
+            subprocess.run([sys.executable, "tools/enoa-boot-sign.py", "sign", "--key", "keys/dev/boot/private.pem",
+                            "--kind", "kernel", "--svn", str(svn), str(w / "k.elf")], check=True)
+            put(img, (w / "k.elf.sig").read_bytes(), "/EnoaOS/kernel.elf.sig")
+        return edit
+    nv = w / "vars-persist.fd"
+    roll = image("rollback")
+    resign(1)(roll); log = boot(roll, persist=nv)
+    check("security version 1 starts and becomes the minimum", "bezpecnostni verze 1)" in log and "nejnizsi bezpecnostni verze je ted 1" in log and started(log), log)
+    resign(2)(roll); log = boot(roll, persist=nv)
+    check("a kernel with security version 2 raises the minimum", "nejnizsi bezpecnostni verze je ted 2" in log and started(log), log)
+    resign(1)(roll); log = boot(roll, persist=nv)
+    check("an older, correctly signed kernel (version 1) is refused afterwards",
+          "starsi bezpecnostni verze" in log and not started(log), log)
 
     log = boot(image("kmod-nosb", flip_code_byte), secure=False)
     check("Secure Boot off: changed kernel starts with a warning", "Secure Boot: vypnut" in log and "VAROVANI: kernel" in log and started(log), log)

@@ -7,6 +7,11 @@ All notable changes to EnoaOS are documented here. The format follows
 ## [Unreleased]
 
 ### Security
+- Anti-rollback for kernels: boot signatures (format v2) carry the security
+  version from `SECURITY_VERSION`; with Secure Boot, EnoaBoot keeps the
+  highest confirmed version in a boot-services-only UEFI variable and
+  refuses older, correctly signed kernels. Trial starts of updates never
+  raise it.
 - Verified boot with EnoaSoft's own keys: `BOOTX64.EFI` is signed for UEFI
   Secure Boot (`sbsign`, db key), EnoaBoot checks Ed25519 signatures of the
   kernel and the RAM disk with a boot key compiled into it and refuses them
