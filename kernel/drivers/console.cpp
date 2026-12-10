@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-EnoaSoft-Source-Available
 // Copyright (c) 2026 EnoaSoft. All rights reserved.
 #include "console.h"
+#include "../../common/syscalls.h"
 #include "../lib/string.h"
 #include "../lib/print.h"
 #include "../../common/utf8.h"
@@ -950,7 +951,7 @@ void show_files(const char* path,const FileRow* rows,unsigned count,unsigned sel
  copy(file_path,path,sizeof(file_path));copy(file_preview,preview,sizeof(file_preview));copy(file_message,message,sizeof(file_message));
  file_count=count>128?128:count;for(unsigned i=0;i<file_count;i++)file_rows[i]=rows[i];file_selected=selected;
  unsigned page=(files_height()-150)/28;if(!page)page=1;file_offset=(selected/page)*page;active_overlay=Overlay::Files;repaint();}
-int pointer_event(int dx,int dy,uint8_t b){
+int pointer_event(int dx,int dy,uint8_t b,bool report_cells){
  if(!desktop||!pointer_on)return 0;hide_pointer();mx+=dx;my+=dy;if(mx<0)mx=0;if(my<0)my=0;if(mx>=int(fb_w))mx=fb_w-1;if(my>=int(fb_h))my=fb_h-1;
  bool click=(b&1)&&!(buttons&1);buttons=b;int key=0;
  if(!(b&1))drag=0;
@@ -997,6 +998,11 @@ int pointer_event(int dx,int dy,uint8_t b){
  else if(active_overlay==Overlay::Settings){unsigned x=(fb_w-(fb_w>=800?640:fb_w-32))/2,y=fb_h>=320?44:36;if(mx>=int(x)&&mx<int(fb_w-x)){if(my>=int(y+72)&&my<int(y+100)){selection=0;key='\n';}if(my>=int(y+136)&&my<int(y+164)){selection=1;key='\n';}}}
  else if(active_overlay==Overlay::None&&visible&&my>=int(win_y)&&my<int(win_y+32)&&mx>=int(win_x)&&mx<int(win_x+win_w)){
  if(mx>int(win_x+win_w)-80)show_terminal(false);else{drag=1;grab_x=mx-win_x;grab_y=my-win_y;}}
+ else if(active_overlay==Overlay::None && visible && report_cells &&
+         mx>=int(view_x) && my>=int(view_y+CH)) {
+    unsigned col=(mx-view_x)/CW, row=(my-view_y-CH)/CH;
+    if(col<ncols && row+1<nrows) key=sys::POINTER_CELL | (row<<8) | col;
+ }
  else if(active_overlay==Overlay::Browser) {
     auto w=browser_box();
     if(w.contains(mx,my)) {

@@ -53,7 +53,7 @@ namespace console {
 struct FileRow { char name[128];bool dir; };
 void show_files(const char* path,const FileRow* rows,unsigned count,unsigned selected,const char* preview,const char* message,const char* input=nullptr);
 unsigned picked_file();
-int pointer_event(int dx,int dy,uint8_t buttons);
+int pointer_event(int dx,int dy,uint8_t buttons, bool report_cells = false);
 void pointer_enable();
 void set_input_layout(bool cz);
 bool browser_can_scroll();

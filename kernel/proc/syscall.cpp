@@ -289,7 +289,7 @@ static void dispatch_locked(SyscallFrame* f) {
     case sys::WRITE:     r = sys_write(me, f->rdi, f->rsi, f->rdx); break;
     case sys::READ_CHAR:
         if ((f->rdi & 1) && !keyboard::has_key()) { r = sys::E_AGAIN; break; }
-        r = keyboard::getchar_interruptible(&me->kill_requested); break;
+        r = keyboard::getchar_interruptible(&me->kill_requested, f->rdi == sys::READ_POINTER); break;
     case sys::BRK: r = (int64_t)process::brk(me, f->rdi); break;
     case sys::TTY_SIZE: r = (int64_t)((uint64_t)console::cols() << 16 | (console::rows() > 1 ? console::rows() - 1 : 1)); break;
     case sys::SLEEP_MS:  sched::sleep_ms(f->rdi > 3600000 ? 3600000 : f->rdi); r = 0; break;

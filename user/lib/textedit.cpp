@@ -47,8 +47,8 @@ static int byte_at_col(const Str& l, int want) {
     return i;
 }
 
-int read_key() {
-    int c = read_char();
+int read_key(bool report_cells) {
+    int c = (int)syscall1(sys::READ_CHAR, report_cells ? sys::READ_POINTER : 0);
     if (c < 0) return -1;
     if (c != 27) return c;
     int n = read_char_nowait();

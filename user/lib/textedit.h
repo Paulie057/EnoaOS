@@ -25,7 +25,7 @@ struct Str {
 
 // Terminal keys as returned by read_key(); bytes below 256 are plain input.
 enum Key { K_UP = 1000, K_DOWN, K_LEFT, K_RIGHT, K_HOME, K_END, K_PGUP, K_PGDN, K_DEL, K_INS, K_ESC };
-int  read_key();                 // -1 when the program is being killed
+int  read_key(bool report_cells = false);                 // -1 when the program is being killed
 int  utf8_width(const char* s, int n);           // characters (= terminal columns)
 void pad_to(Str& out, int shown, int width);     // append spaces up to width
 uint32_t fnv(const char* s, int n, uint32_t h = 2166136261u);
