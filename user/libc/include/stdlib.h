@@ -23,6 +23,8 @@ _Noreturn void _Exit(int code);
 _Noreturn void abort(void);
 int   atexit(void (*fn)(void));
 char* getenv(const char* name);
+char* realpath(const char* path, char* resolved);   /* normalizes . and .. against the working folder */
+int   setenv(const char* name, const char* value, int overwrite);
 int   system(const char* command);
 int   abs(int v); long labs(long v); long long llabs(long long v);
 div_t div(int a, int b); ldiv_t ldiv(long a, long b); lldiv_t lldiv(long long a, long long b);

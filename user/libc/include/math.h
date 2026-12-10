@@ -25,6 +25,7 @@ extern "C" {
 double fabs(double x); double floor(double x); double ceil(double x); double trunc(double x); double round(double x);
 double fmod(double x, double y); double modf(double x, double* ip); double frexp(double x, int* e); double ldexp(double x, int e);
 double scalbn(double x, int e);
+long double ldexpl(long double x, int e); long double frexpl(long double x, int* e);
 double sqrt(double x); double cbrt(double x); double hypot(double x, double y);
 double exp(double x); double exp2(double x); double expm1(double x); double log(double x); double log2(double x); double log10(double x); double log1p(double x);
 double pow(double x, double y);

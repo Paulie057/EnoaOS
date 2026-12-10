@@ -25,6 +25,8 @@ extern "C" {
 extern FILE* stdin; extern FILE* stdout; extern FILE* stderr;
 FILE*  fopen(const char* path, const char* mode);
 FILE*  freopen(const char* path, const char* mode, FILE* f);
+FILE*  fdopen(int fd, const char* mode);
+int    fileno(FILE* f);
 int    fclose(FILE* f);
 int    fflush(FILE* f);
 size_t fread(void* p, size_t size, size_t n, FILE* f);

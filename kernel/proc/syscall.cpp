@@ -323,6 +323,25 @@ static void dispatch_locked(SyscallFrame* f) {
     case sys::NET_INFO:    r = sys_net_info(f->rdi); break;
     case sys::NET_RESOLVE: r = sys_net_resolve(f->rdi, f->rsi); break;
     case sys::NET_PING:    r = sys_net_ping(f->rdi, f->rsi, f->rdx); break;
+    case sys::GETCWD: {
+        size_t n = strlen(me->cwd);
+        if (f->rsi < n + 1) { r = sys::E_INVAL; break; }
+        if (!user_ok(f->rdi, n + 1, true)) { r = sys::E_FAULT; break; }
+        memcpy((void*)f->rdi, me->cwd, n + 1);
+        r = (int64_t)n;
+        break;
+    }
+    case sys::CHDIR: {
+        char raw[vfs::PATH_MAX], path[vfs::PATH_MAX];
+        if (!copy_str(f->rdi, raw, sizeof(raw)) || !vfs::normalize(me->cwd, raw, path, sizeof(path))) { r = sys::E_INVAL; break; }
+        vfs::Inode node;
+        if (!vfs::lookup(path, node)) { r = sys::E_NOENT; break; }
+        if (!node.dir) { r = sys::E_INVAL; break; }
+        if (strlen(path) >= sizeof(me->cwd)) { r = sys::E_INVAL; break; }
+        memcpy(me->cwd, path, strlen(path) + 1);
+        r = 0;
+        break;
+    }
     case sys::PROJECT_DOMAIN: {                    // the only way programs change /etc/studio.domains
         char name[128];
         if (!copy_str(f->rdi, name, sizeof(name))) { r = sys::E_FAULT; break; }

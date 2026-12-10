@@ -4,7 +4,10 @@
 #ifndef _ENOA_TIME_H
 #define _ENOA_TIME_H
 #include <stddef.h>
+#ifndef _ENOA_TIME_T
+#define _ENOA_TIME_T
 typedef long time_t;
+#endif
 typedef long clock_t;
 #define CLOCKS_PER_SEC 1000000L
 struct tm { int tm_sec, tm_min, tm_hour, tm_mday, tm_mon, tm_year, tm_wday, tm_yday, tm_isdst; };

@@ -47,6 +47,8 @@ invalid pointer returns `E_FAULT` instead of crashing the kernel.
 | 24 | `TTY_SIZE` | – | `columns << 16 \| rows` of the terminal |
 | 25 | `BRK` | `uint64 new_end` (0 = query) | end of the heap after the call; unchanged if refused |
 | 29 | `PROJECT_DOMAIN` | `const char* name, flags` (0 add, 1 remove) | 0; `E_INVAL` bad name, `E_ACCES` reserved name, `E_NOSPC` 64 domains listed |
+| 30 | `GETCWD` | `char* buf, size` | length of the working folder; `E_INVAL` buffer too small |
+| 31 | `CHDIR` | `const char* path` | 0; `E_NOENT` missing, `E_INVAL` not a folder or too long |
 | 26 | `SEEK` | `fd, int64 offset, whence` | new position; `SEEK_SET 0`, `SEEK_CUR 1`, `SEEK_END 2`, only within the file |
 
 Open flags: `O_READ 1`, `O_WRITE 2`, `O_CREATE 4`, `O_TRUNC 8`, `O_APPEND 16`.
@@ -164,5 +166,29 @@ stdin with line editing and history), `stdlib.h`, `string.h`, `ctype.h`,
 `math.h` (x87 extended precision), `setjmp.h`, `time.h` (UTC), `errno.h`,
 `locale.h` ("C") and `signal.h` (accepted, never delivered). C sources are
 compiled with `$(USER_CFLAGS)` and `-Dmain=__enoa_c_main`, then linked with
-`$(LIBC_OBJ) $(USER_LIB_OBJ)`; `main(argc, argv)` gets the arguments split at
-spaces (double quotes group them). Lua 5.4 (`/bin/lua`) is built this way.
+`$(LIBC_OBJ) $(BUILD)/user/libc/cstart.o $(USER_LIB_OBJ)`; `main(argc, argv)`
+gets the arguments split at spaces (double quotes group them). Lua 5.4
+(`/bin/lua`) and TinyCC (`/bin/tcc`) are built this way.
+
+A small POSIX layer covers what ported tools expect: `fcntl.h` (`open`),
+`unistd.h` (`read`, `write`, `close`, `lseek`, `unlink`, `access`,
+`getcwd`, `chdir`, `isatty`, `sleep`), `sys/stat.h`, `sys/time.h`,
+`inttypes.h`, `realpath`, `setenv`/`environ`, `fdopen`/`fileno`. `execv`
+runs the program, waits and exits with its code (there is no process
+replacement yet); `mmap` returns `ENOSYS`.
+
+### Compiling C on EnoaOS
+
+`tcc` (TinyCC 0.9.28, LGPL-2.1) compiles C on the system itself into static
+EnoaOS programs. Its headers, `crt1.o`, `libc.a` (this C library) and
+`libtcc1.a` are installed in `/lib/tcc`:
+
+```text
+> tcc -o hello hello.c util.c       # compile and link
+> ./hello svet                      # run by path
+> tcc -c util.c                     # object file only
+```
+
+In Enoa Studio, Ctrl+R on a `.c` file compiles it next to the source and runs
+it. Not supported yet: `tcc -run` (needs executable memory from `mmap`),
+shared libraries, `-g` debugging. `make test-tcc` checks it in QEMU.

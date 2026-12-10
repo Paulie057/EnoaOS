@@ -1369,6 +1369,15 @@ void session() {
                 found = true;
             }
         }
+        if (!found && !plain) {       // ./program, /path/program: run a file by path
+            char path[64]; vfs::Inode node;
+            if (vfs::normalize(cwd, line, path, sizeof(path)) && vfs::lookup(path, node) && !node.dir) {
+                char cmd[LINE_MAX];
+                ksnprintf(cmd, sizeof(cmd), "%s %s", line, arg);
+                run_program(cmd, false);
+                found = true;
+            }
+        }
         if (!found) err("  neznamy prikaz: %s\n", line);
         if (logout_requested) return;
     }

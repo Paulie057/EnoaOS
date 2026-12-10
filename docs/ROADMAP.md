@@ -47,6 +47,8 @@ dependencies and acceptance criteria; these applications are not yet supported.
 
 ### 0.9 Online services and POSIX-like userspace
 - Started in 0.8.0: C library with stdio, stdlib, string, math, setjmp, time.
+- Done: TinyCC on EnoaOS (`tcc`, static programs, Ctrl+R in Enoa Studio),
+  POSIX layer in libc (`open`/`read`/`lseek`, `getcwd`/`chdir`, `stat`).
 - `fork`/`exec`/`wait`, pipes, signals, environment variables, a PTY layer;
   a C compiler (TinyCC first, then clang) running on EnoaOS.
 

@@ -6,6 +6,16 @@ All notable changes to EnoaOS are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+- C compiler on EnoaOS: TinyCC 0.9.28 as `/bin/tcc` builds static EnoaOS
+  programs from C, with headers, `crt1.o`, `libc.a` and `libtcc1.a` in
+  `/lib/tcc`. Enoa Studio's Ctrl+R compiles and runs `.c` files.
+  `make test-tcc`.
+- libc POSIX layer: `open`/`read`/`write`/`lseek`/`close`, `getcwd`/`chdir`
+  (new system calls 30 and 31), `stat`/`fstat`, `access`, `gettimeofday`,
+  `realpath`, `setenv`/`environ`, `fdopen`/`fileno`, `inttypes.h`.
+- The shell runs programs by path (`./hello`, `/src/tool`).
+
 ### Security
 - Anti-rollback for kernels: boot signatures (format v2) carry the security
   version from `SECURITY_VERSION`; with Secure Boot, EnoaBoot keeps the
