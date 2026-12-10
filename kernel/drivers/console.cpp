@@ -391,6 +391,7 @@ void paint_start() {
  auto b=launcher_box();unsigned x=b.x,y=b.y,w=b.w;bool large=b.h>200;
  shadow(x,y,w,b.h);round_rect(x,y,w,b.h,18,0x31435E);round_rect(x+1,y+1,w-2,b.h-2,17,0x121E32);
  scaled_text(x+24,y+16,"EnoaOS",0xF1F6FF,large?2:1);
+ menu_item(x+w-112,y+12,96,"Jarvis",6);
  if(large)text(x+24,y+52,"Aplikace",0x91A7C6,0x121E32);
  unsigned cy=y+(large?84:48),cw=(w-56)/4,ch=large?92:66;
  unsigned indices[]={0,4,5,1},icons[]={0,1,4,2};const char* labels[]={"Terminal","Soubory","Web","Nastaveni"};
@@ -723,7 +724,7 @@ void show_settings(const char* layout, const char* wallpaper, const char* editio
 
 void select_item(unsigned index) {
     if (active_overlay == Overlay::None) return;
-    selection = index % (active_overlay == Overlay::Start ? 6 : 2);
+    selection = index % (active_overlay == Overlay::Start ? 7 : 2);
     repaint();
 }
 
@@ -991,7 +992,8 @@ int pointer_event(int dx,int dy,uint8_t b){
  else if(my>=y+108&&my<y+h-42&&!file_preview[0]&&!file_editing){unsigned row=(my-y-108)/28+file_offset;if(row<file_count){if(row==file_selected)key='\n';else{file_selected=row;key=25;}}}
  }
  }else if(active_overlay==Overlay::Start){auto b=launcher_box();int cy=b.y+(b.h>200?84:48),cw=(b.w-56)/4,ch=b.h>200?92:66;
- if(b.contains(mx,my)){if(my>=cy&&my<cy+ch){for(unsigned i=0;i<4;i++)if(mx>=b.x+16+int(i)*(cw+8)&&mx<b.x+16+int(i)*(cw+8)+cw){unsigned order[]={0,4,5,1};selection=order[i];key='\n';}}
+ if(b.contains(mx,my)){if(mx>=b.x+b.w-112&&mx<b.x+b.w-16&&my>=b.y+12&&my<b.y+40){selection=6;key='\n';}
+ else if(my>=cy&&my<cy+ch){for(unsigned i=0;i<4;i++)if(mx>=b.x+16+int(i)*(cw+8)&&mx<b.x+16+int(i)*(cw+8)+cw){unsigned order[]={0,4,5,1};selection=order[i];key='\n';}}
  else if(my>=b.y+b.h-44&&my<b.y+b.h-16){selection=mx<b.x+b.w/2?2:3;key='\n';}}
  else {active_overlay=launcher_return;repaint();}}
  else if(active_overlay==Overlay::Settings){unsigned x=(fb_w-(fb_w>=800?640:fb_w-32))/2,y=fb_h>=320?44:36;if(mx>=int(x)&&mx<int(fb_w-x)){if(my>=int(y+72)&&my<int(y+100)){selection=0;key='\n';}if(my>=int(y+136)&&my<int(y+164)){selection=1;key='\n';}}}

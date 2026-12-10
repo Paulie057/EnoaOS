@@ -43,6 +43,7 @@ static void check_mode(uint32_t w, uint32_t h, uint32_t format) {
         const auto start = pixels;
         console::draw_cursor(true);
         assert(pixels == start); // terminal cursor cannot paint over the launcher
+        console::select_item(6); assert(console::selected_item() == 6); // Jarvis in Start
         console::select_item(3); assert(console::selected_item() == 3);
         assert(pixels != start); // moving selection changes the rendered menu
         console::toggle_start(); assert(pixels == visible);
