@@ -7,6 +7,9 @@
 #include <stdint.h>
 
 namespace sys {
+// READ_CHAR may opt in to left clicks in the terminal text area.
+constexpr unsigned READ_POINTER = 2;
+constexpr int POINTER_CELL = 1 << 20;  // low byte: column, next byte: row, both zero-based
 enum : long {
     EXIT       = 0,   // (int code)
     WRITE      = 1,   // (fd, const void* buf, size_t len); fd 1/2 = console

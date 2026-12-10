@@ -22,7 +22,7 @@ invalid pointer returns `E_FAULT` instead of crashing the kernel.
 |---|---|---|---|
 | 0 | `EXIT` | `int code` | does not return |
 | 1 | `WRITE` | `fd, const void* buf, size_t len` | bytes written; fd 1 and 2 are the console |
-| 2 | `READ_CHAR` | `flags` (1 = do not block) | next byte of keyboard input (UTF-8; arrows and editing keys as VT100 sequences), `E_AGAIN` if none and not blocking, `-1` if the process is being killed |
+| 2 | `READ_CHAR` | `flags` (0 = wait, 1 = poll, 2 = wait for a key or terminal cell click) | for a cell click, `sys::POINTER_CELL | (row << 8) | column` (zero-based), otherwise next byte of keyboard input (UTF-8; arrows and editing keys as VT100 sequences), `E_AGAIN` if none and not blocking, `-1` if the process is being killed |
 | 3 | `SLEEP_MS` | `uint64 ms` | 0 |
 | 4 | `YIELD` | – | 0 |
 | 5 | `GETPID` | – | process id |

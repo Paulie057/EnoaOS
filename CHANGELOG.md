@@ -7,6 +7,9 @@ All notable changes to EnoaOS are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- Studio has eight document tabs with independent drafts, undo and cursor positions. Click a tab or
+  use Ctrl+Y to cycle and Ctrl+X to close. Click Soubory or press Ctrl+E to browse files.
+  READ_CHAR mode 2 lets a terminal program receive a clicked text cell.
 - The desktop Studio icon opens an existing project or creates a themed project and launches the editor with its preview.
 - Studio previews unsaved HTML in the editor pane. In an empty HTML file, type `!` or `<!html` and press Tab to create the document skeleton.
 - Local project preview (from the `studio/local-preview` branch): loopback

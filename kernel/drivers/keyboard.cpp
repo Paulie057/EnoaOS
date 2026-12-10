@@ -81,10 +81,10 @@ bool has_key() { return head != tail; }
 
 void inject_scancode(uint8_t byte) { IrqGuard g; deliver(byte); }
 
-int getchar_interruptible(volatile bool* abort) {
+int getchar_interruptible(volatile bool* abort, bool report_cells) {
     for(;;){
         mouse::Event e;
-        while(mouse::poll(e)){IrqGuard g;int c=console::pointer_event(e.dx,e.dy,e.buttons);if(c)return c;}
+        while(mouse::poll(e)){IrqGuard g;int c=console::pointer_event(e.dx,e.dy,e.buttons,report_cells);if(c)return c;}
         IrqGuard g;
         if(head!=tail){char c=buffer[tail];tail=(tail+1)%BUF;return (uint8_t)c;}
         if(abort&&*abort)return -1;

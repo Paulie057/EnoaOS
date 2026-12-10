@@ -473,12 +473,16 @@ void render_html(const char* html, int len, int width) {
     free(title.s); free(text.s); free(R.line.s);
 }
 
-TextEditor ed;
+constexpr int MAX_TABS = 8, FILES_COLS = 12, TAB_COLS = 18;
+TextEditor tabs[MAX_TABS];
+int active_tab, first_tab;
+TextEditor& editor() { return tabs[active_tab]; }
+bool prompt(const char* label, char* buf, int max);
 int preview_width = 40;
 void refresh_preview() {
-    if (ed.dirty && ed.html_file()) {
+    if (editor().dirty && editor().html_file()) {
         Str draft;
-        ed.document(draft);
+        editor().document(draft);
         render_html(draft.c_str(), draft.len, preview_width);
         free(draft.s);
         if (preview_top >= nplines) preview_top = 0;
@@ -511,7 +515,7 @@ void refresh_preview() {
 
 // ================================================================== screen
 enum Focus { F_TREE, F_EDITOR, F_PREVIEW } focus = F_EDITOR;
-bool show_tree = true, show_preview = true;
+bool show_tree = false, show_preview = true;
 int cols = 80, rows = 25;
 uint32_t* row_hash; int hash_rows;
 char message[200];
@@ -523,12 +527,12 @@ void compute_layout() {
     tty_size(&cols, &rows);
     if (cols < 40) cols = 40;
     if (rows < 8) rows = 8;
-    body_rows = rows - 3;
+    body_rows = rows - 4;
     tree_w = show_tree ? (cols >= 120 ? 26 : 20) : 0;
-    pv_w = show_preview ? (cols - tree_w) * 2 / 5 : 0;
+    pv_w = show_preview ? (cols - tree_w) / 2 : 0;
     if (pv_w && pv_w < 24) pv_w = 24;
     ed_w = cols - tree_w - pv_w - (show_tree ? 1 : 0) - (show_preview ? 1 : 0);
-    if (ed_w < 20) { show_preview = false; pv_w = 0; ed_w = cols - tree_w - (show_tree ? 1 : 0); }
+    if (ed_w < 20) { pv_w = 0; ed_w = cols - tree_w - (show_tree ? 1 : 0); }
     if (pv_w && pv_w != preview_width) { preview_width = pv_w; refresh_preview(); }
     if (hash_rows != rows) { row_hash = (uint32_t*)realloc(row_hash, sizeof(uint32_t) * rows); hash_rows = rows; invalidate(); }
 }
@@ -538,7 +542,7 @@ void tree_row(int r, Str& out) {
     if (idx >= nnodes) { pad_to(out, 0, tree_w); return; }
     const Node& nd = nodes[idx];
     bool sel = idx == tree_sel;
-    bool open_file = !nd.dir && !strcmp(nd.path, ed.path);
+    bool open_file = !nd.dir && !strcmp(nd.path, editor().path);
     out.append(sel && focus == F_TREE ? "\x1b[7m" : sel ? "\x1b[100m" : "");
     int shown = 0;
     for (int i = 0; i < nd.depth && shown < tree_w; i++) { out.append(" ", 1); shown++; }
@@ -579,7 +583,7 @@ void bar(Str& out, const char* left_text, const char* right_text, const char* sg
 
 void draw() {
     compute_layout();
-    ed.layout(ed_w, body_rows);
+    editor().layout(ed_w, body_rows);
     if (tree_sel < tree_top) tree_top = tree_sel;
     if (tree_sel >= tree_top + body_rows) tree_top = tree_sel - body_rows + 1;
     Str frame, row;
@@ -596,17 +600,47 @@ void draw() {
     snprintf(l, sizeof l, " Enoa Studio  \xe2\x80\xa2  %s", root[0] ? root : "/");
     snprintf(rt, sizeof rt, "http://%s:%d%s  (%s) ", domain, port, page_url, server_note);
     row.clear(); bar(row, l, rt, "\x1b[1;97;44m"); emit(0);
+    row.clear();
+    row.append(show_tree ? "\x1b[30;106m" : "\x1b[97;100m");
+    row.append(" Soubory ^E ");
+    int slots = (cols - FILES_COLS) / TAB_COLS;
+    if (active_tab < first_tab) first_tab = active_tab;
+    if (active_tab >= first_tab + slots) first_tab = active_tab - slots + 1;
+    int used = FILES_COLS;
+    for (int i = first_tab; i < MAX_TABS && used + TAB_COLS <= cols; ++i) {
+        if (!tabs[i].path[0]) {
+            row.append("\x1b[0m");
+            pad_to(row, 0, TAB_COLS);
+            used += TAB_COLS;
+            continue;
+        }
+        row.append(i == active_tab ? "\x1b[1;97;44m" : "\x1b[0;37;100m");
+        const char* name = base_name(tabs[i].path);
+        row.append(tabs[i].dirty ? "*" : " ");
+        int width = 1;
+        while (*name && width < TAB_COLS-1) {
+            const char* start = name++;
+            while (((uint8_t)*name & 0xC0) == 0x80) ++name;
+            row.append(start, (int)(name-start));
+            ++width;
+        }
+        pad_to(row, width, TAB_COLS);
+        used += TAB_COLS;
+    }
+    row.append("\x1b[0m");
+    pad_to(row, used, cols);
+    emit(1);
     // body
     const char* sep = "\x1b[90m\xe2\x94\x82\x1b[0m";
     for (int r = 0; r < body_rows; r++) {
         row.clear();
         if (show_tree) { tree_row(r, row); row.append(sep); }
-        ed.render_row(r, focus == F_EDITOR, row);
-        if (show_preview) {
+        editor().render_row(r, focus == F_EDITOR, row);
+        if (pv_w) {
             row.append(sep);
             if (r == 0) {                                      // preview header line
                 char h[200];
-                snprintf(h, sizeof h, "%s %s", focus == F_PREVIEW ? "\xe2\x96\xb6" : "\xe2\x97\x8f", ed.dirty && ed.html_file() ? "Rozepsany nahled" : page_title[0] ? page_title : page_url);
+                snprintf(h, sizeof h, "%s %s", focus == F_PREVIEW ? "\xe2\x96\xb6" : "\xe2\x97\x8f", editor().dirty && editor().html_file() ? "Rozepsany nahled" : page_title[0] ? page_title : page_url);
                 Str t; t.append(page_status == 200 ? "\x1b[1;30;102m" : "\x1b[1;30;103m");
                 int n = (int)strlen(h), i = 0, shown = 0;
                 while (i < n && shown < pv_w) { int j = i + 1; while (j < n && ((uint8_t)h[j] & 0xC0) == 0x80) j++; t.append(h + i, j - i); shown++; i = j; }
@@ -614,14 +648,14 @@ void draw() {
                 row.append(t.c_str(), t.len); free(t.s);
             } else preview_row(r - 1, row);
         }
-        emit(1 + r);
+        emit(2 + r);
     }
     // status bar
-    const char* base = ed.path[0] ? base_name(ed.path) : "(zadny soubor)";
-    snprintf(l, sizeof l, " %s%s  %d:%d  %s", base, ed.dirty ? " \xe2\x97\x8f" : "", ed.line() + 1, ed.column() + 1, ed.language());
-    snprintf(rt, sizeof rt, "^E soubory ^P nahled ^R spustit ^N novy ^S ulozit ^Q konec ");
+    const char* base = editor().path[0] ? base_name(editor().path) : "(zadny soubor)";
+    snprintf(l, sizeof l, " %s%s  %d:%d  %s", base, editor().dirty ? " \xe2\x97\x8f" : "", editor().line() + 1, editor().column() + 1, editor().language());
+    snprintf(rt, sizeof rt, "^Y karta ^X zavrit ^P nahled ^R spustit ^N novy ^S ulozit ^Q konec ");
     row.clear(); bar(row, l, rt, "\x1b[30;47m"); emit(rows - 2);
-    row.clear(); row.append("\x1b[K"); row.append(message[0] ? message : ed.message); emit(rows - 1);
+    row.clear(); row.append("\x1b[K"); row.append(message[0] ? message : editor().message); emit(rows - 1);
     write_all(1, frame.c_str(), frame.len);
     free(frame.s); free(row.s);
 }
@@ -654,11 +688,18 @@ void follow_file(const char* path) {
 }
 
 bool open_file(const char* path) {
-    if (ed.dirty && strcmp(path, ed.path)) {
-        snprintf(message, sizeof message, "\x1b[93mNejdriv uloz %s (^S), nebo ^Z vrat zmeny\x1b[0m", base_name(ed.path));
+    int slot = -1;
+    for (int i = 0; i < MAX_TABS; ++i) {
+        if (!strcmp(path, tabs[i].path)) { slot = i; break; }
+        if (slot < 0 && !tabs[i].path[0]) slot = i;
+    }
+    if (slot < 0) {
+        snprintf(message, sizeof message, "Otevreno 8 souboru. Zavri kartu pomoci ^X.");
         return false;
     }
-    ed.open(path);
+    active_tab = slot;
+    if (!editor().path[0]) { editor().prompt = prompt; editor().open(path); }
+    show_tree = false;
     follow_file(path);
     if (show_preview) refresh_preview();
     focus = F_EDITOR;
@@ -666,24 +707,24 @@ bool open_file(const char* path) {
 }
 
 void run_current() {
-    if (ed.dirty) ed.save();
+    if (editor().dirty) editor().save();
     char cmd[300] = "";
     if (run_cmd[0]) {                                          // {file} -> open file
         int o = 0;
         for (const char* p = run_cmd; *p && o < (int)sizeof cmd - 1; p++) {
-            if (!strncmp(p, "{file}", 6)) { o += snprintf(cmd + o, sizeof cmd - o, "%s", ed.path); p += 5; }
+            if (!strncmp(p, "{file}", 6)) { o += snprintf(cmd + o, sizeof cmd - o, "%s", editor().path); p += 5; }
             else cmd[o++] = *p;
         }
         cmd[o] = 0;
     } else {
-        int n = (int)strlen(ed.path);
-        if (n > 4 && !strcmp(ed.path + n - 4, ".lua")) snprintf(cmd, sizeof cmd, "lua %s", ed.path);
-        else if (n > 5 && (!strcmp(ed.path + n - 5, ".html") || !strcmp(ed.path + n - 4, ".htm"))) {
+        int n = (int)strlen(editor().path);
+        if (n > 4 && !strcmp(editor().path + n - 4, ".lua")) snprintf(cmd, sizeof cmd, "lua %s", editor().path);
+        else if (n > 5 && (!strcmp(editor().path + n - 5, ".html") || !strcmp(editor().path + n - 4, ".htm"))) {
             refresh_preview(); show_preview = true;
             snprintf(message, sizeof message, "Nahled obnoven: http://%s:%d%s", domain, port, page_url);
             return;
         } else {
-            snprintf(message, sizeof message, "\x1b[93mNevim, jak spustit %s - nastav run= v studio.conf\x1b[0m", base_name(ed.path));
+            snprintf(message, sizeof message, "\x1b[93mNevim, jak spustit %s - nastav run= v studio.conf\x1b[0m", base_name(editor().path));
             return;
         }
     }
@@ -755,6 +796,10 @@ bool handle_tree(int k) {
     }
     case K_DEL: {
         if (tree_sel >= nnodes) return true;
+        for (auto& tab : tabs) if (!strcmp(nodes[tree_sel].path, tab.path)) {
+            snprintf(message, sizeof message, "Soubor je otevreny v karte.");
+            return true;
+        }
         char yes[8] = "";
         char label[300]; snprintf(label, sizeof label, "Smazat %s? napis ano: ", base_name(nodes[tree_sel].path));
         if (prompt(label, yes, sizeof yes) && !strcmp(yes, "ano")) {
@@ -804,7 +849,7 @@ int main() {
     register_domain();
     start_server();
     rebuild_tree();
-    ed.prompt = prompt;
+    editor().prompt = prompt;
 
     char first[400] = "";
     if (arg2[0]) snprintf(first, sizeof first, "%s", arg2);
@@ -821,19 +866,52 @@ int main() {
     bool quit_armed = false;
     for (;;) {
         draw();
-        int k = read_key();
+        int k = read_key(true);
         if (k < 0) break;
         if (k != 17) quit_armed = false;
-        message[0] = 0; ed.message[0] = 0;
+        message[0] = 0; editor().message[0] = 0;
+        if (k & sys::POINTER_CELL) {
+            int col = k & 255, row = (k >> 8) & 255;
+            if (row == 1 && col < FILES_COLS) k = 5;
+            else if (row == 1) {
+                int slot = first_tab + (col - FILES_COLS) / TAB_COLS;
+                if (slot < MAX_TABS && col < FILES_COLS + ((cols-FILES_COLS)/TAB_COLS)*TAB_COLS &&
+                    tabs[slot].path[0]) open_file(tabs[slot].path);
+                continue;
+            } else if (show_tree && col < tree_w && row >= 2 && row < 2+body_rows) {
+                int index = tree_top + row-2;
+                if (index < nnodes) { tree_sel = index; handle_tree('\n'); }
+                continue;
+            } else continue;
+        }
         switch (k) {
-        case 17:                                                 // Ctrl+Q
-            if (ed.dirty && !quit_armed) { quit_armed = true; snprintf(message, sizeof message, "\x1b[93mNeulozene zmeny! ^Q znovu = konec bez ulozeni, ^S = ulozit\x1b[0m"); continue; }
+        case 25: case 24: {                                     // Ctrl+Y next tab, Ctrl+X close
+            int next = active_tab;
+            for (int i = 1; i < MAX_TABS; ++i) {
+                int index = (active_tab+i) % MAX_TABS;
+                if (tabs[index].path[0]) { next = index; break; }
+            }
+            if (k == 24 && editor().dirty) {
+                snprintf(message, sizeof message, "Pred zavrenim karty uloz zmeny (^S).");
+                continue;
+            }
+            if (next != active_tab) {
+                if (k == 24) { editor().close(); editor().path[0] = 0; }
+                open_file(tabs[next].path);
+            } else if (k == 24) snprintf(message, sizeof message, "Posledni karta: ^Q ukonci Studio.");
+            continue;
+        }
+        case 17: {                                               // Ctrl+Q
+            bool dirty = false;
+            for (auto& tab : tabs) dirty |= tab.dirty;
+            if (dirty && !quit_armed) { quit_armed = true; snprintf(message, sizeof message, "\x1b[93mNeulozene zmeny! ^Q znovu = konec bez ulozeni, ^S = ulozit\x1b[0m"); continue; }
             print("\x1b[0m\x1b[2J\x1b[H\x1b[?25h");
             printf("Server projektu bezi dal na http://%s:%d/\n", domain, port);
             return 0;
+        }
         case 5:                                                  // Ctrl+E
-            if (!show_tree) { show_tree = true; focus = F_TREE; }
-            else focus = focus == F_TREE ? F_EDITOR : F_TREE;
+            show_tree = !show_tree;
+            focus = show_tree ? F_TREE : F_EDITOR;
             continue;
         case 16:                                                 // Ctrl+P
             show_preview = !show_preview;
@@ -849,20 +927,20 @@ int main() {
         case 18: run_current(); continue;                        // Ctrl+R
         case 14: new_file(); continue;                           // Ctrl+N
         case 19:                                                 // Ctrl+S
-            if (ed.save()) {
+            if (editor().save()) {
                 rebuild_tree();
-                if (!strcmp(ed.path, conf_path)) { int old = port; load_project(); register_domain(); if (port != old) start_server(); }
+                if (!strcmp(editor().path, conf_path)) { int old = port; load_project(); register_domain(); if (port != old) start_server(); }
                 if (show_preview) refresh_preview();
             }
             continue;
-        case K_ESC: focus = F_EDITOR; continue;
+        case K_ESC: show_tree = false; focus = F_EDITOR; continue;
         }
         if (focus == F_TREE) handle_tree(k);
         else if (focus == F_PREVIEW) handle_preview(k);
         else {
-            unsigned before = ed.revision();
-            ed.handle(k);
-            if (show_preview && ed.html_file() && ed.revision() != before) refresh_preview();
+            unsigned before = editor().revision();
+            editor().handle(k);
+            if (show_preview && editor().html_file() && editor().revision() != before) refresh_preview();
         }
     }
     return 0;

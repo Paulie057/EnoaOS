@@ -33,6 +33,7 @@ with tempfile.TemporaryDirectory() as directory:
               + K("backspace") + LT + "!html" + K("tab") + "Ukazka" + K("ctrl-s")
               # new Lua file, run it
               + K("ctrl-n") + "{w:1}app.lua\n{w:2}"
+              + "d" + K("ctrl-y") + K("ctrl-y") + K("ctrl-y") + K("ctrl-z")
               + "print" + LP + Q + "vystup-z-lua" + Q + ", 6 " + STAR + " 7" + RP
               + K("ctrl-r") + "{w:5}" + "\n{w:2}"
               # file tree: focus, go to the top (index.html), open it
@@ -54,7 +55,7 @@ with tempfile.TemporaryDirectory() as directory:
         ("unsaved HTML preview visible", "Rozepsany nahled" in log),
         ("HTML shortcut and undo", "<!doctype html>" in mt("/web/novy.html") and
          "<body>\n    Ukazka\n</body>" in mt("/web/novy.html")),
-        ("Ctrl+N created app.lua", 'print("vystup-z-lua", 6 * 7)' in app),
+        ("Ctrl+N created app.lua", app.strip() == 'print("vystup-z-lua", 6 * 7)'),
         ("Ctrl+R ran it with Lua", "vystup-z-lua\t42" in log and "konec s kodem 0" in log),
         ("server keeps running after Ctrl+Q", "Server projektu bezi dal" in log and log.count("ulozeno &lt;ok&gt;") >= 1),
     ]
