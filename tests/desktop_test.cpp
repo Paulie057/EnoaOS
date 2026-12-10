@@ -47,6 +47,12 @@ static void check_mode(uint32_t w, uint32_t h, uint32_t format) {
         console::select_item(3); assert(console::selected_item() == 3);
         assert(pixels != start); // moving selection changes the rendered menu
         console::toggle_start(); assert(pixels == visible);
+        console::show_jarvis();
+        assert(console::overlay() == console::Overlay::Jarvis);
+        const auto jarvis = pixels;
+        console::select_item(5);
+        assert(console::selected_item() == 5 && pixels != jarvis);
+        console::show_terminal(true); assert(pixels == visible);
         console::show_settings("CZ QWERTZ", "default", "Free");
         assert(console::overlay() == console::Overlay::Settings);
         console::select_item(1); assert(console::selected_item() == 1);
@@ -90,6 +96,14 @@ static void check_mode(uint32_t w, uint32_t h, uint32_t format) {
     // Clip untrusted drawing coordinates and sizes without integer wraparound.
     console::fill_rect(w - 1, h - 1, 0xFFFFFFFF, 0xFFFFFFFF, 0x123456);
     console::fill_rect(0xFFFFFFFF, 0xFFFFFFFF, 80, 80, 0);
+    if (desktop) {
+        console::set_desktop(true);
+        console::show_jarvis();
+        console::pointer_enable();
+        assert(console::pointer_event(40, h >= 440 ? 60 : 40, 1) == '\n');
+        assert(console::selected_item() == 5); // bottom-right Settings card
+        console::pointer_event(0, 0, 0);
+    }
     for (uint32_t y = 0; y < h; y++)
         for (uint32_t x = w; x < pitch; x++) assert(pixels[16 + y * pitch + x] == SENTINEL);
     for (int i = 0; i < 16; i++) {

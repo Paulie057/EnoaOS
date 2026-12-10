@@ -214,15 +214,22 @@ int desktop_input(uint8_t c) {
     if (c == 30) { settings_window(); return 1; }
     console::Overlay view = console::overlay();
     if (view == console::Overlay::None || c == 4 || c == 20) return 0;
+    if (c == 27 && view == console::Overlay::Jarvis) { IrqGuard g; console::show_terminal(false); return 1; }
     if (c == 27) { IrqGuard g; console::toggle_start(); return 1; }
     unsigned index = console::selected_item();
-    unsigned count = view == console::Overlay::Start ? 7 : 2;
+    unsigned count = view == console::Overlay::Start ? 7 : view == console::Overlay::Jarvis ? 6 : 2;
     if (c == 16 || c == 14 || c == '\t') {
         IrqGuard g;
         console::select_item((index + (c == 16 ? count - 1 : 1)) % count);
         return 1;
     }
     if (c != '\n') return 1;
+    if (view == console::Overlay::Jarvis) {
+        const char* requests[] = {"","otevri soubory","stav site","pamet","verze","otevri nastaveni"};
+        { IrqGuard g; console::show_terminal(true); }
+        cmd_jarvis(requests[index % 6]);
+        return 1;
+    }
     if (view == console::Overlay::Start) {
         switch (index) {
         case 0: { IrqGuard g; console::show_terminal(true); return 1; }
@@ -231,7 +238,7 @@ int desktop_input(uint8_t c) {
         case 3: acpi::shutdown(); return 1;
         case 4: cmd_files(""); return 1;
         case 5: cmd_web(""); return 1;
-        case 6: cmd_jarvis(""); return 1;
+        case 6: { IrqGuard g; console::show_jarvis(); return 1; }
         }
     } else if (index == 0) {
         bool cz = keyboard::layout() != keyboard::Layout::CZ;
