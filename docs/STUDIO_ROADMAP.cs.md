@@ -37,3 +37,13 @@ Jarvis bude dostupný z nabídky Start, klávesovou zkratkou i příkazem `jarvi
 | J4 – hlas | Po doplnění zvukového vstupu přidat tlačítko „Podrž a mluv“. První prototyp přepisu využije vícejazyčný model whisper.cpp na vlastním stroji. Panel ukáže český přepis před provedením akce. Hlasové odpovědi vyžadují zvlášť přehrávání zvuku a českou syntézu řeči. | Na fyzickém mikrofonu nadiktovat „otevři nastavení“, zkontrolovat přepis a otevřít panel. Ověřit konec nahrávání po uvolnění tlačítka. |
 
 J1 může začít souběžně s prací na Studiu. První verze využije existující desktopovou nabídku a terminál. Samostatné plovoucí okno naváže na okenní API z milníku 2. Rozhraní klienta vychází z [dokumentace síťových syscallů EnoaOS](SYSCALLS.md), [dokumentace llama-server](https://github.com/ggml-org/llama.cpp/blob/master/tools/server/README.md) a [dokumentace modelů whisper.cpp](https://github.com/ggml-org/whisper.cpp/blob/master/models/README.md).
+
+
+### J5 – osobní kalendář a telefon
+
+Jarvis bude umět požadavek „Připomeň mi ve středu dvaadvacátého, že má Jana narozeniny“. V navazující větě „ráno v devět“ zachová osobu i událost. Při chybějícím měsíci nebo rozporu mezi datem a dnem v týdnu si vyžádá upřesnění. Rozliší jednorázovou připomínku od narozenin opakovaných každý rok a čas upozornění od data samotné události.
+
+- První propojení využije Google Kalendář a autorizaci uživatele přes OAuth. Návrh ukáže název, konkrétní datum, kalendář, opakování a čas upozornění v uživatelově časovém pásmu. Jarvis potvrdí uložení až po odpovědi služby. Opakování požadavku po výpadku musí zabránit duplicitě.
+- Na Androidu i iPhonu otestovat zobrazení ve stejném synchronizovaném Google kalendáři a skutečné upozornění s povolenými oznámeními. Vlastní účty EnoaOS k tomuto kroku nepotřebujeme.
+- Přímé párování telefonu bude samostatná etapa. Doprovodná aplikace EnoaOS pro Android a iOS nabídne párování přes QR, volbu sdílených funkcí a odpojení zařízení. Přístup k místním kalendářům bude vyžadovat souhlas na telefonu.
+- Přejímka: vytvořit testovací narozeniny českým rozhovorem, vyjasnit datum a roční opakování, ověřit jednu událost i po opakovaném odeslání a doručení upozornění na každé platformě. Odvolání přístupu a práce offline musí mít srozumitelný stav.
