@@ -238,6 +238,17 @@ static const uint8_t BOOT_PUBLIC_KEY[32] = {
 #include "boot_pubkey.inc"
 };
 static bool secure_boot;
+// Anti-rollback: the lowest security version EnoaBoot still starts, kept in
+// a UEFI variable that is non-volatile and boot-services-only, so the running
+// OS cannot lower it. Raised when a confirmed (non-trial) system starts.
+constexpr EFI_GUID ENOASOFT_GUID = {0x6e6f6145, 0x4f53, 0x4b42, {0x8e, 0x0d, 0x45, 0x6e, 0x6f, 0x61, 0x53, 0x66}};
+constexpr uint32_t VAR_NV_BS = 3;                          // NON_VOLATILE | BOOTSERVICE_ACCESS (no runtime access)
+static uint32_t min_svn, last_svn;
+static uint32_t read_min_svn() {
+    uint32_t v = 0; UINTN n = sizeof(v); uint32_t attr;
+    if (EFI_ERROR(ST->RuntimeServices->GetVariable(L"EnoaOSMinSvn", &ENOASOFT_GUID, &attr, &n, &v)) || n != sizeof(v)) return 0;
+    return v;
+}
 
 static bool secure_boot_enabled() {
     uint8_t v = 0; UINTN n = 1; uint32_t attr;
@@ -246,22 +257,29 @@ static bool secure_boot_enabled() {
 
 // nullptr when `data` is signed for `kind`, else the reason
 static const char* check_signature(const CHAR16* sig_path, const char* kind, const void* data, UINTN size) {
-    uint8_t sig[64];
-    if (!read_exact(sig_path, sig, sizeof(sig))) return "chybi podpis (.sig)";
-    uint8_t msg[15 + 8 + 64]; UINTN m = 0;
-    const char* prefix = "EnoaOS boot v1";
+    uint8_t blob[72];
+    if (!read_exact(sig_path, blob, sizeof(blob))) return "chybi podpis (.sig)";
+    if (blob[0] != 'E' || blob[1] != 'S' || blob[2] != 'G' || blob[3] != '2') return "neznamy format podpisu";
+    uint32_t svn = blob[4] | blob[5] << 8 | blob[6] << 16 | (uint32_t)blob[7] << 24;
+    const uint8_t* sig = blob + 8;
+    uint8_t msg[15 + 8 + 4 + 64]; UINTN m = 0;
+    const char* prefix = "EnoaOS boot v2";
     for (const char* p = prefix; *p; p++) msg[m++] = (uint8_t)*p;
     msg[m++] = 0;
     for (const char* p = kind; *p; p++) msg[m++] = (uint8_t)*p;
     msg[m++] = 0;
+    for (int i = 0; i < 4; i++) msg[m++] = blob[4 + i];
     crypto::sha512(data, size, msg + m); m += 64;
-    return crypto::ed25519_verify(sig, msg, m, BOOT_PUBLIC_KEY) ? nullptr : "podpis nesouhlasi (soubor byl zmenen nebo podepsan jinym klicem)";
+    if (!crypto::ed25519_verify(sig, msg, m, BOOT_PUBLIC_KEY)) return "podpis nesouhlasi (soubor byl zmenen nebo podepsan jinym klicem)";
+    last_svn = svn;
+    if (svn < min_svn) return "starsi bezpecnostni verze nez uz bezel system (ochrana proti navratu)";
+    return nullptr;
 }
 
 // Applies the policy: refusal with Secure Boot, a warning without it.
 static const char* verify_or_warn(const CHAR16* sig_path, const char* kind, const void* data, UINTN size) {
     const char* why = check_signature(sig_path, kind, data, size);
-    if (!why) { print(L"      podpis "); print_ascii(kind); print(L": overen\r\n"); return nullptr; }
+    if (!why) { print(L"      podpis "); print_ascii(kind); print(L": overen (bezpecnostni verze "); print_dec(last_svn); print(L")\r\n"); return nullptr; }
     if (secure_boot) return why;
     ST->ConOut->SetAttribute(ST->ConOut, 0x0E);
     print(L"      VAROVANI: "); print_ascii(kind); print(L" - "); print_ascii(why); print(L" (Secure Boot vypnut, pokracuji)\r\n");
@@ -324,6 +342,8 @@ static void diagnostics() {
     }
     print(L"  slot a: "); print_ascii(boot_state.version[0][0] ? boot_state.version[0] : "-");
     print(L", slot b: "); print_ascii(boot_state.version[1][0] ? boot_state.version[1] : "-"); print(L"\r\n");
+    print(L"  Secure Boot: "); print(secure_boot ? L"zapnut" : L"vypnut");
+    print(L", nejnizsi povolena bezpecnostni verze kernelu: "); print_dec(min_svn); print(L"\r\n");
     print(L"  Zavadec vypisuje faze [EnoaBoot N/8]; kernel potvrdi start radkem [EnoaOS] prevzato.\r\n");
     print(L"  Libovolna klavesa = zpet do nabidky\r\n");
     EFI_INPUT_KEY k;
@@ -531,6 +551,7 @@ extern "C" EFI_STATUS EFIAPI efi_main(EFI_HANDLE image, EFI_SYSTEM_TABLE* st) {
     print(L"EnoaBoot 0.2 - EnoaSoft\r\n\r\n");
     phase(1, L"Firmware UEFI predal rizeni zavadeci");
     secure_boot = secure_boot_enabled();
+    min_svn = read_min_svn();
     print(secure_boot ? L"      Secure Boot: zapnut - kernel a RAM disk musi byt podepsane\r\n"
                       : L"      Secure Boot: vypnut\r\n");
 
@@ -566,6 +587,13 @@ extern "C" EFI_STATUS EFIAPI efi_main(EFI_HANDLE image, EFI_SYSTEM_TABLE* st) {
         if (!bad) bad = verify_or_warn(sig_path_for(slot), "kernel", kfile, ksize);
     }
     bi->slot = slot; bi->trial = trial ? 1 : 0;
+    // A confirmed system that verified with a newer security version raises
+    // the floor; a trial start never does (its fallback must stay bootable).
+    if (!bad && !trial && secure_boot && last_svn > min_svn &&
+        !EFI_ERROR(ST->RuntimeServices->SetVariable(L"EnoaOSMinSvn", &ENOASOFT_GUID, VAR_NV_BS, sizeof(last_svn), &last_svn))) {
+        print(L"      ochrana proti navratu: nejnizsi bezpecnostni verze je ted "); print_dec(last_svn); print(L"\r\n");
+        min_svn = last_svn;
+    }
     if (const char* why = bad) {
         ST->ConOut->SetAttribute(ST->ConOut, 0x0C);
         print(L"\r\n[EnoaBoot] CHYBA: neplatny kernel: "); print_ascii(why); print(L"\r\n");

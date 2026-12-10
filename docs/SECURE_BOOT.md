@@ -22,10 +22,21 @@ computer; a release ships only the db certificate.
 
 ## What EnoaBoot checks
 
-- Signatures are 64-byte Ed25519 signatures over
-  `"EnoaOS boot v1\0" + kind + "\0" + SHA-512(file)` with kind `kernel` or
-  `initrd` (`tools/enoa-boot-sign.py`), so a kernel signature cannot be
-  replayed for a RAM disk.
+- A `.sig` file is 72 bytes: `"ESG2"`, the security version (uint32 LE) and
+  an Ed25519 signature over
+  `"EnoaOS boot v2\0" + kind + "\0" + version + SHA-512(file)` with kind
+  `kernel` or `initrd` (`tools/enoa-boot-sign.py`), so a kernel signature
+  cannot be replayed for a RAM disk and the version cannot be changed.
+- **Anti-rollback**: `SECURITY_VERSION` in the repository is raised with a
+  security fix in the kernel. With Secure Boot on, EnoaBoot keeps the
+  highest version that started as a confirmed system in the UEFI variable
+  `EnoaOSMinSvn` (non-volatile, boot services only - the running OS cannot
+  read or lower it) and refuses correctly signed kernels with a lower
+  version. A trial start of an update never raises it, so the A/B fallback
+  stays bootable; once the new system is confirmed and started again, older
+  kernels (including the previous slot and `update rollback` to it) no
+  longer start under Secure Boot. Clearing the firmware's variables (setup
+  "reset to defaults") resets the floor.
 - **Secure Boot on** (`SecureBoot` variable = 1): a kernel or RAM disk with a
   missing or wrong signature is refused before it runs. An A/B slot whose
   kernel fails is skipped for the previous system (docs/UPDATES.md).
@@ -62,9 +73,9 @@ vendor db entries they want and the EnoaSoft db certificate.
   confirmed start of the new slot); kernels are signed with the new key from
   that release on.
 - **Revocation**: a compromised loader is revoked by adding its Authenticode
-  hash or the db certificate to **dbx**. Old signed kernels stay valid for
-  the boot key; a minimum kernel version in the loader (anti-rollback) is on
-  the roadmap.
+  hash or the db certificate to **dbx** (an old loader does not know the
+  security version floor). Old signed kernels are stopped by raising
+  `SECURITY_VERSION`.
 
 ## Testing
 
@@ -73,4 +84,6 @@ development PK/KEK/db into a copy of OVMF's variable store and checks: the
 original system boots with Secure Boot on; a changed kernel, a kernel without
 signature and a changed RAM disk are refused by EnoaBoot; a loader signed
 with a foreign key and an unsigned loader are refused by the firmware; with
-Secure Boot off a changed kernel only gets a warning.
+Secure Boot off a changed kernel only gets a warning; with a persistent
+variable store, version 1 then 2 start and raise the floor, after which a
+correctly signed version-1 kernel is refused.
