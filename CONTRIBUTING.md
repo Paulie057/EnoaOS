@@ -86,3 +86,22 @@ Examples of areas: `boot`, `mm`, `sched`, `proc`, `fs`, `drivers`, `shell`,
 - Releases are tagged `vMAJOR.MINOR.PATCH`; the changelog follows
   [Keep a Changelog](https://keepachangelog.com/) and versions follow
   [Semantic Versioning](https://semver.org/) (pre-1.0: minor versions may break ABI).
+
+## Gemini UI design reviews
+
+For any EnoaOS screen, capture the running UI as PNG and describe the design
+decision you want reviewed. The tool sends that image and the brief to Google
+and returns a Czech Markdown review. Only select screenshots suitable for sharing.
+
+For local use, set `GEMINI_API_KEY` in your environment and run:
+
+```sh
+python3 tools/design-review.py docs/images/enoa-studio-0.8.png "Jak rozšířit náhled na displeji 1280 × 800?"
+```
+
+For GitHub Actions, add the repository Actions secret `GEMINI_API_KEY`.
+Run **Gemini design review** manually, select a PNG filename from
+`docs/images`, enter the brief, then download the `gemini-design-review`
+artifact. To select a different image-capable model, set `GEMINI_MODEL` as
+a local environment variable or an Actions repository variable. Review the
+proposal, implement it and repeat with a fresh screenshot to check the result.
