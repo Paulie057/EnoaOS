@@ -458,8 +458,14 @@ test-window-geometry:
 	$(CXX) -std=c++20 -O2 -Wall -Wextra -Werror tests/window_geometry_test.cpp -o $(BUILD)/tests/window_geometry_test
 	$(BUILD)/tests/window_geometry_test
 
+.PHONY: test-jarvis
+test-jarvis:
+	@mkdir -p $(BUILD)/tests
+	$(CXX) -std=c++20 -O2 -Wall -Wextra -Werror tests/jarvis_test.cpp -o $(BUILD)/tests/jarvis_test
+	$(BUILD)/tests/jarvis_test
+
 # Host-side desktop rendering tests (no QEMU needed).
-test-desktop: $(FONT_INC) test-window-stack test-window-geometry
+test-desktop: $(FONT_INC) test-window-stack test-window-geometry test-jarvis
 	@mkdir -p $(BUILD)/tests
 	$(CXX) -std=c++20 -O2 -Wall -Wextra -I$(BUILD)/gen tests/desktop_test.cpp kernel/drivers/console.cpp -o $(BUILD)/tests/desktop_test
 	$(BUILD)/tests/desktop_test
