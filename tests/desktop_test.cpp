@@ -247,6 +247,50 @@ static void check_resize() {
     for(unsigned i=0;i<16;i++){assert(p[i]==guard);assert(p[16+pitch*h+i]==guard);}
 }
 
+static void check_desktop_items() {
+    constexpr unsigned w=1280,h=800,pitch=w+8;
+    constexpr uint32_t guard=0xDEADBEEF;
+    std::vector<uint32_t> p(pitch*h+32,guard);
+    enoa::Framebuffer fb{};
+    fb.virt=(uint64_t)(p.data()+16);fb.width=w;fb.height=h;fb.pitch=pitch*4;fb.bpp=32;fb.format=enoa::FB_BGRX;
+    console::init(fb);console::set_watermark(nullptr,nullptr);console::set_desktop(true);
+    console::show_terminal(false);
+    const auto empty=p;
+    console::FileRow items[]={{"Projects",true},{"poznámky.txt",false}};
+    console::set_desktop_items(items,2);
+    assert(p!=empty);
+    console::pointer_enable();
+    auto click=[](int x,int y,int button=1){
+        console::pointer_event(-2000,-2000,0);
+        int event=console::pointer_event(x,y,button);
+        console::pointer_event(0,0,0);
+        return event;
+    };
+    console::FileRow picked{};
+    assert(click(56,510)==0);
+    assert(!console::take_desktop_item(picked));
+    assert(click(56,510)==console::DesktopOpen);
+    assert(console::take_desktop_item(picked) && picked.dir);
+    assert(!console::take_desktop_item(picked));
+    assert(click(56,598)==0);
+    assert(click(56,598)==console::DesktopOpen);
+    assert(console::take_desktop_item(picked) && !picked.dir);
+    assert(click(500,400,2)==0);
+    assert(click(520,420)==console::DesktopFolder);
+    assert(click(500,400,2)==0);
+    assert(click(520,450)==console::DesktopNewFolder);
+    assert(click(500,400,2)==0);
+    assert(click(520,480)==console::DesktopRefresh);
+    assert(click(500,400,2)==0);
+    assert(click(300,300)==0);
+    console::show_login("test",0,false,"");
+    assert(click(56,510)==0 && !console::take_desktop_item(picked));
+    console::show_terminal(true);console::show_terminal(false);
+    assert(click(56,510)==0 && !console::take_desktop_item(picked));
+    for(unsigned y=0;y<h;y++)for(unsigned x=w;x<pitch;x++)assert(p[16+y*pitch+x]==guard);
+    for(unsigned i=0;i<16;i++){assert(p[i]==guard);assert(p[16+pitch*h+i]==guard);}
+}
+
 static void check_snap() {
     constexpr unsigned w=1280,h=800,pitch=w+8;
     constexpr uint32_t guard=0xDEADBEEF;
@@ -367,5 +411,6 @@ int main() {
     check_window_composition();
     check_resize();
     check_snap();
+    check_desktop_items();
     std::puts("PASS: desktop restore, hidden output, scroll clipping, framebuffer bounds, RGB/BGR, pointer and Unicode previews");
 }
