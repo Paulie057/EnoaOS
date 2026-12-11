@@ -5,6 +5,7 @@
 #include "../../common/elf_image.h"
 #include "../net/socket.h"
 #include "elf.h"
+#include "ewcl.h"
 #include "../lib/print.h"
 #include "../lib/string.h"
 #include "../lib/sync.h"
@@ -73,17 +74,26 @@ bool resolve_program(const char* program,const char* cwd,char* path,unsigned cap
            search_packages(app_layout::LEGACY,program,path,capacity);
 }
 
-Process* spawn(const char* program, const char* args, const char* cwd, bool detached, const char** error,bool allow32) {
+Process* spawn(const char* program, const char* args, const char* cwd, bool detached, const char** error,bool allow32,bool win32) {
     if (!cwd) cwd = current() ? current()->cwd : "/";
     char path[vfs::PATH_MAX]{};
     uint8_t* image; uint64_t image_size;
-    if(!resolve_program(program,cwd,path,sizeof(path),allow32)||!vfs::read_all(path,&image,&image_size)){
+    if(win32){
+        vfs::Inode node;
+        if(detached||allow32||!vfs::normalize(cwd,program,path,sizeof path)||
+           !vfs::lookup(path,node)||node.dir||node.size>16*1024*1024){
+            if(error)*error="EWCL: neplatny soubor nebo rezim";return nullptr;
+        }
+    }else if(!resolve_program(program,cwd,path,sizeof(path),allow32)){
         if(error)*error="program nenalezen";return nullptr;
     }
+    if(!vfs::read_all(path,&image,&image_size)){if(error)*error="program nelze cist";return nullptr;}
     elf_image::Image format;
-    if(!elf_image::validate(image,image_size,format,error)){kfree(image);return nullptr;}
-    if(format.abi==elf_image::Abi::I386&&!allow32){if(error)*error="ELF32: pouzij experimentalni run32";kfree(image);return nullptr;}
-    if(allow32&&format.abi!=elf_image::Abi::I386){if(error)*error="run32 vyzaduje ELF32";kfree(image);return nullptr;}
+    if(!win32){
+        if(!elf_image::validate(image,image_size,format,error)){kfree(image);return nullptr;}
+        if(format.abi==elf_image::Abi::I386&&!allow32){if(error)*error="ELF32: pouzij experimentalni run32";kfree(image);return nullptr;}
+        if(allow32&&format.abi!=elf_image::Abi::I386){if(error)*error="run32 vyzaduje ELF32";kfree(image);return nullptr;}
+    }
     const char* name = path;
     for (const char* c = path; *c; c++) if (*c == '/') name = c + 1;
 
@@ -94,7 +104,8 @@ Process* spawn(const char* program, const char* args, const char* cwd, bool deta
         if (!p) { if (error) *error = "tabulka procesu je plna"; kfree(image); return nullptr; }
         *p = Process{};
         p->used = true;
-        p->abi=format.abi==elf_image::Abi::I386?ProcessAbi::Native32:ProcessAbi::Native64;
+        p->abi=win32||format.abi==elf_image::Abi::I386?ProcessAbi::Native32:ProcessAbi::Native64;
+        p->ewcl_console=win32;
         p->pid = next_pid++;
     }
     size_t n = strlen(name); if (n > sizeof(p->name) - 1) n = sizeof(p->name) - 1;
@@ -109,7 +120,8 @@ Process* spawn(const char* program, const char* args, const char* cwd, bool deta
     uint64_t entry = 0;
     const char* err = nullptr;
     if (!p->as) err = "nedostatek pameti";
-    else if (!elf::load(p->as, image, image_size, &entry, &err, &p->heap_start,allow32)) {}
+    else if (!(win32?ewcl::load(p->as,image,image_size,entry,p->heap_start,&err):
+             elf::load(p->as,image,image_size,&entry,&err,&p->heap_start,allow32))) {}
     else if(p->heap_start>=stack_top(p->abi)-USER_STACK_SIZE)err="ELF koliduje se zasobnikem";
     else if (!map_user_stack(p->as,stack_top(p->abi))) err = "nelze alokovat zasobnik";
     p->heap_end = p->heap_start;
@@ -130,7 +142,12 @@ Process* spawn(const char* program, const char* args, const char* cwd, bool deta
         if (n) memcpy(dst, args, n);
         dst[n] = 0;
     }
-    p->thread = sched::create_user_thread(p, name, entry, stack_top(p->abi) - 512, args_va);
+    uint64_t sp=stack_top(p->abi)-512;
+    if(win32){
+        sp-=4;
+        ewcl::put32((uint8_t*)pmm::phys_to_virt(vmm::translate(p->as,sp)),uint32_t(ewcl::STUB_BASE+ewcl::RETURN_SLOT));
+    }
+    p->thread = sched::create_user_thread(p,name,entry,sp,win32?0:args_va);
     return p;
 }
 
