@@ -27,15 +27,19 @@ void repaint();
 // (used for the "Activate EnoaOS" watermark). nullptr lines = no watermark.
 void set_watermark(const char* line1, const char* line2);
 
-// First desktop: one retained terminal window, wallpaper and a keyboard panel.
+// Retained desktop windows, wallpaper and a keyboard panel.
 // Call layout mutations with interrupts disabled, like other console drawing.
 // Switching between desktop and full-screen console clears the terminal.
 void set_desktop(bool enabled);
 bool desktop_enabled();
-void show_terminal(bool visible);
+void show_terminal(bool visible); // false = show desktop (minimize all)
 bool terminal_visible();
 enum class Overlay { None, Start, Settings, Login, Update, Files, Browser, Wizard };
 Overlay overlay();
+// Restore an existing app without replacing its retained content.
+bool activate_window(Overlay app);
+void minimize_focused();
+void close_focused();
 void toggle_start();
 void show_settings(const char* layout, const char* wallpaper, const char* edition);
 void select_item(unsigned index);
