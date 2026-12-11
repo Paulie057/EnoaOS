@@ -531,11 +531,13 @@ constexpr unsigned shortcut_icons[]={1,0,4,2,5,3};
 constexpr int shortcut_keys[]={28,20,2,30,5,11};
 console::FileRow desktop_items[console::DESKTOP_ITEMS_MAX]{},desktop_pending{};
 unsigned desktop_count=0;
-int desktop_selected=-1;
+unsigned desktop_slots[console::DESKTOP_ITEMS_MAX]{};
+int desktop_selected=-1,desktop_drag=-1,desktop_press_x,desktop_press_y;
+bool desktop_dragging=false;
 bool desktop_pending_valid=false;
 Surface desktop_menu_box{};
 void reset_desktop_items(){
-    desktop_count=0;desktop_selected=-1;desktop_pending_valid=false;desktop_menu=false;
+    desktop_count=0;desktop_selected=desktop_drag=-1;desktop_dragging=false;desktop_pending_valid=false;desktop_menu=false;
 }
 Surface shortcut_box(unsigned i) {
     unsigned rows=(fb_h-44-PANEL_H)/88;
@@ -552,15 +554,14 @@ unsigned desktop_capacity(){
     return slots>base?slots-base:0;
 }
 int desktop_item_at(int x,int y){
-    unsigned count=desktop_count<desktop_capacity()?desktop_count:desktop_capacity();
-    for(unsigned i=0;i<count;i++)
-        if(shortcut_box(5u+installer_available+i).contains(x,y))return int(i);
+    for(unsigned i=0;i<desktop_count;i++)
+        if(desktop_slots[i]<desktop_capacity()&&shortcut_box(5u+installer_available+desktop_slots[i]).contains(x,y))return int(i);
     return -1;
 }
 void paint_desktop_items(){
-    unsigned count=desktop_count<desktop_capacity()?desktop_count:desktop_capacity();
-    for(unsigned i=0;i<count;i++){
-        auto b=shortcut_box(5u+installer_available+i);
+    for(unsigned i=0;i<desktop_count;i++){
+        if(desktop_slots[i]>=desktop_capacity())continue;
+        auto b=shortcut_box(5u+installer_available+desktop_slots[i]);
         if(int(i)==desktop_selected)round_rect(b.x,b.y,b.w,b.h,8,0x456582,130);
         if(desktop_items[i].dir)app_icon(b.x+18,b.y+2,1,52);
         else{
@@ -990,6 +991,11 @@ void paint_desktop() {
     }
     if (active_overlay == Overlay::Start) paint_start();
     paint_memory_widget();
+    if(desktop_dragging&&desktop_drag>=0){
+        auto b=wm::fit({mx-44,my-42,88,84},workspace());
+        round_rect(b.x,b.y,b.w,b.h,8,0x6CB9D4,90);
+        app_icon(b.x+18,b.y+2,desktop_items[desktop_drag].dir?1:0,52);
+    }
     paint_desktop_menu();
     paint_dock();
     paint_status();
@@ -1379,9 +1385,23 @@ void set_desktop_items(const FileRow* rows,unsigned count){
     for(unsigned i=0;same&&i<count;i++)
         if(rows[i].dir!=desktop_items[i].dir || strcmp(rows[i].name,desktop_items[i].name))same=false;
     if(same)return;
+    // Retain session placement for names that survive refresh.
+    unsigned next[DESKTOP_ITEMS_MAX];bool used[256]{};
+    for(unsigned i=0;i<count;i++){
+        next[i]=256;
+        for(unsigned j=0;j<desktop_count;j++){
+            if(!strcmp(rows[i].name,desktop_items[j].name)&&rows[i].dir==desktop_items[j].dir&&desktop_slots[j]<256&&!used[desktop_slots[j]]){
+                next[i]=desktop_slots[j];used[next[i]]=true;break;
+            }
+        }
+    }
+    for(unsigned i=0;i<count;i++)if(next[i]==256){
+        unsigned slot=0;while(slot<256&&used[slot])++slot;
+        next[i]=slot;if(slot<256)used[slot]=true;
+    }
     desktop_count=count;
-    for(unsigned i=0;i<count;i++){desktop_items[i]=rows[i];desktop_items[i].name[127]=0;}
-    desktop_selected=-1;desktop_pending_valid=false;desktop_menu=false;
+    for(unsigned i=0;i<count;i++){desktop_items[i]=rows[i];desktop_items[i].name[127]=0;desktop_slots[i]=next[i];}
+    desktop_selected=desktop_drag=-1;desktop_dragging=false;desktop_pending_valid=false;desktop_menu=false;
     if(desktop)repaint();
 }
 bool take_desktop_item(FileRow& row){
@@ -1453,6 +1473,33 @@ int pointer_event(int dx,int dy,uint8_t b){
     }
     draw_pointer();return key;
  }
+ if(desktop_drag>=0){
+    if(modal()||active_overlay==Overlay::Start||unsigned(desktop_drag)>=desktop_count){
+        desktop_drag=-1;desktop_dragging=false;repaint();return 0;
+    }
+    int dx=mx-desktop_press_x,dy=my-desktop_press_y;
+    if(dx*dx+dy*dy>=36)desktop_dragging=true;
+    if(b&1){if(desktop_dragging)repaint();else draw_pointer();return 0;}
+    if(desktop_dragging){
+        unsigned capacity=desktop_capacity();
+        if(capacity>256)capacity=256;
+        if(window_at(mx,my)==Window::None){
+            for(unsigned slot=0;slot<capacity;slot++){
+                if(!shortcut_box(5u+installer_available+slot).contains(mx,my))continue;
+                for(unsigned j=0;j<desktop_count;j++)
+                    if(int(j)!=desktop_drag&&desktop_slots[j]==slot)desktop_slots[j]=desktop_slots[desktop_drag];
+                desktop_slots[desktop_drag]=slot;break;
+            }
+        }
+        desktop_drag=-1;desktop_dragging=false;repaint();return 0;
+    }
+    // A selected item opens on its next click release; dragging never opens.
+    int idx=desktop_drag;desktop_drag=-1;
+    if(desktop_selected==idx){
+        desktop_pending=desktop_items[idx];desktop_pending_valid=true;desktop_selected=-1;repaint();return DesktopOpen;
+    }
+    desktop_selected=idx;repaint();return 0;
+ }
  if(!modal() && active_overlay!=Overlay::Start){
     auto dock=dock_box();
     if(desktop_menu){
@@ -1480,11 +1527,8 @@ int pointer_event(int dx,int dy,uint8_t b){
     if(click && background){
         int item=desktop_item_at(mx,my);
         if(item>=0){
-            if(desktop_selected==item){
-                desktop_pending=desktop_items[item];desktop_pending_valid=true;
-                desktop_selected=-1;repaint();return DesktopOpen;
-            }
-            desktop_selected=item;repaint();return 0;
+            desktop_drag=item;desktop_press_x=mx;desktop_press_y=my;desktop_dragging=false;
+            draw_pointer();return 0;
         }
         if(desktop_selected>=0){desktop_selected=-1;repaint();}
     }
