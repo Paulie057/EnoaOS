@@ -61,7 +61,7 @@ constexpr unsigned DESKTOP_ITEMS_MAX=32;
 enum DesktopEvent : int { DesktopOpen=256, DesktopFolder, DesktopNewFolder, DesktopRefresh };
 void set_desktop_items(const FileRow* rows,unsigned count);
 bool take_desktop_item(FileRow& row);
-void show_files(const char* path,const FileRow* rows,unsigned count,unsigned selected,const char* preview,const char* message,const char* input=nullptr);
+void show_files(const char* path,const FileRow* rows,unsigned count,unsigned selected,const char* preview,const char* message,const char* input=nullptr,bool profile_home=false);
 unsigned picked_file();
 int pointer_event(int dx,int dy,uint8_t buttons);
 void pointer_enable();
