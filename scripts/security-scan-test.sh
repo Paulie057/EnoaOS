@@ -16,7 +16,7 @@ mcopy -i "$disk@@1M" "$tmp/other.txt" ::/other.txt
 scenario=$'ci\nheslo1\nheslo1\nsecurity-pc\n\n{w:3}ci\nheslo1\n{w:4}{!sendkey ctrl-t}{w:1}'
 scenario+=$'console\n{w:1}security status\n{w:1}secscan /match.txt\n{w:2}secscan /other.txt\n{w:2}'
 scenario+="{!screendump $tmp/security.ppm}{w:1}"
-scenario+=$'secscan /missing.txt\n{w:1}secscan /bin\n{w:1}hello security\n{w:1}secscan /match.txt\n{w:2}security open\n{w:2}'
+scenario+=$'secscan /missing.txt\n{w:1}secscan /bin\n{w:1}hello\n{w:1}security\n{w:1}secscan /match.txt\n{w:2}security open\n{w:2}'
 python3 scripts/qemu-scenario.py "$tmp/session" --disk "$disk" \
     --ovmf-code "$2" --ovmf-vars "$3" --nic none --boot-wait 20 --end-wait 3 -- "$scenario"
 cp "$tmp/session.serial.txt" "$out.serial.txt"
