@@ -46,7 +46,7 @@ void toggle_maximize_focused(); // retain normal bounds; maximize inside workspa
 void close_focused();
 void toggle_start();
 void show_jarvis(const char* question,const char* answer);
-void show_settings(const char* layout, const char* wallpaper, const char* edition);
+void show_settings(const char* layout, const char* wallpaper, const char* edition, const char* version="");
 void select_item(unsigned index);
 unsigned selected_item();
 void show_login(const char* username, unsigned password_chars, bool password_field, const char* message);
