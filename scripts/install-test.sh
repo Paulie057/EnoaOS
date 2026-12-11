@@ -26,7 +26,7 @@ check b "VFS: / = sata0p1"
 check b "prvni spusteni"
 check b "Ahoj ci!"
 check b "/Users/ci"
-for folder in Desktop Documents Downloads Projects Pictures Music Videos AppData; do
+for folder in Desktop Documents Downloads Projects Pictures Music Videos Trash Temp AppData; do
     check b "$folder"
 done
 check b "podpis EnoaSoft OK"
