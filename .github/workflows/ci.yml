@@ -59,6 +59,9 @@ jobs:
       - name: Recycle bin and temporary files on real disk
         run: bash scripts/trash-test.sh build/enoaos.img /usr/share/OVMF/OVMF_CODE_4M.fd /usr/share/OVMF/OVMF_VARS_4M.fd
 
+      - name: Installed native applications and legacy compatibility
+        run: bash scripts/app-layout-test.sh build/enoaos.img /usr/share/OVMF/OVMF_CODE_4M.fd /usr/share/OVMF/OVMF_VARS_4M.fd
+
       - name: Fetch a page over the emulated Intel and AMD PCnet NICs
         run: make test-network
 
