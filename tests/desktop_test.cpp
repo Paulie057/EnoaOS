@@ -483,6 +483,34 @@ static void check_jarvis(unsigned w,unsigned h){
     for(unsigned i=0;i<16;i++){assert(p[i]==guard);assert(p[16+pitch*h+i]==guard);}
 }
 
+static void check_startup(unsigned w,unsigned h,unsigned format){
+    unsigned pitch=w+8;constexpr uint32_t guard=0xDEADBEEF;
+    std::vector<uint32_t> p(pitch*h+32,guard);
+    enoa::Framebuffer fb{};
+    fb.virt=(uint64_t)(p.data()+16);fb.width=w;fb.height=h;fb.pitch=pitch*4;fb.bpp=32;fb.format=format;
+    console::init(fb);console::set_watermark(nullptr,nullptr);console::set_desktop(true);
+    console::write("retained terminal");
+    console::show_startup(false,0);
+    assert(console::overlay()==console::Overlay::Startup&&!console::terminal_visible());
+    auto first=p;
+    console::show_startup(false,1);assert(p!=first);
+    auto boot=p;
+    console::show_startup(true,1);assert(p!=boot);
+    auto welcome=p;
+    console::set_status("test","RAM 2/512 MiB");
+    console::animation_tick();console::draw_cursor(true);
+    console::pointer_enable();assert(console::pointer_event(0,0,1)==0);
+    console::toggle_start();assert(p==welcome);
+    console::show_startup(true,999);auto last=p;
+    console::show_startup(true,console::STARTUP_FRAMES-1);assert(p==last);
+    console::show_login("test",0,false,"");
+    assert(console::overlay()==console::Overlay::Login);
+    console::show_startup(true,0);console::show_terminal(true);
+    assert(console::terminal_visible());
+    for(unsigned yy=0;yy<h;yy++)for(unsigned xx=w;xx<pitch;xx++)assert(p[16+yy*pitch+xx]==guard);
+    for(unsigned i=0;i<16;i++){assert(p[i]==guard);assert(p[16+pitch*h+i]==guard);}
+}
+
 int main() {
     for (auto format : {enoa::FB_BGRX, enoa::FB_RGBX}) {
         check_mode(1280, 800, format);
@@ -492,6 +520,8 @@ int main() {
         check_mode(320, 200, format); // small displays fall back to the console
         check_maximize(400,300,format);
         check_maximize(1280,800,format);
+        check_startup(400,300,format);
+        check_startup(1280,800,format);
     }
     check_interaction(400,300);
     check_interaction(1280,800);
