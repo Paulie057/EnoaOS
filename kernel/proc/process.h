@@ -5,6 +5,7 @@
 #include "../sched/sched.h"
 #include "../mm/vmm.h"
 #include "../fs/vfs.h"
+#include "../../common/ewcl_file.h"
 
 namespace net { struct Socket; }
 
@@ -15,6 +16,7 @@ struct Process {
     ProcessAbi        abi=ProcessAbi::Native64;
     bool              ewcl_console=false;
     uint32_t          ewcl_error=0;
+    ewcl_file::Handles ewcl_handles{};
     int               pid;
     char              name[24];
     vmm::AddressSpace* as;
