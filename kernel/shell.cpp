@@ -684,6 +684,26 @@ void cmd_disks(const char*) {
         kprintf("  / = %s (%s), %lu MiB, volne %lu MiB\n", vfs::root_source(), fs->type(), fs->total_bytes() >> 20, fs->free_bytes() >> 20);
 }
 
+void cmd_hwreport(const char*){
+    kprintf("=== ENOA HARDWARE REPORT v1 ===\n");
+    kprintf("version=%s firmware=UEFI boot=%s framebuffer=%ux%u bpp=%u nx=%u\n",
+        ENOA_VERSION,boot->initrd_phys?"live":"installed",boot->fb.width,boot->fb.height,
+        boot->fb.bpp,unsigned(vmm::nx_supported()));
+    cmd_cpu("");cmd_mem("");cmd_acpi("");
+    kprintf("PCI functions=%d omitted=%u\n",pci::count(),pci::omitted());
+    for(int i=0;i<pci::count();i++){
+        const auto& d=pci::get(i);
+        kprintf("PCI %02x:%02x.%x %04x:%04x class=%02x:%02x:%02x rev=%02x\n",
+            d.bus,d.slot,d.func,d.vendor,d.device,d.class_code,d.subclass,d.prog_if,d.revision);
+    }
+    for(int i=0;i<block::count();i++){
+        auto* d=block::get(i);
+        if(d&&!d->parent)kprintf("DISK %s capacity_mib=%lu logical_sector=%u\n",d->name,
+            d->sectors>>11,d->logical_block?d->logical_block:512);
+    }
+    kprintf("xHCI controllers=%d audio=%s\n",xhci::controllers(),audio::available()?"AC97 ready":"unsupported or absent");
+    kprintf("=== END ENOA HARDWARE REPORT ===\n");
+}
 void run_program(const char* line, bool background,bool experimental32=false,bool win32=false) {
     if (!*line) { kprintf("  pouziti: %s PROGRAM [argumenty]   (programy: ls /bin)\n", background ? "bg" : "run"); return; }
     char name[vfs::PATH_MAX];
@@ -1603,6 +1623,7 @@ const Cmd CMDS[] = {
     {"install",  cmd_install,  "instalace z ISO na disk (live rezim)"},
     {"update",   cmd_update,   "aktualizace systemu (status, apply, rollback)"},
     {"disks",    cmd_disks,    "disky, oddily, souborovy system"},
+    {"hwreport", cmd_hwreport, "read-only hardware report pro fyzicke PC"},
     {"lspci",    cmd_lspci,    "zarizeni na PCI"},
     {"run",      [](const char* a) { run_program(a, false); }, "spust program z /bin (Ctrl+C ukonci)"},
     {"usb",      cmd_usb, "USB radice a pripojena zarizeni"},
