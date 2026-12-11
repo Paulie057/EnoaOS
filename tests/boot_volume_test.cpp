@@ -29,5 +29,12 @@ int main(){
     assert(partition_bounds(100,1,99));
     assert(!partition_bounds(100,0,99)&&!partition_bounds(100,99,100)&&
            !partition_bounds(100,50,49)&&!partition_bounds(100,1,UINT64_MAX));
+    const uint8_t check[]="123456789";
+    assert(crc32(check,9)==0xcbf43926u);
+    uint8_t header[92]{};
+    auto crc=crc32(header,sizeof header,true);
+    header[16]=1;header[17]=2;header[18]=3;header[19]=4;
+    assert(crc32(header,sizeof header,true)==crc);
+    header[20]=1;assert(crc32(header,sizeof header,true)!=crc);
     std::puts("PASS: bounded firmware GPT identity parser and partition range validation");
 }
