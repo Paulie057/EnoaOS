@@ -123,7 +123,7 @@ bool browse_key(uint8_t c){
  vfs::close(src);browse_refresh();ksnprintf(browse_message,sizeof(browse_message),error?"Kopie selhala: cil muze byt neuplny.":"Soubor zkopirovan.");browse_paint();return true;
  }
 
- if(c==27){IrqGuard g;console::show_terminal(false);return true;}
+ if(c==27){IrqGuard g;console::minimize_focused();return true;}
  if(c==25){browse_selected=console::picked_file();browse_paint();return true;}
  if(c==18){browse_refresh();return true;}
  if(c==16||c==14){if(c==16&&browse_selected)browse_selected--;if(c==14&&browse_selected+1<browse_count)browse_selected++;browse_paint();return true;}
@@ -188,7 +188,7 @@ void browser_key(uint8_t c) {
     if(c==6) { if(back_count) navigate(back_stack[--back_count],false); return; }
     if(c==12) { address_focus=true;replace_address=true; }
     else if(c==27 && address_focus) { memcpy(address_bar,web_url,strlen(web_url)+1); address_focus=false; }
-    else if(c==27) { IrqGuard g; console::show_terminal(false); return; }
+    else if(c==27) { IrqGuard g; console::minimize_focused(); return; }
     else if(address_focus) {
         size_t n=strlen(address_bar);
         if(c=='\n') { if(n) navigate(address_bar); return; }
@@ -216,13 +216,13 @@ int desktop_input(uint8_t c) {
     if(console::overlay()==console::Overlay::Browser && c!=20 && c!=4 && c!=31 && c!=30 && c!=28) {
         browser_key(c); return 1;
     }
-    if(c==28){cmd_files("");return 1;}
+    if(c==28){ {IrqGuard g; if(console::activate_window(console::Overlay::Files))return 1;} cmd_files("");return 1;}
     if(console::overlay()==console::Overlay::Files&&c!=20&&c!=31&&c!=30){browse_key(c);return 1;}
     if (c == 31) { IrqGuard g; console::toggle_start(); return 1; }
     if (c == 30) { settings_window(); return 1; }
     console::Overlay view = console::overlay();
     if (view == console::Overlay::None || c == 4 || c == 20) return 0;
-    if (c == 27) { IrqGuard g; console::toggle_start(); return 1; }
+    if (c == 27) { IrqGuard g; console::minimize_focused(); return 1; }
     unsigned index = console::selected_item();
     unsigned count = view == console::Overlay::Start ? 6 : 2;
     if (c == 16 || c == 14 || c == '\t') {
@@ -237,7 +237,7 @@ int desktop_input(uint8_t c) {
         case 1: settings_window(); return 1;
         case 2: return 2;
         case 3: acpi::shutdown(); return 1;
-        case 4: cmd_files(""); return 1;
+        case 4: { {IrqGuard g; if(console::activate_window(console::Overlay::Files))return 1;} cmd_files(""); return 1; }
         case 5: cmd_web(""); return 1;
         }
     } else if (index == 0) {
@@ -270,7 +270,7 @@ int read_line(char* buf, int max, bool secret = false, bool desktop_controls = f
             if (action == 2) { buf[0] = 0; return -1; }
             if (action == 1) continue;
             IrqGuard g;
-            if (c == 4 || c == 27) { console::show_terminal(false); continue; } // Ctrl+D / Esc
+            if (c == 4 || c == 27) { console::minimize_focused(); continue; } // Ctrl+D / Esc
             if (c == 20) { console::show_terminal(true); continue; }          // Ctrl+T
             // Typing on the desktop focuses the terminal and keeps the key.
             if (!console::terminal_visible()) {
