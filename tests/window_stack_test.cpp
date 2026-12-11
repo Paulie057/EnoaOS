@@ -27,7 +27,10 @@ int main() {
     assert(s.activate(Window::Browser) && s.count()==1);
     s.show(Window::None); s.close(Window::None);
     assert(s.count()==1 && s.focused()==Window::Browser);
+    s.show(Window::Jarvis);assert(s.count()==2 && s.focused()==Window::Jarvis);
+    s.minimize(Window::Jarvis);assert(s.activate(Window::Jarvis));
     s.reset();
+    assert(!s.opened(Window::Jarvis));
     assert(!s.opened(Window::Browser) && !s.opened(Window::Files));
     assert(s.count()==0);
     std::puts("PASS: window lifetime, z-order, focus, minimize, restore and reset");
