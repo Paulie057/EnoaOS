@@ -96,23 +96,6 @@ jobs:
           if-no-files-found: warn
           retention-days: 30
 
-      - name: Capture current developer desktop (QEMU)
-        continue-on-error: true
-        run: bash scripts/desktop-screenshot.sh build/enoaos.img /usr/share/OVMF/OVMF_CODE_4M.fd /usr/share/OVMF/OVMF_VARS_4M.fd build/desktop-current
-
-      - name: Upload current desktop screenshot
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: enoaos-desktop-current
-          path: |
-            build/desktop-current.png
-            build/desktop-current-plain.png
-            build/desktop-current-welcome.png
-            build/desktop-current.serial.txt
-          if-no-files-found: warn
-          retention-days: 30
-
       - name: Boot smoke test (QEMU + OVMF)
         run: make test
 
@@ -193,6 +176,42 @@ jobs:
             build/kernel.elf
             build/enoa-web-qemu.png
           retention-days: 45
+
+  desktop-screenshots:
+    name: Current desktop screenshots (QEMU)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install build and VM tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends clang lld nasm python3-pil fonts-dejavu-core espeak-ng mtools dosfstools gdisk qemu-system-x86 qemu-utils ovmf xorriso python3-cryptography
+      - name: Build current disk image
+        run: make -j"$(nproc)" all
+      - name: Capture current developer desktop (QEMU)
+        run: bash scripts/desktop-screenshot.sh build/enoaos.img /usr/share/OVMF/OVMF_CODE_4M.fd /usr/share/OVMF/OVMF_VARS_4M.fd build/desktop-current
+      - name: Verify required PNG screenshots
+        run: |
+          python3 - <<'PY'
+          from PIL import Image
+          for path in ("build/desktop-current.png", "build/desktop-current-plain.png"):
+              with Image.open(path) as im:
+                  assert im.format == "PNG", path
+                  im.verify()
+          PY
+      - name: Upload current desktop screenshot
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: enoaos-desktop-current
+          path: |
+            build/desktop-current.png
+            build/desktop-current-plain.png
+            build/desktop-current-welcome.png
+            build/desktop-current.serial.txt
+          if-no-files-found: error
+          retention-days: 30
 
   desktop-host:
     name: Desktop host regression tests
