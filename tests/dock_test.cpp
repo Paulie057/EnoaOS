@@ -6,8 +6,8 @@
 #include <cstdio>
 int main(){for(unsigned w:{400u,800u,1280u})for(unsigned h:{300u,600u,800u}){
  std::vector<uint32_t> p(w*h+32);enoa::Framebuffer fb{};fb.virt=(uint64_t)(p.data()+16);fb.width=w;fb.height=h;fb.pitch=w*4;fb.format=enoa::FB_BGRX;
- console::init(fb);console::set_desktop(true);console::pointer_enable();int dw=w>=680?612:w-24,x=(w-dw)/2,step=(dw-16)/9;
- for(int i=0;i<9;i++){console::pointer_event(-2000,-2000,0);int keys[]={31,20,28,30,2,5,console::DesktopTrash,console::AssistantOpen,console::SecurityOpen};assert(console::pointer_event(x+8+i*step+step/2,h-38,1)==keys[i]);console::pointer_event(0,0,0);}
+ console::init(fb);console::set_desktop(true);console::pointer_enable();int dw=w>=680?612:w-24,x=(w-dw)/2,step=(dw-16)/10;
+ for(int i=0;i<10;i++){console::pointer_event(-2000,-2000,0);int keys[]={31,20,28,30,2,5,console::DesktopTrash,console::AssistantOpen,console::SecurityOpen,console::TasksOpen};assert(console::pointer_event(x+8+i*step+step/2,h-38,1)==keys[i]);console::pointer_event(0,0,0);}
  console::FileRow rows[1]{};console::show_files("/",rows,1,0,"","test");console::toggle_start();assert(console::overlay()==console::Overlay::Start);
  bool wide=w>=640&&h>=500;int lw=wide?(w>=780?720:w-32):w-32,lh=wide?324:188,ly=int(h)-72-lh-12;if(ly<32)ly=32;int lx=(w-lw)/2,cw=(lw-56)/4,cy=ly+(wide?76:48);
  console::pointer_event(-2000,-2000,0);assert(console::pointer_event(lx+16+cw+8+cw/2,cy+20,1)=='\n');assert(console::selected_item()==4);console::pointer_event(0,0,0);

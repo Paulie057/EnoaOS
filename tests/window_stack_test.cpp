@@ -32,6 +32,8 @@ int main() {
     s.show(Window::Security);assert(s.count()==3 && s.focused()==Window::Security);
     s.show(Window::Terminal);s.show(Window::Files);s.show(Window::Settings);
     assert(s.count()==6);
+    s.show(Window::Tasks);assert(s.count()==7&&s.focused()==Window::Tasks);
+    s.close(Window::Tasks);assert(s.count()==6);
     s.close(Window::Security);assert(s.count()==5&&!s.opened(Window::Security));
     s.reset();
     assert(!s.opened(Window::Assistant));

@@ -212,6 +212,7 @@ bool browse_key(uint8_t c){
 }
 
 void desktop_action(int action){
+    if(action==console::TasksOpen){IrqGuard g;console::show_tasks();return;}
     if(action==console::SecurityOpen){cmd_security("open");return;}
     if(action==console::SecurityScan){if(console::overlay()==console::Overlay::Security)security_key('\n');return;}
     if(action==console::AssistantOpen){{IrqGuard g;if(console::activate_window(console::Overlay::Assistant))return;}cmd_assistant("");return;}
@@ -368,7 +369,8 @@ int desktop_input(int c) {
     if (view == console::Overlay::None || c == 4 || c == 20) {assistant_confirm=false;return 0;}
     if (c == 27) { IrqGuard g; console::minimize_focused(); return 1; }
     unsigned index = console::selected_item();
-    unsigned count = view == console::Overlay::Start ? 9 : 2;
+    if(view==console::Overlay::Tasks)return 1;
+    unsigned count = view == console::Overlay::Start ? (console::width()>=640&&console::height()>=500?10:9) : 2;
     if (c == 16 || c == 14 || c == '\t') {
         IrqGuard g;
         console::select_item((index + (c == 16 ? count - 1 : 1)) % count);
@@ -386,6 +388,7 @@ int desktop_input(int c) {
         case 6: cmd_assistant(""); return 1;
         case 7: cmd_studio(""); return 1;
         case 8: cmd_security("open"); return 1;
+        case 9: {IrqGuard g;console::show_tasks();return 1;}
         }
     } else if (index == 0) {
         bool cz = keyboard::layout() != keyboard::Layout::CZ;
@@ -1697,6 +1700,7 @@ const Cmd CMDS[] = {
         if(!u||!u->admin){err("  run32: jen administrator\n");return;}
         run_program(a,false,true);
     }, "experimentalni nativni ELF32 (admin, omezeny ABI)"},
+    {"taskmgr",  [](const char*) {IrqGuard g;console::show_tasks();}, "Spravce uloh"},
     {"ps",       cmd_ps,       "bezici thready a procesy"},
     {"kill",     cmd_kill,     "ukonci proces podle PID"},
     {"mem",      cmd_mem,      "vyuziti pameti a heapu"},

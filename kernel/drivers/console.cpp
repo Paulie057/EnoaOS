@@ -63,6 +63,7 @@ Window window_for(Overlay o) {
     case Overlay::Settings: return Window::Settings;
     case Overlay::Assistant: return Window::Assistant;
     case Overlay::Security: return Window::Security;
+    case Overlay::Tasks: return Window::Tasks;
     default: return Window::None;
     }
 }
@@ -75,6 +76,7 @@ void sync_focus() {
     case Window::Settings: active_overlay=Overlay::Settings; selection=settings_selection; break;
     case Window::Assistant: active_overlay=Overlay::Assistant; break;
     case Window::Security: active_overlay=Overlay::Security; break;
+    case Window::Tasks: active_overlay=Overlay::Tasks; break;
     default: active_overlay=Overlay::None; break;
     }
 }
@@ -108,6 +110,7 @@ int minimum_height(Window id){
     case Window::Settings:return 196;
     case Window::Assistant:return 196;
     case Window::Security:return 196;
+    case Window::Tasks:return 196;
     default:return 96;
     }
 }
@@ -121,7 +124,9 @@ bool pointer_on=false,pointer_drawn=false,input_cz=true;int mx,my,oldx,oldy;uint
 uint32_t saved_pointer[16*22],painted_pointer[16*22];
 void hide_pointer();void draw_pointer();void paint_files();
 
-char net_label[20]="Offline",clock_label[16]="--:-- UTC";
+char net_label[20]="Offline",clock_label[16]="--:-- UTC",date_label[16]="--.--.----";
+bool wireless_detected=false,audio_ready=false;
+console::TaskSnapshot task_snapshot{};
 const char* browser_address="";
 const char* browser_body="";
 const char* browser_footer="";
@@ -395,6 +400,8 @@ void reset_placements() {
     int jw=w>=800?640:w-32,jh=area.h>=340?340:area.h;
     reset(Window::Assistant,{(w-jw)/2,area.y+(area.h-jh)/2,jw,jh});
     reset(Window::Security,{(w-jw)/2,area.y+(area.h-jh)/2,jw,jh});
+    int mw=w>=900?780:w-32,mh=area.h>=480?480:area.h;
+    reset(Window::Tasks,{(w-mw)/2,area.y+(area.h-mh)/2,mw,mh});
 }
 void layout() {
     view_x=view_y=0;
@@ -441,6 +448,7 @@ void paint_status() {
             case console::Overlay::Settings: title="Nastavení"; break;
             case console::Overlay::Assistant: title="EnoaK"; break;
             case console::Overlay::Security: title="Ochrana"; break;
+            case console::Overlay::Tasks: title="Správce úloh"; break;
             case console::Overlay::Start: title="Aplikace"; break;
             default: if(visible) title="Terminál"; break;
             }
@@ -512,7 +520,7 @@ void menu_item(uint32_t x, uint32_t y, uint32_t width, const char* label, unsign
     text(x + 12, y + 6, label, selection == index ? 0xFFFFFF : 0xB8C9DE, bg);
 }
 
-constexpr int DOCK_COUNT=9;
+constexpr int DOCK_COUNT=10;
 constexpr unsigned MOTION_STEPS=4;
 unsigned dock_motion[DOCK_COUNT]{},launcher_phase=MOTION_STEPS;
 Surface dock_box(){int w=fb_w>=680?612:int(fb_w)-24;return {(int(fb_w)-w)/2,int(fb_h)-66,w,60};}
@@ -638,6 +646,20 @@ void paint_shortcuts() {
         scaled_text(x,b.y+60,shortcut_names[i],0xEEF4FF,1);
     }
 }
+void paint_tray(){
+    if(fb_w<900)return;
+    const unsigned x=fb_w-134,y=fb_h-66,bg=0x183A56;
+    round_rect(x,y+5,116,50,9,bg);
+    text(x+10,y+9,clock_label,0xF0FAFF,bg);
+    text(x+10,y+29,date_label,0xBBD8EC,bg);
+    // Keep hardware discovery distinct from driver readiness.
+    if(fb_w>=1120){
+        const unsigned nx=fb_w-292;
+        round_rect(nx,y+5,148,50,9,bg);
+        text(nx+8,y+9,net_label,0xE2F3FF,bg);
+        text(nx+8,y+29,wireless_detected?"Wi-Fi: bez ovl.":audio_ready?"Zvuk: dostupný":"Zvuk: bez ovl.",0xBBD8EC,bg);
+    }
+}
 void paint_dock() {
     auto dock=dock_box();
     if(fb_w>=900){
@@ -645,22 +667,22 @@ void paint_dock() {
         round_rect(13,dock.y+1,fb_w-26,dock.h-2,17,0x122F4D,220);
         scaled_text(30,dock.y+16,"EnoaOS",0xE2F3FF,1);
         scaled_text(30,dock.y+35,"Pracovní plocha",0xA6C8E1,1);
-        scaled_text(fb_w-118,dock.y+24,"Genesis",0xCDEAFF,1);
+        paint_tray();
     }
     shadow(dock.x,dock.y,dock.w,dock.h);
     round_rect(dock.x,dock.y,dock.w,dock.h,18,0x53677A,155);
     round_rect(dock.x+1,dock.y+1,dock.w-2,dock.h-2,17,0x111C2B,220);
-    const char* labels[]={"Enoa","Terminál","Soubory","Nastavení","Web","Studio","Koš","EnoaK","Ochrana"};
-    const unsigned icons[]={3,0,1,2,4,5,6,7,8};
+    const char* labels[]={"Enoa","Terminál","Soubory","Nastavení","Web","Studio","Koš","EnoaK","Ochrana","Úlohy"};
+    const unsigned icons[]={3,0,1,2,4,5,6,7,8,9};
     const bool active[]={active_overlay==Overlay::Start,
         active_overlay==Overlay::None&&windows.focused()==Window::Terminal,
         active_overlay==Overlay::Files&&!file_trash_view,active_overlay==Overlay::Settings,
         active_overlay==Overlay::Browser,false,active_overlay==Overlay::Files&&file_trash_view,
-        active_overlay==Overlay::Assistant,active_overlay==Overlay::Security};
+        active_overlay==Overlay::Assistant,active_overlay==Overlay::Security,active_overlay==Overlay::Tasks};
     const bool running[]={false,windows.opened(Window::Terminal),
         windows.opened(Window::Files)&&!file_trash_view,windows.opened(Window::Settings),
         windows.opened(Window::Browser),false,windows.opened(Window::Files)&&file_trash_view,
-        windows.opened(Window::Assistant),windows.opened(Window::Security)};
+        windows.opened(Window::Assistant),windows.opened(Window::Security),windows.opened(Window::Tasks)};
     int hover=pointer_on?dock_hit(mx,my):-1;
     for(int i=0;i<DOCK_COUNT;i++){
         auto item=dock_item(dock,i);
@@ -775,9 +797,51 @@ void paint_security(){
     round_rect(button.x,button.y,button.w,button.h,5,fill);
     text(button.x+12,button.y+6,"Prověřit",security_result==console::SecurityResult::Scanning?0x4C6881:0xFFFFFF,fill);
 }
-constexpr unsigned launcher_order[]={0,4,5,1,6,7,8};
-constexpr unsigned launcher_icons[]={0,1,4,2,7,5,8};
-const char* launcher_labels[]={"Terminál","Soubory","Web","Nastavení","EnoaK","Studio","Ochrana"};
+void paint_tasks(){
+    auto b=window_box(Window::Tasks);
+    constexpr unsigned bg=0xE9F3FB,header=0xBFD9EE,card=0xF9FCFF,ink=0x183A56,muted=0x4C6881;
+    shadow(b.x,b.y,b.w,b.h);round_rect(b.x,b.y,b.w,b.h,12,bg);
+    console::fill_rect(b.x,b.y,b.w,32,header);
+    app_icon(b.x+10,b.y+4,9,24);text(b.x+42,b.y+8,"Správce úloh",ink,header);
+    title_controls(b.x,b.y,b.w,Window::Tasks);
+    bool wide=b.w>=560&&b.h>=260;
+    int cw=(b.w-40)/2;
+    for(int i=0;i<2;i++){
+        int x=b.x+16+i*(cw+8);
+        round_rect(x,b.y+44,cw,wide?68:48,8,card);
+        text(x+10,b.y+51,i?"RAM":"CPU",muted,card);
+        const char* value=i?task_snapshot.memory:task_snapshot.cpu;
+        assistant_text(x+10,b.y+69,cw-20,1,value[0]?value:"--",ink,card);
+        if(wide){
+            unsigned pct=i?(task_snapshot.ram_total?unsigned(task_snapshot.ram_used*100/task_snapshot.ram_total):0):task_snapshot.cpu_percent;
+            if(pct>100)pct=100;
+            round_rect(x+10,b.y+96,cw-20,6,3,0xD5E6F3);
+            if(pct)round_rect(x+10,b.y+96,(cw-20)*pct/100,6,3,i?0x4CA49B:0x428BD0);
+        }
+    }
+    int top=b.y+(wide?124:102);
+    text(b.x+16,top,"Vlákna systému",ink,bg);
+    top+=20;
+    round_rect(b.x+12,top,b.w-24,24,5,header);
+    text(b.x+20,top+4,"TID",muted,header);
+    text(b.x+76,top+4,"Název",muted,header);
+    if(wide){text(b.x+b.w-304,top+4,"Stav",muted,header);text(b.x+b.w-192,top+4,"Typ",muted,header);text(b.x+b.w-104,top+4,"CPU ms",muted,header);}
+    else text(b.x+b.w-104,top+4,"Stav",muted,header);
+    top+=28;
+    unsigned count=task_snapshot.count;
+    for(unsigned i=0;i<count&&top+22<b.y+b.h-24;i++,top+=24){
+        auto& row=task_snapshot.rows[i];unsigned fill=i%2?bg:card;
+        round_rect(b.x+12,top,b.w-24,22,4,fill);
+        assistant_text(b.x+20,top+3,48,1,row.id,ink,fill);
+        assistant_text(b.x+76,top+3,wide?b.w-388:b.w-188,1,row.name,ink,fill);
+        assistant_text(b.x+b.w-(wide?304:104),top+3,88,1,row.state,muted,fill);
+        if(wide){text(b.x+b.w-192,top+3,row.kernel?"Jádro":"User",muted,fill);assistant_text(b.x+b.w-104,top+3,88,1,row.cpu_ms,ink,fill);}
+    }
+    text(b.x+16,b.y+b.h-22,"Živý přehled | Esc",muted,bg);
+}
+constexpr unsigned launcher_order[]={0,4,5,1,6,7,8,9};
+constexpr unsigned launcher_icons[]={0,1,4,2,7,5,8,9};
+const char* launcher_labels[]={"Terminál","Soubory","Web","Nastavení","EnoaK","Studio","Ochrana","Úlohy"};
 Surface launcher_tile(Surface b,unsigned i){
     int cw=(b.w-56)/4;
     return {b.x+16+int(i%4)*(cw+8),b.y+76+int(i/4)*94,cw,86};
@@ -795,7 +859,7 @@ void paint_start() {
     app_icon(b.x+20,b.y+14,3,36);
     scaled_text(b.x+68,b.y+14,"EnoaOS",0x183A56,2);
     scaled_text(b.x+68,b.y+48,"Připnuté aplikace",0x4C6881,1);
-    for(unsigned i=0;i<7;i++){
+    for(unsigned i=0;i<8;i++){
         auto t=launcher_tile(b,i);
         unsigned fill=selection==launcher_order[i]?0xB3D8F5:0xF5FAFF;
         round_rect(t.x,t.y,t.w,t.h,12,fill);
@@ -1203,6 +1267,7 @@ void paint_desktop() {
     case Window::Browser: paint_browser(); break;
     case Window::Assistant: paint_assistant(); break;
     case Window::Security: paint_security(); break;
+    case Window::Tasks: paint_tasks(); break;
     case Window::Settings:
         selection=settings_selection; paint_settings(); selection=saved_selection; break;
     default: break;
@@ -1374,6 +1439,18 @@ void toggle_start() {
     repaint();
 }
 
+void show_tasks(){
+    if(!desktop||modal())return;
+    open_window(Window::Tasks);repaint();
+}
+void set_tasks(const TaskSnapshot& snapshot){
+    task_snapshot=snapshot;
+    if(task_snapshot.count>TASK_ROWS_MAX)task_snapshot.count=TASK_ROWS_MAX;
+}
+void set_tray(const char* date,bool wifi,bool audio){
+    unsigned n=0;for(;date[n]&&n+1<sizeof(date_label);n++)date_label[n]=date[n];date_label[n]=0;
+    wireless_detected=wifi;audio_ready=audio;
+}
 void show_security(SecurityResult result,const char* path){
     if(!desktop)return;
     security_result=result;
@@ -1404,7 +1481,7 @@ void show_settings(const char* layout, const char* wallpaper, const char* editio
 
 void select_item(unsigned index) {
     if (active_overlay == Overlay::None) return;
-    selection = index % (active_overlay == Overlay::Start ? 9 : 2);
+    selection = index % (active_overlay == Overlay::Start ? (launcher_spacious()?10:9) : 2);
     if(active_overlay==Overlay::Settings) settings_selection=selection;
     repaint();
 }
@@ -1455,7 +1532,8 @@ void set_status(const char* left, const char* right) {
     for (; right[i] && i + 1 < sizeof(status_right); i++) status_right[i] = right[i];
     status_right[i] = 0;
     if (modal()) return;
-    hide_pointer(); paint_status(); paint_memory_widget(); draw_pointer();
+    if(desktop&&windows.visible(Window::Tasks)){repaint();return;}
+    hide_pointer(); paint_status(); paint_memory_widget(); if(desktop)paint_tray(); draw_pointer();
 }
 
 void draw_cursor(bool on) {
@@ -1816,7 +1894,7 @@ int pointer_event(int dx,int dy,uint8_t b){
     else if(mx>=int(fb_w)-HEADER_NETWORK_RIGHT-HEADER_NETWORK_W && mx<int(fb_w)-HEADER_NETWORK_RIGHT) key=29;
     else if(mx>=int(fb_w)-145 && mx<int(fb_w)-110) key=30;
  }
- else if(dock.contains(mx,my)){int cell=dock_hit(mx,my);const int keys[]={31,20,28,30,2,5,DesktopTrash,AssistantOpen,SecurityOpen};if(cell>=0)key=keys[cell];}
+ else if(dock.contains(mx,my)){int cell=dock_hit(mx,my);const int keys[]={31,20,28,30,2,5,DesktopTrash,AssistantOpen,SecurityOpen,TasksOpen};if(cell>=0)key=keys[cell];}
  else if(active_overlay!=Overlay::Start && window_at(mx,my)!=Window::None && window_at(mx,my)!=windows.focused()) {
     open_window(window_at(mx,my)); repaint(); return 0; // first click raises the background window
  }
@@ -1859,7 +1937,7 @@ int pointer_event(int dx,int dy,uint8_t b){
     auto b=launcher_box();
     if(!b.contains(mx,my)){sync_focus();repaint();}
     else{
-        for(unsigned i=0;i<7;i++)if(launcher_tile(b,i).contains(mx,my)){selection=launcher_order[i];key='\n';break;}
+        for(unsigned i=0;i<8;i++)if(launcher_tile(b,i).contains(mx,my)){selection=launcher_order[i];key='\n';break;}
         for(unsigned i=0;i<2;i++)if(launcher_action(b,i).contains(mx,my)){selection=i?3:2;key='\n';break;}
     }
  }
