@@ -59,11 +59,12 @@ namespace console {
 struct FileRow { char name[128];bool dir; };
 // Desktop file snapshot: shell owns VFS access, renderer only owns copied rows.
 constexpr unsigned DESKTOP_ITEMS_MAX=32;
-enum DesktopEvent : int { DesktopOpen=256, DesktopFolder, DesktopNewFolder, DesktopRefresh, DesktopTrash, DesktopTemp, FileTrash, FileRestore, FileDelete, FileToggleView };
+enum DesktopEvent : int { DesktopOpen=256, DesktopFolder, DesktopNewFolder, DesktopRefresh, DesktopTrash, DesktopTemp, FileTrash, FileRestore, FileDelete, FileClear };
 void set_desktop_items(const FileRow* rows,unsigned count);
 bool take_desktop_item(FileRow& row);
 void show_files(const char* path,const FileRow* rows,unsigned count,unsigned selected,const char* preview,const char* message,const char* input=nullptr,bool profile_home=false,bool trash_view=false,bool temp_view=false);
 unsigned picked_file();
+void set_file_icon_view(bool enabled);
 int pointer_event(int dx,int dy,uint8_t buttons);
 void pointer_enable();
 void set_input_layout(bool cz);
