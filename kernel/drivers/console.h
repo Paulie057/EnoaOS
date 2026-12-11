@@ -37,7 +37,7 @@ bool desktop_enabled();
 void set_terminal_title(const char* title); // retained terminal window title
 void show_terminal(bool visible); // false = show desktop (minimize all)
 bool terminal_visible();
-enum class Overlay { None, Start, Settings, Login, Update, Files, Browser, Wizard, Jarvis, Startup };
+enum class Overlay { None, Start, Settings, Login, Update, Files, Browser, Wizard, Assistant, Startup };
 Overlay overlay();
 // Restore an existing app without replacing its retained content.
 bool activate_window(Overlay app);
@@ -45,7 +45,7 @@ void minimize_focused();
 void toggle_maximize_focused(); // retain normal bounds; maximize inside workspace
 void close_focused();
 void toggle_start();
-void show_jarvis(const char* question,const char* answer);
+void show_assistant(const char* question,const char* answer);
 void show_settings(const char* layout, const char* wallpaper, const char* edition, const char* version="");
 void select_item(unsigned index);
 unsigned selected_item();
@@ -64,7 +64,7 @@ namespace console {
 struct FileRow { char name[128];bool dir; };
 // Desktop file snapshot: shell owns VFS access, renderer only owns copied rows.
 constexpr unsigned DESKTOP_ITEMS_MAX=32;
-enum DesktopEvent : int { DesktopOpen=256, DesktopFolder, DesktopNewFolder, DesktopRefresh, DesktopTrash, DesktopTemp, FileTrash, FileRestore, FileDelete, FileClear, DesktopPrograms, DesktopProgramData, JarvisOpen, JarvisVersion, JarvisMemory, JarvisProject };
+enum DesktopEvent : int { DesktopOpen=256, DesktopFolder, DesktopNewFolder, DesktopRefresh, DesktopTrash, DesktopTemp, FileTrash, FileRestore, FileDelete, FileClear, DesktopPrograms, DesktopProgramData, AssistantOpen, AssistantVersion, AssistantMemory, AssistantProject };
 void set_desktop_items(const FileRow* rows,unsigned count);
 bool take_desktop_item(FileRow& row);
 void show_files(const char* path,const FileRow* rows,unsigned count,unsigned selected,const char* preview,const char* message,const char* input=nullptr,bool profile_home=false,bool trash_view=false,bool temp_view=false);

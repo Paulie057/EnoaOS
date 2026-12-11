@@ -3,7 +3,7 @@
 #pragma once
 #include "utf8.h"
 
-namespace jarvis {
+namespace assistant {
 enum class Intent { Unknown, Help, Version, Memory, Network, Files, Settings, Studio, Project, Trash, Temp, Apps, CzechKeyboard, Yes, No };
 inline char fold(uint32_t c){
     if(c>='A'&&c<='Z')return char(c+32);

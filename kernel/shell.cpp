@@ -11,7 +11,7 @@
 #include "../common/pe_image.h"
 #include "../common/pe_layout.h"
 #include "../common/pe_imports.h"
-#include "../common/jarvis_intent.h"
+#include "../common/assistant_intent.h"
 #include "version.h"
 #include "net/network.h"
 #include "arch/x86_64/acpi.h"
@@ -60,11 +60,11 @@ char history[LINE_MAX];
 char cwd[vfs::PATH_MAX] = "/";
 char studio_project[vfs::PATH_MAX]{};
 void cmd_studio(const char*);
-void cmd_jarvis(const char*);
-void jarvis_key(int);
-char jarvis_input[160]{},jarvis_reply[640]{};
-bool jarvis_confirm=false;
-utf8::Decoder jarvis_decoder;
+void cmd_assistant(const char*);
+void assistant_key(int);
+char assistant_input[160]{},assistant_reply[640]{};
+bool assistant_confirm=false;
+utf8::Decoder assistant_decoder;
 
 void prompt() {
     const users::User* u = users::current();
@@ -206,10 +206,10 @@ bool browse_key(uint8_t c){
 }
 
 void desktop_action(int action){
-    if(action==console::JarvisOpen){cmd_jarvis("");return;}
-    if(action==console::JarvisVersion||action==console::JarvisMemory||action==console::JarvisProject){
-        if(console::overlay()==console::Overlay::Jarvis)
-            cmd_jarvis(action==console::JarvisVersion?"verze":action==console::JarvisMemory?"pamet":"projekt");
+    if(action==console::AssistantOpen){cmd_assistant("");return;}
+    if(action==console::AssistantVersion||action==console::AssistantMemory||action==console::AssistantProject){
+        if(console::overlay()==console::Overlay::Assistant)
+            cmd_assistant(action==console::AssistantVersion?"verze":action==console::AssistantMemory?"pamet":"projekt");
         return;
     }
     if(action==console::DesktopPrograms||action==console::DesktopProgramData){
@@ -355,8 +355,8 @@ int desktop_input(int c) {
     if (c == 31) { IrqGuard g; console::toggle_start(); return 1; }
     if (c == 30) { settings_window(); return 1; }
     console::Overlay view = console::overlay();
-    if(view==console::Overlay::Jarvis&&c!=4&&c!=20){jarvis_key(c);return 1;}
-    if (view == console::Overlay::None || c == 4 || c == 20) {jarvis_confirm=false;return 0;}
+    if(view==console::Overlay::Assistant&&c!=4&&c!=20){assistant_key(c);return 1;}
+    if (view == console::Overlay::None || c == 4 || c == 20) {assistant_confirm=false;return 0;}
     if (c == 27) { IrqGuard g; console::minimize_focused(); return 1; }
     unsigned index = console::selected_item();
     unsigned count = view == console::Overlay::Start ? 8 : 2;
@@ -374,7 +374,7 @@ int desktop_input(int c) {
         case 3: acpi::shutdown(); return 1;
         case 4: { {IrqGuard g; if(console::activate_window(console::Overlay::Files))return 1;} cmd_files(""); return 1; }
         case 5: cmd_web(""); return 1;
-        case 6: cmd_jarvis(""); return 1;
+        case 6: cmd_assistant(""); return 1;
         case 7: cmd_studio(""); return 1;
         }
     } else if (index == 0) {
@@ -757,7 +757,7 @@ void cmd_studio(const char* arg){
         }
     }
     // User programs use the existing native ANSI editor, not a second editor
-    // implementation inside the kernel. Keep last project for Jarvis.
+    // implementation inside the kernel. Keep last project for Assistant.
     if(strlen(path)>process::ARGS_MAX){err("  studio: cesta je prilis dlouha\n");return;}
     memcpy(studio_project,path,strlen(path)+1);
     char command[vfs::PATH_MAX+8];ksnprintf(command,sizeof(command),"code %s",path);
@@ -1466,30 +1466,30 @@ void cmd_keymap(const char* arg) {
     if (e) err("  rozlozeni zmeneno, ulozeni selhalo: %s\n", vfs::strerror(e));
     cmd_keymap("");
 }
-void jarvis_repaint(){
-    IrqGuard g;console::show_jarvis(jarvis_input,jarvis_reply);
+void assistant_repaint(){
+    IrqGuard g;console::show_assistant(assistant_input,assistant_reply);
 }
-void cmd_jarvis(const char* request){
-    bool panel=console::desktop_enabled()&&console::overlay()==console::Overlay::Jarvis;
+void cmd_assistant(const char* request){
+    bool panel=console::desktop_enabled()&&console::overlay()==console::Overlay::Assistant;
     if(!*request){
-        jarvis_confirm=false;jarvis_decoder.reset();jarvis_input[0]=0;
-        ksnprintf(jarvis_reply,sizeof jarvis_reply,"Vítej. Jsem Jarvis, offline asistent EnoaOS. Zkus: verze, paměť, stav sítě, projekt, otevři Studio, koš nebo pomoc.");
-        if(console::desktop_enabled()){jarvis_repaint();return;}
-        kprintf("Jarvis: %s\n",jarvis_reply);return;
+        assistant_confirm=false;assistant_decoder.reset();assistant_input[0]=0;
+        ksnprintf(assistant_reply,sizeof assistant_reply,"Vítej. Jsem EnoaK, offline asistent EnoaOS. Zkus: verze, paměť, stav sítě, projekt, otevři Studio, koš nebo pomoc.");
+        if(console::desktop_enabled()){assistant_repaint();return;}
+        kprintf("EnoaK: %s\n",assistant_reply);return;
     }
-    using jarvis::Intent;
-    auto intent=jarvis::classify(request);
-    bool confirm=jarvis_confirm;jarvis_confirm=false;
+    using assistant::Intent;
+    auto intent=assistant::classify(request);
+    bool confirm=assistant_confirm;assistant_confirm=false;
     int action=0;
     switch(intent){
     case Intent::Help:
-        ksnprintf(jarvis_reply,sizeof jarvis_reply,"Umím: verze, paměť, síť, projekt, otevři soubory, nastavení, Studio, koš, Temp, programy a česká klávesnice.");
+        ksnprintf(assistant_reply,sizeof assistant_reply,"Umím: verze, paměť, síť, projekt, otevři soubory, nastavení, Studio, koš, Temp, programy a česká klávesnice.");
         break;
-    case Intent::Version:ksnprintf(jarvis_reply,sizeof jarvis_reply,"Používáš EnoaOS %s.",sys_info::version());break;
-    case Intent::Memory:ksnprintf(jarvis_reply,sizeof jarvis_reply,"Paměť: %lu / %lu MiB, volných %lu MiB.",pmm::used_bytes()>>20,pmm::total_bytes()>>20,pmm::free_bytes()>>20);break;
-    case Intent::Network:network::describe(jarvis_reply,sizeof jarvis_reply);break;
+    case Intent::Version:ksnprintf(assistant_reply,sizeof assistant_reply,"Používáš EnoaOS %s.",sys_info::version());break;
+    case Intent::Memory:ksnprintf(assistant_reply,sizeof assistant_reply,"Paměť: %lu / %lu MiB, volných %lu MiB.",pmm::used_bytes()>>20,pmm::total_bytes()>>20,pmm::free_bytes()>>20);break;
+    case Intent::Network:network::describe(assistant_reply,sizeof assistant_reply);break;
     case Intent::Project:{
-        if(!studio_project[0]){ksnprintf(jarvis_reply,sizeof jarvis_reply,"V této relaci ještě nebyl otevřen projekt přes Studio.");break;}
+        if(!studio_project[0]){ksnprintf(assistant_reply,sizeof assistant_reply,"V této relaci ještě nebyl otevřen projekt přes Studio.");break;}
         char path[vfs::PATH_MAX],report[160]{};
         ksnprintf(path,sizeof path,"%s/.enoa-studio-status",studio_project);
         auto* f=vfs::open(path);
@@ -1498,34 +1498,34 @@ void cmd_jarvis(const char* request){
         if(!strncmp(report,"ENOASTUDIO1\n",12)){
             status=report+12;for(char* p=report+12;*p;p++)if((uint8_t)*p<32||(uint8_t)*p>126)*p=' ';
         }
-        ksnprintf(jarvis_reply,sizeof jarvis_reply,"Projekt: %s\n%s",studio_project,status);break;
+        ksnprintf(assistant_reply,sizeof assistant_reply,"Projekt: %s\n%s",studio_project,status);break;
     }
-    case Intent::Files:ksnprintf(jarvis_reply,sizeof jarvis_reply,"Otevírám Soubory.");action=1;break;
-    case Intent::Settings:ksnprintf(jarvis_reply,sizeof jarvis_reply,"Otevírám Nastavení.");action=2;break;
-    case Intent::Studio:ksnprintf(jarvis_reply,sizeof jarvis_reply,"Otevírám Enoa Studio.");action=3;break;
-    case Intent::Trash:ksnprintf(jarvis_reply,sizeof jarvis_reply,"Otevírám koš.");action=console::DesktopTrash;break;
-    case Intent::Temp:ksnprintf(jarvis_reply,sizeof jarvis_reply,"Otevírám dočasné soubory.");action=console::DesktopTemp;break;
-    case Intent::Apps:ksnprintf(jarvis_reply,sizeof jarvis_reply,"Otevírám instalované programy.");action=console::DesktopPrograms;break;
+    case Intent::Files:ksnprintf(assistant_reply,sizeof assistant_reply,"Otevírám Soubory.");action=1;break;
+    case Intent::Settings:ksnprintf(assistant_reply,sizeof assistant_reply,"Otevírám Nastavení.");action=2;break;
+    case Intent::Studio:ksnprintf(assistant_reply,sizeof assistant_reply,"Otevírám Enoa Studio.");action=3;break;
+    case Intent::Trash:ksnprintf(assistant_reply,sizeof assistant_reply,"Otevírám koš.");action=console::DesktopTrash;break;
+    case Intent::Temp:ksnprintf(assistant_reply,sizeof assistant_reply,"Otevírám dočasné soubory.");action=console::DesktopTemp;break;
+    case Intent::Apps:ksnprintf(assistant_reply,sizeof assistant_reply,"Otevírám instalované programy.");action=console::DesktopPrograms;break;
     case Intent::CzechKeyboard:
-        if(panel){jarvis_confirm=true;ksnprintf(jarvis_reply,sizeof jarvis_reply,"Přepnout klávesnici na CZ? Napiš ano nebo ne.");}
-        else {ksnprintf(jarvis_reply,sizeof jarvis_reply,"Změnu potvrď v okně Jarvis: spusť jarvis a napiš česká klávesnice.");}
+        if(panel){assistant_confirm=true;ksnprintf(assistant_reply,sizeof assistant_reply,"Přepnout klávesnici na CZ? Napiš ano nebo ne.");}
+        else {ksnprintf(assistant_reply,sizeof assistant_reply,"Změnu potvrď v okně EnoaK: spusť enoak a napiš česká klávesnice.");}
         break;
     case Intent::Yes:
         if(panel&&confirm){
             keyboard::set_layout(keyboard::Layout::CZ);
             fs_policy::Grant grant(fs_policy::SETTINGS);
             int e=vfs::write_all("/etc/keymap","cz",2);
-            ksnprintf(jarvis_reply,sizeof jarvis_reply,e?"Klávesnice CZ nastavena, uložení selhalo.":"Klávesnice přepnuta na CZ.");
-        }else ksnprintf(jarvis_reply,sizeof jarvis_reply,"Žádná akce nečeká na potvrzení.");
+            ksnprintf(assistant_reply,sizeof assistant_reply,e?"Klávesnice CZ nastavena, uložení selhalo.":"Klávesnice přepnuta na CZ.");
+        }else ksnprintf(assistant_reply,sizeof assistant_reply,"Žádná akce nečeká na potvrzení.");
         break;
-    case Intent::No:ksnprintf(jarvis_reply,sizeof jarvis_reply,"Zrušeno.");break;
-    default:ksnprintf(jarvis_reply,sizeof jarvis_reply,"Tomuto dotazu zatím nerozumím. Napiš pomoc. Pracuji offline, bez jazykového modelu.");break;
+    case Intent::No:ksnprintf(assistant_reply,sizeof assistant_reply,"Zrušeno.");break;
+    default:ksnprintf(assistant_reply,sizeof assistant_reply,"Tomuto dotazu zatím nerozumím. Napiš pomoc. Pracuji offline, bez jazykového modelu.");break;
     }
-    jarvis_input[0]=0;jarvis_decoder.reset();
-    // In a GUI session keep the response inside Jarvis. On direct CLI calls
+    assistant_input[0]=0;assistant_decoder.reset();
+    // In a GUI session keep the response inside Assistant. On direct CLI calls
     // print it, so scripts and text-only sessions can inspect the result.
-    if(panel)jarvis_repaint();
-    else kprintf("Jarvis: %s\n",jarvis_reply);
+    if(panel)assistant_repaint();
+    else kprintf("EnoaK: %s\n",assistant_reply);
     if(action&&console::desktop_enabled()){
         if(action==1)cmd_files("");
         else if(action==2)settings_window();
@@ -1533,16 +1533,16 @@ void cmd_jarvis(const char* request){
         else desktop_action(action);
     }
 }
-void jarvis_key(int c){
-    unsigned n=strlen(jarvis_input);
-    if(c==27){jarvis_confirm=false;IrqGuard g;console::minimize_focused();return;}
-    if(c=='\n'){if(n){char request[160];memcpy(request,jarvis_input,n+1);cmd_jarvis(request);}return;}
-    if(c==8){jarvis_input[utf8::previous_start(jarvis_input,n)]=0;jarvis_decoder.reset();jarvis_repaint();return;}
+void assistant_key(int c){
+    unsigned n=strlen(assistant_input);
+    if(c==27){assistant_confirm=false;IrqGuard g;console::minimize_focused();return;}
+    if(c=='\n'){if(n){char request[160];memcpy(request,assistant_input,n+1);cmd_assistant(request);}return;}
+    if(c==8){assistant_input[utf8::previous_start(assistant_input,n)]=0;assistant_decoder.reset();assistant_repaint();return;}
     if(c<32||c>255)return;
-    uint32_t cp;if(!jarvis_decoder.feed(uint8_t(c),cp)||cp<32||cp==127)return;
+    uint32_t cp;if(!assistant_decoder.feed(uint8_t(c),cp)||cp<32||cp==127)return;
     char bytes[4];unsigned m=utf8::encode(cp,bytes);
-    if(n+m>=sizeof jarvis_input)return;
-    memcpy(jarvis_input+n,bytes,m);jarvis_input[n+m]=0;jarvis_repaint();
+    if(n+m>=sizeof assistant_input)return;
+    memcpy(assistant_input+n,bytes,m);assistant_input[n+m]=0;assistant_repaint();
 }
 
 // The introductory screen does not read or discard keyboard input.
@@ -1598,7 +1598,7 @@ void cmd_intro(const char* arg){
 const Cmd CMDS[] = {
     {"audio",    cmd_audio,    "stav zvuku, audio test|stop|hda"},
     {"intro",    cmd_intro,    "uvitaci animace (on|off|preview)"},
-    {"jarvis",   cmd_jarvis,   "offline asistent EnoaOS (jarvis pomoc)"},
+    {"enoak",   cmd_assistant,   "offline asistent EnoaOS (enoak pomoc)"},
     {"help",     cmd_help,     "tento seznam"},
     {"web",cmd_web,"Enoa Web [http://server/cesta]"},
     {"net",cmd_net,"sitovy adapter, IPv4, brana a DNS"},
@@ -1888,7 +1888,7 @@ void run(const enoa::BootInfo* bi) {
 void session() {
     web_url[0]=0; back_count=0; browse_clipboard[0]=0;
     logout_requested = false;
-    studio_project[0]=0;jarvis_input[0]=jarvis_reply[0]=0;jarvis_confirm=false;jarvis_decoder.reset();
+    studio_project[0]=0;assistant_input[0]=assistant_reply[0]=0;assistant_confirm=false;assistant_decoder.reset();
     refresh_desktop();
     kprintf("\nEnoa Terminal - vlastni prikazovy radek EnoaOS\n");
     kprintf("\nNapis ");
