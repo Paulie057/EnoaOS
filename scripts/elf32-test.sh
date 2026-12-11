@@ -32,7 +32,8 @@ for label in 'ELF32: pouzij experimentalni run32' 'run32 vyzaduje ELF32' \
     grep -Fq "$label" "$log" || { cat "$log"; exit 1; }
 done
 test "$(grep -Fc '[hello32 skoncil s kodem 32]' "$log")" -eq 2
-test "$(grep -Fc '[x86demo skoncil s kodem 33]' "$log")" -eq 2
+test "$(grep -Fc '[x86demo skoncil s kodem 33]' "$log")" -eq 1
+test "$(grep -Fc '[/Program Files (x86)/x86demo/x86demo skoncil s kodem 33]' "$log")" -eq 1
 test "$(grep -Fc 'ELF32: pouzij experimentalni run32' "$log")" -eq 2
 mcopy -i "$tmp/disk.img@@1M" "::/Program Files (x86)/x86demo/x86demo" "$tmp/installed32"
 mcopy -i "$tmp/disk.img@@1M" ::/bin/demo32 "$tmp/original32"
