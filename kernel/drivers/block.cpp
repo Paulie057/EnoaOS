@@ -17,7 +17,7 @@ bool part_read(BlockDevice* d, uint64_t lba, uint32_t cnt, void* buf) {
     return block::read(d->parent, d->offset + lba, cnt, buf);
 }
 bool part_write(BlockDevice* d, uint64_t lba, uint32_t cnt, const void* buf) {
-    if (lba + cnt > d->sectors) return false;
+    if (lba > d->sectors || cnt > d->sectors-lba) return false;
     return block::write(d->parent, d->offset + lba, cnt, buf);
 }
 
@@ -65,6 +65,7 @@ void scan(BlockDevice* disk) {
 
     auto* gpt = (GptHeader*)(sec + 512);
     if (!memcmp(gpt->sig, "EFI PART", 8)) {
+        if(disk->logical_block>512){kfree(sec);return;}
         uint32_t esize = gpt->entry_size, count = gpt->entry_count > 128 ? 128 : gpt->entry_count;
         // Current GPT parser supports 512-byte logical sectors only.
         if(!count||esize<128||esize>4096||(esize%128)||gpt->header_size<92||gpt->header_size>512||
@@ -74,7 +75,6 @@ void scan(BlockDevice* disk) {
         auto* ents = (uint8_t*)kmalloc(secs * 512);
         if (!ents){kfree(sec);return;}
         if (block::read(disk, gpt->entries_lba, secs, ents)) {
-            int idx = 1;
             for (uint32_t i = 0; i < count; i++) {
                 auto* e = (GptEntry*)(ents + i * esize);
                 static const uint8_t zero[16] = {};
@@ -83,7 +83,7 @@ void scan(BlockDevice* disk) {
                                 !memcmp(e->type, BDP_GUID, 16) ? "Basic data" : "GPT";
                 if(!boot_volume::partition_bounds(disk->sectors,e->first,e->last)||
                    e->first<gpt->first_usable||e->last>gpt->last_usable||!boot_volume::nonzero(e->guid,16))continue;
-                add_partition(disk, idx++, e->first, e->last - e->first + 1, t,e->guid);
+                add_partition(disk, int(i)+1, e->first, e->last - e->first + 1, t,e->guid);
             }
         }
         kfree(ents);
@@ -134,12 +134,12 @@ BlockDevice* find(const char* name) {
 }
 
 bool read(BlockDevice* d, uint64_t lba, uint32_t cnt, void* buf) {
-    if (!d || !d->read || lba + cnt > d->sectors) return false;
+    if (!d || !d->read || lba > d->sectors || cnt > d->sectors-lba) return false;
     return d->read(d, lba, cnt, buf);
 }
 
 bool write(BlockDevice* d, uint64_t lba, uint32_t cnt, const void* buf) {
-    if (!d || !d->write || lba + cnt > d->sectors) return false;
+    if (!d || !d->write || lba > d->sectors || cnt > d->sectors-lba) return false;
     return d->write(d, lba, cnt, buf);
 }
 
