@@ -34,6 +34,17 @@ jobs:
           make -j"$(nproc)"
           make iso update
 
+      - name: Experimental native i386 execution
+        run: bash scripts/elf32-test.sh build/enoaos.img /usr/share/OVMF/OVMF_CODE_4M.fd /usr/share/OVMF/OVMF_VARS_4M.fd build/elf32
+      - name: Upload native i386 execution log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: enoaos-elf32
+          path: build/elf32.serial.txt
+          if-no-files-found: warn
+          retention-days: 30
+
       - name: Capture current developer desktop (QEMU)
         continue-on-error: true
         run: bash scripts/desktop-screenshot.sh build/enoaos.img /usr/share/OVMF/OVMF_CODE_4M.fd /usr/share/OVMF/OVMF_VARS_4M.fd build/desktop-current
