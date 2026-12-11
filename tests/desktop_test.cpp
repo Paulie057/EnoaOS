@@ -222,6 +222,31 @@ static void check_window_composition() {
     for(unsigned i=0;i<16;i++){assert(p[i]==guard);assert(p[16+pitch*h+i]==guard);}
 }
 
+static void check_resize() {
+    constexpr unsigned w=1280,h=800,pitch=w+8;
+    constexpr uint32_t guard=0xDEADBEEF;
+    std::vector<uint32_t> p(pitch*h+32,guard);
+    enoa::Framebuffer fb{};
+    fb.virt=(uint64_t)(p.data()+16);fb.width=w;fb.height=h;fb.pitch=pitch*4;fb.bpp=32;fb.format=enoa::FB_BGRX;
+    console::init(fb);console::set_watermark(nullptr,nullptr);console::set_desktop(true);
+    console::write("retained text");
+    console::pointer_enable();
+    unsigned cols=console::cols(),rows=console::rows();
+    int tw=1152,th=560;
+    // The normal Terminal rectangle at 1280x800 is x=64,y=64,w=1152,h=560.
+    console::pointer_event(-2000,-2000,0);
+    console::pointer_event(64+tw-2,64+th-2,1);
+    console::pointer_event(-160,-96,1);
+    assert(console::cols()==cols && console::rows()==rows); // preview only
+    console::pointer_event(0,0,0);
+    assert(console::cols()==cols-20 && console::rows()==rows-6);
+    console::toggle_maximize_focused();
+    console::toggle_maximize_focused();
+    assert(console::cols()==cols-20 && console::rows()==rows-6);
+    for(unsigned y=0;y<h;y++)for(unsigned x=w;x<pitch;x++)assert(p[16+y*pitch+x]==guard);
+    for(unsigned i=0;i<16;i++){assert(p[i]==guard);assert(p[16+pitch*h+i]==guard);}
+}
+
 static void check_maximize(unsigned w,unsigned h,unsigned format) {
     constexpr uint32_t guard=0xDEADBEEF;
     unsigned pitch=w+8;
@@ -298,5 +323,6 @@ int main() {
     check_interaction(400,300);
     check_interaction(1280,800);
     check_window_composition();
+    check_resize();
     std::puts("PASS: desktop restore, hidden output, scroll clipping, framebuffer bounds, RGB/BGR, pointer and Unicode previews");
 }
