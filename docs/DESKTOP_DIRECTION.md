@@ -104,3 +104,7 @@ Original blue/teal layered wallpaper, a wide translucent taskbar at desktop reso
 ## Aurora applications — first light surface pass
 
 Files, Settings, Enoa Web, EnoaK, Security and the spacious launcher use coordinated pale blue surfaces and dark high-contrast text. Terminal remains dark. Existing hit geometry, file operations and scanner behaviour are unchanged. This is a fixed first-pass palette, not yet a user-selectable global theme. No invented services or device data.
+
+## Task Manager and device status
+
+A retained native Task Manager displays actual aggregate scheduler CPU samples, physical RAM, and a bounded snapshot of live threads (TID, name, state, kernel/user, cumulative CPU time). The first sample is unavailable rather than a fabricated zero. It refreshes while visible, opens from the dock, spacious Start and `taskmgr`, and has no termination control yet. Rows beyond visible space are not yet scrollable. RTC UTC date/time, current network status and experimental audio availability are displayed in the wide taskbar. PCI class 02:80 indicates a possible wireless/other network controller, not an actual Wi-Fi link; it has no driver in this release. Battery/charging needs validated ACPI AML and EC support and remains absent rather than displaying a fake percentage. CI adds a real Task Manager screenshot. Original icon art is generated locally by mkicons.py.

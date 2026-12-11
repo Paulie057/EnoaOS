@@ -37,7 +37,7 @@ bool desktop_enabled();
 void set_terminal_title(const char* title); // retained terminal window title
 void show_terminal(bool visible); // false = show desktop (minimize all)
 bool terminal_visible();
-enum class Overlay { None, Start, Settings, Login, Update, Files, Browser, Wizard, Assistant, Security, Startup };
+enum class Overlay { None, Start, Settings, Login, Update, Files, Browser, Wizard, Assistant, Security, Tasks, Startup };
 Overlay overlay();
 // Restore an existing app without replacing its retained content.
 bool activate_window(Overlay app);
@@ -47,6 +47,15 @@ void close_focused();
 void toggle_start();
 enum class SecurityResult { NotScanned, TestMatch, NoKnownMatch, Error, Scanning };
 void show_security(SecurityResult result,const char* path="");
+constexpr unsigned TASK_ROWS_MAX=128;
+struct TaskRow { char id[24], name[24], state[16], cpu_ms[24]; bool kernel; };
+struct TaskSnapshot {
+    TaskRow rows[TASK_ROWS_MAX]; unsigned count, cpu_percent; bool cpu_valid;
+    uint64_t ram_used, ram_total;
+    char memory[48], cpu[24];
+};
+void show_tasks();
+void set_tasks(const TaskSnapshot& snapshot);
 void show_assistant(const char* question,const char* answer);
 void show_settings(const char* layout, const char* wallpaper, const char* edition, const char* version="");
 void select_item(unsigned index);
@@ -66,7 +75,7 @@ namespace console {
 struct FileRow { char name[128];bool dir; };
 // Desktop file snapshot: shell owns VFS access, renderer only owns copied rows.
 constexpr unsigned DESKTOP_ITEMS_MAX=32;
-enum DesktopEvent : int { DesktopOpen=256, DesktopFolder, DesktopNewFolder, DesktopRefresh, DesktopTrash, DesktopTemp, FileTrash, FileRestore, FileDelete, FileClear, DesktopPrograms, DesktopProgramData, AssistantOpen, AssistantVersion, AssistantMemory, AssistantProject, SecurityScan, SecurityOpen };
+enum DesktopEvent : int { DesktopOpen=256, DesktopFolder, DesktopNewFolder, DesktopRefresh, DesktopTrash, DesktopTemp, FileTrash, FileRestore, FileDelete, FileClear, DesktopPrograms, DesktopProgramData, AssistantOpen, AssistantVersion, AssistantMemory, AssistantProject, SecurityScan, SecurityOpen, TasksOpen };
 void set_desktop_items(const FileRow* rows,unsigned count);
 bool take_desktop_item(FileRow& row);
 void show_files(const char* path,const FileRow* rows,unsigned count,unsigned selected,const char* preview,const char* message,const char* input=nullptr,bool profile_home=false,bool trash_view=false,bool temp_view=false);
@@ -77,6 +86,7 @@ void pointer_enable();
 void set_input_layout(bool cz);
 bool browser_can_scroll();
 void set_indicators(const char* network,const char* clock);
+void set_tray(const char* date,bool wireless_detected,bool audio_ready);
 void show_browser(const char* address,const char* body,const char* footer,bool editing,unsigned scroll);
 
 }

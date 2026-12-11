@@ -84,7 +84,35 @@ static void on_breakpoint(InterruptFrame* f) {
 
 // Kernel thread: refreshes the status bar once a second.
 static void statusd(void*) {
+    bool wireless=false;
+    for(int i=0;i<pci::count();i++){
+        const auto& d=pci::get(i);
+        if(d.class_code==2&&d.subclass==0x80)wireless=true;
+    }
+    auto previous=sched::cpu_sample();
+    static console::TaskSnapshot tasks{};
     for (;;) {
+        auto current=sched::cpu_sample();
+        uint64_t total=current.total-previous.total,busy=current.busy-previous.busy;
+        previous=current;
+        tasks.cpu_valid=total!=0;
+        tasks.cpu_percent=total?unsigned(busy*100/total):0;
+        if(tasks.cpu_percent>100)tasks.cpu_percent=100;
+        tasks.ram_used=pmm::used_bytes();tasks.ram_total=pmm::total_bytes();
+        ksnprintf(tasks.memory,sizeof(tasks.memory),"%lu / %lu MiB",tasks.ram_used>>20,tasks.ram_total>>20);
+        if(tasks.cpu_valid)ksnprintf(tasks.cpu,sizeof(tasks.cpu),"%u %%",tasks.cpu_percent);
+        else ksnprintf(tasks.cpu,sizeof(tasks.cpu),"--");
+        tasks.count=0;
+        sched::for_each([](Thread* t,void* context){
+            auto& out=*static_cast<console::TaskSnapshot*>(context);
+            if(t->state==ThreadState::Dead||out.count>=console::TASK_ROWS_MAX)return;
+            auto& row=out.rows[out.count++];
+            ksnprintf(row.id,sizeof(row.id),"%lu",t->id);
+            ksnprintf(row.name,sizeof(row.name),"%s",t->name);
+            ksnprintf(row.state,sizeof(row.state),"%s",sched::state_name(t->state));
+            ksnprintf(row.cpu_ms,sizeof(row.cpu_ms),"%lu",t->cpu_ticks*(1000/timer::HZ));
+            row.kernel=t->proc==nullptr;
+        },&tasks);
         uint64_t s = timer::uptime_ms() / 1000;
         char right[96];
         ksnprintf(right, sizeof(right), "RAM %lu/%lu MiB  |  heap %lu KiB  |  %02lu:%02lu:%02lu",
@@ -96,6 +124,9 @@ static void statusd(void*) {
         {
             IrqGuard g;
             console::set_indicators(network::status(),clock);
+            char date[16];ksnprintf(date,sizeof(date),"%02u.%02u.%04u",unsigned(now.day),unsigned(now.month),unsigned(now.year));
+            console::set_tray(date,wireless,audio::available());
+            console::set_tasks(tasks);
             char left[48];
             ksnprintf(left, sizeof(left), "EnoaOS %s %s | %s", ENOA_VERSION, license::edition_name(license::current().edition),
                       keyboard::layout() == keyboard::Layout::CZ ? "CZ" : "US");
