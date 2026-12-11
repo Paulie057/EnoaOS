@@ -191,6 +191,12 @@ bool browse_key(uint8_t c){
 }
 
 void desktop_action(int action){
+    if(action==console::DesktopPrograms||action==console::DesktopProgramData){
+        const char* path=action==console::DesktopPrograms?app_layout::NATIVE:app_layout::DATA;
+        vfs::Inode node;
+        if(!vfs::lookup(path,node)||!node.dir)return;
+        memcpy(browse_path,path,strlen(path)+1);browse_refresh();return;
+    }
     if(action==console::FileClear){
         if(console::overlay()!=console::Overlay::Files||browse_editing||browse_confirmation||
            (!browse_special("Trash")&&!browse_special("Temp")))return;
