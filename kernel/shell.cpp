@@ -91,7 +91,7 @@ void settings_window(const char* wallpaper_note = nullptr, bool saved = true) {
     if (!saved) layout = "Zmeneno, ale neulozeno na disk";
     IrqGuard g;
     console::show_settings(layout, wallpaper_note ? wallpaper_note : appearance::current_theme(),
-                           license::edition_name(license::current().edition));
+                           license::edition_name(license::current().edition), ENOA_VERSION " " ENOA_CODENAME);
 }
 
 console::FileRow desktop_rows[console::DESKTOP_ITEMS_MAX];
