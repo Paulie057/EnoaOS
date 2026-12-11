@@ -299,3 +299,49 @@ jobs:
       - uses: actions/checkout@v4
       - name: License headers
         run: scripts/check-headers.sh
+
+  aurora-design-review:
+    name: Gemini visual review (advisory)
+    needs: desktop-screenshots
+    # Never run the secret-bearing review for forks or non-owner PR actors.
+    if: ${{ github.actor == github.repository_owner && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: enoaos-desktop-current
+          path: review-images
+      - name: Review synthetic guest screenshots
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GEMINI_MODEL: ${{ vars.GEMINI_MODEL }}
+        run: |
+          mkdir -p review-output
+          if [[ -z "$GEMINI_API_KEY" ]]; then
+            echo "SKIPPED: GEMINI_API_KEY is unavailable to this workflow" > review-output/status.txt
+            exit 0
+          fi
+          brief="$(sed -n '/^## Aurora — approved visual target, 2026-12-11$/,/^## Files home — first reference-composition milestone$/p' docs/DESKTOP_DIRECTION.md)"
+          brief="$brief
+          Zhodnoť skutečné screenshoty proti této specifikaci. U každého snímku uveď 3 nejvýraznější vizuální odchylky, přesné návrhy rozměrů a barev, prioritu P0/P1/P2 a měřitelný způsob ověření. Rozliš implementované funkce od konceptu. Zaměř se na vlastní ikony, proporce, typografii, tapetu a jednotný glass vzhled. Nežádej přístupové údaje a nevymýšlej hardware ani služby. Přiložené snímky jsou syntetické QEMU testy, nikoli uživatelská data."
+          if python3 tools/design-review.py --additional review-images/desktop-current-files-home.png --additional review-images/desktop-current-start.png --additional review-images/desktop-current-login.png -- review-images/desktop-current-plain.png "$brief" > review-output/design-review.md; then
+            echo "SUCCESS: Gemini returned a review" > review-output/status.txt
+          else
+            rm -f review-output/design-review.md
+            echo "FAILED: Gemini review unavailable; check model, API access and quota" > review-output/status.txt
+            echo "::warning::Optional Gemini design review failed; functional CI remains independent"
+          fi
+      - name: Upload advisory design review
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: enoaos-gemini-design-review
+          path: review-output/
+          if-no-files-found: warn
+          retention-days: 30

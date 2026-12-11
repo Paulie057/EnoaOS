@@ -133,3 +133,7 @@ Priority: Files home composition and common window chrome, then wallpaper qualit
 ## Files home — first reference-composition milestone
 
 Native home dashboard on large windows (780×420 minimum): welcome banner, profile quick-access tiles and sidebar, real root VFS total/free capacity when supported, navigation to normal list and Enoa Security. No invented drives, cloud, tabs or search. Small windows fall back to existing list; hidden row operations are suppressed while dashboard is visible. CI captures the actual Files home independently from the existing icon view. Further layout refinement and artwork remain outstanding.
+
+## Automated Gemini feedback loop
+
+After the required desktop screenshot job, the owner-only trusted-repository CI review sends four synthetic guest PNGs (desktop, Files home, Start, login) and the approved written design brief to the existing Gemini API. It uses repository secret GEMINI_API_KEY and optional variable GEMINI_MODEL; no key is printed or stored in artifacts. A single bounded request returns an advisory Czech Markdown report and explicit status artifact enoaos-gemini-design-review. Missing credentials or an API failure are recorded separately and do not bypass functional tests. Recommendations must be reviewed manually before implementation. This compares against the written specification, not the original concept image, which is not committed.
