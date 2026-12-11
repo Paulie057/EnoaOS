@@ -53,7 +53,7 @@ using wm::Window;
 using console::Overlay;
 
 bool modal() {
-    return active_overlay==Overlay::Login || active_overlay==Overlay::Update || active_overlay==Overlay::Wizard;
+    return active_overlay==Overlay::Login || active_overlay==Overlay::Update || active_overlay==Overlay::Wizard || active_overlay==Overlay::Startup;
 }
 Window window_for(Overlay o) {
     switch(o) {
@@ -167,7 +167,7 @@ inline volatile uint32_t* line_ptr(uint32_t y) { return (volatile uint32_t*)(fb 
 
 void hide_pointer(){if(!pointer_drawn)return;
  for(int y=0;y<22;y++)for(int x=0;x<16;x++){int xx=oldx+x,yy=oldy+y;if(xx>=int(fb_w)||yy>=int(fb_h))continue;auto* p=line_ptr(yy)+xx;unsigned i=y*16+x;if(*p==painted_pointer[i])*p=saved_pointer[i];}pointer_drawn=false;}
-void draw_pointer(){if(!pointer_on||!desktop||pointer_drawn)return;oldx=mx;oldy=my;
+void draw_pointer(){if(!pointer_on||!desktop||pointer_drawn||active_overlay==console::Overlay::Startup)return;oldx=mx;oldy=my;
  for(int y=0;y<22;y++)for(int x=0;x<16;x++){int xx=mx+x,yy=my+y;if(xx>=int(fb_w)||yy>=int(fb_h))continue;auto* p=line_ptr(yy)+xx;unsigned i=y*16+x;saved_pointer[i]=*p;if((y<18&&x<=y/2)||(y>=12&&x>=5&&x<=7))*p=px(x==0||x==y/2?0x101827:0xFFFFFF);painted_pointer[i]=*p;}pointer_drawn=true;}
 void render_cell(uint32_t col, uint32_t row) {
     if (desktop && !composing_terminal && (!visible || active_overlay != console::Overlay::None)) return;
@@ -1014,7 +1014,53 @@ void paint_memory_widget() {
     scaled_text(x+14, 80, memory, 0xEDF5FC, 1);
 }
 
+bool startup_welcome=false;
+unsigned startup_frame=0;
+void paint_startup(){
+    constexpr unsigned bg=0x07121D,dim=0x18394C,teal=0x70D6E6;
+    console::fill_rect(0,0,fb_w,fb_h,bg);
+    int w=fb_w,h=fb_h,cx=w/2,cy=h/2-24;
+    int radius=h/4;if(radius>w/5)radius=w/5;if(radius>132)radius=132;
+    unsigned phase=startup_frame;
+    for(int x=0;x<w;x+=48)console::fill_rect(x,0,1,h,0x0C2030);
+    for(int y=0;y<h;y+=32)console::fill_rect(0,y,w,1,0x0C2030);
+    // Integer radial geometry, no floating point or unbounded allocation.
+    for(int dy=-radius-4;dy<=radius+4;dy++)for(int dx=-radius-4;dx<=radius+4;dx++){
+        int d=dx*dx+dy*dy;
+        unsigned color=0;
+        if(d>=(radius-1)*(radius-1)&&d<=(radius+1)*(radius+1))color=dim;
+        int r=radius-10;
+        if(d>=(r-2)*(r-2)&&d<=(r+1)*(r+1)){
+            unsigned sector=(dy<0?0:4)+(dx<0?0:2)+((dx<0?-dx:dx)>(dy<0?-dy:dy)?1:0);
+            color=((sector+phase)%8<3)?teal:0x245568;
+        }
+        r=radius-22;
+        if(d>=(r-1)*(r-1)&&d<=r*r)color=0x32677D;
+        r=radius-28;
+        if(d<=r*r)color=0x0D2433;
+        if(color)console::fill_rect(cx+dx,cy+dy,1,1,color);
+    }
+    const int wave[]={9,15,28,44,31,16,8};
+    for(int i=0;i<7;i++){
+        int height=wave[(i+phase)%7]*radius/75;
+        round_rect(cx+(i-3)*9-2,cy-height/2,4,height,2,teal);
+    }
+    auto centered=[&](int y,const char* label,unsigned color,unsigned scale){
+        int n=strlen(label)*8*scale;
+        if(n>w-16){scale=1;n=strlen(label)*8;}
+        if(n<=w-16)scaled_text((w-n)/2,y,label,color,scale);
+    };
+    scaled_text(16,16,"ENOA SYSTEMS",0x74B6C7,1);
+    centered(cy+radius+12,startup_welcome?"J.A.R.V.I.S.":"EnoaOS",teal,2);
+    centered(cy+radius+48,startup_welcome?"Welcome home, sir.":"System ready",0xE2F4FA,1);
+    centered(h-42,startup_welcome?"SESSION AUTHENTICATED":"LOCAL STARTUP",0x6593A7,1);
+    int bw=w/3;
+    round_rect((w-bw)/2,h-17,bw,4,2,dim);
+    int progress=bw*int(phase+1)/int(console::STARTUP_FRAMES);
+    if(progress>0)round_rect((w-bw)/2,h-17,progress,4,2,teal);
+}
 void paint_desktop() {
+    if(active_overlay==Overlay::Startup){paint_startup();return;}
     for (uint32_t y = 0; y < fb_h; y++) {
         auto* line = line_ptr(y);
         uint32_t base = bg_at(y);
@@ -1186,6 +1232,14 @@ void show_login(const char* username, unsigned chars, bool secret, const char* m
     hide_pointer(); if (existing) {paint_auth();draw_pointer();} else repaint();
 }
 
+void show_startup(bool welcome,unsigned frame){
+    if(!desktop||!ready)return;
+    cancel_drag();cancel_resize();desktop_menu=false;
+    startup_welcome=welcome;
+    startup_frame=frame<STARTUP_FRAMES?frame:STARTUP_FRAMES-1;
+    active_overlay=Overlay::Startup;
+    repaint();
+}
 void show_update(const char* message) {
     unsigned i = 0; for (; message[i] && i < sizeof(auth_message) - 1; i++) auth_message[i] = message[i]; auth_message[i] = 0;
     active_overlay = Overlay::Update;
@@ -1265,7 +1319,7 @@ void set_status(const char* left, const char* right) {
     i = 0;
     for (; right[i] && i + 1 < sizeof(status_right); i++) status_right[i] = right[i];
     status_right[i] = 0;
-    if (active_overlay == Overlay::Login || active_overlay == Overlay::Update || active_overlay == Overlay::Wizard) return;
+    if (modal()) return;
     hide_pointer(); paint_status(); paint_memory_widget(); draw_pointer();
 }
 
@@ -1496,7 +1550,7 @@ bool take_desktop_item(FileRow& row){
     row=desktop_pending;desktop_pending_valid=false;return true;
 }
 int pointer_event(int dx,int dy,uint8_t b){
- if(!desktop||!pointer_on)return 0;
+ if(!desktop||!pointer_on||active_overlay==Overlay::Startup)return 0;
  int old_hover = dock_hit(mx,my);
  hide_pointer();mx+=dx;my+=dy;if(mx<0)mx=0;if(my<0)my=0;if(mx>=int(fb_w))mx=fb_w-1;if(my>=int(fb_h))my=fb_h-1;
  bool click=(b&1)&&!(buttons&1),right=(b&2)&&!(buttons&2);buttons=b;int key=0;
