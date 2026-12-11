@@ -81,10 +81,10 @@ bool has_key() { return head != tail; }
 
 void inject_scancode(uint8_t byte) { IrqGuard g; deliver(byte); }
 
-int getchar_interruptible(volatile bool* abort) {
+int getchar_interruptible(volatile bool* abort,bool desktop_events) {
     for(;;){
         mouse::Event e;
-        while(mouse::poll(e)){IrqGuard g;int c=console::pointer_event(e.dx,e.dy,e.buttons);if(c)return c;}
+        while(mouse::poll(e)){IrqGuard g;int c=console::pointer_event(e.dx,e.dy,e.buttons);if(c && (c<256 || desktop_events))return c;}
         IrqGuard g;
         if(head!=tail){char c=buffer[tail];tail=(tail+1)%BUF;return (uint8_t)c;}
         if(abort&&*abort)return -1;
@@ -96,10 +96,10 @@ int getchar_interruptible(volatile bool* abort) {
 // Kernel screens (shell, menus, file manager) keep their old key codes: an
 // arrow sequence becomes 16 (up) or 14 (down), other sequences are dropped.
 // The sequence was queued in one piece, so its bytes are already buffered.
-char getchar() {
+int get_event() {
     for (;;) {
-        int c = getchar_interruptible(nullptr);
-        if (c != 27) return (char)c;
+        int c = getchar_interruptible(nullptr,true);
+        if (c != 27) return c;
         IrqGuard g;
         if (head == tail || buffer[tail] != '[') return 27;         // a plain Esc
         tail = (tail + 1) % BUF;
@@ -111,6 +111,10 @@ char getchar() {
         if (final == 'A') return 16;
         if (final == 'B') return 14;
     }
+}
+
+char getchar() {
+    for(;;){int c=get_event();if(c>=0&&c<256)return (char)c;}
 }
 
 void wake_readers() { readers.wake_all(); }
