@@ -24,7 +24,20 @@ int main(){for(unsigned w:{400u,800u,1280u}){
    assert(console::pointer_event(x+44,68+120,1)==0); // heading is not a shortcut
    console::pointer_event(0,0,0);
  }
+ console::show_files("/home/test",rows,1,0,"","test");
+ console::FilesHome info{};info.folders=1u;info.total=1024u*1024u;info.free=512u*1024u;
+ console::show_files_home(info);
+ if(w==1280){
+   assert(console::files_home_visible());
+   auto click=[](int x,int y){console::pointer_event(-2000,-2000,0);int e=console::pointer_event(x,y,1);console::pointer_event(0,0,0);return e;};
+   assert(click(80+222,68+205)==profile::FOLDERS[0].key);
+   assert(click(80+410,68+205)==0); // nonexistent folder
+   assert(click(80+40,68+382)==console::FilesList);
+   assert(click(80+220,68+320)==24);
+   assert(click(80+220,68+390)==console::SecurityOpen);
+ }else assert(!console::files_home_visible());
  console::show_files("/home/test",rows,1,0,"","name","NewFolder");
+ assert(!console::files_home_visible());
  assert(console::overlay()==console::Overlay::Files);
  for(int i=0;i<16;i++){assert(p[i]==0);assert(p[w*h+16+i]==0);}
  }puts("PASS: file-window drag, relocated toolbar hit test, folder input, framebuffer guards");}

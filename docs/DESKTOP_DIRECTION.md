@@ -129,3 +129,7 @@ The owner's supplied 1536 × 961 desktop concept is the primary visual acceptanc
 - **Verification:** actual QEMU screenshots of desktop, Files home, Start, login, Settings, Task Manager and Enoa Security should be compared against the reference composition. Concept render and current build screenshots must remain clearly distinguished. The provided illustration is not itself an icon pack or wallpaper asset; recreate original artwork rather than baking its UI into the wallpaper.
 
 Priority: Files home composition and common window chrome, then wallpaper quality and taskbar proportions, then functional search/tabs and remaining application layouts. Continue existing hardware and CI work without claiming physical device support until validated.
+
+## Files home — first reference-composition milestone
+
+Native home dashboard on large windows (780×420 minimum): welcome banner, profile quick-access tiles and sidebar, real root VFS total/free capacity when supported, navigation to normal list and Enoa Security. No invented drives, cloud, tabs or search. Small windows fall back to existing list; hidden row operations are suppressed while dashboard is visible. CI captures the actual Files home independently from the existing icon view. Further layout refinement and artwork remain outstanding.
