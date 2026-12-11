@@ -33,6 +33,7 @@ void set_watermark(const char* line1, const char* line2);
 // Switching between desktop and full-screen console clears the terminal.
 void set_desktop(bool enabled);
 bool desktop_enabled();
+void set_terminal_title(const char* title); // retained terminal window title
 void show_terminal(bool visible); // false = show desktop (minimize all)
 bool terminal_visible();
 enum class Overlay { None, Start, Settings, Login, Update, Files, Browser, Wizard };
