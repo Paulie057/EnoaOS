@@ -751,6 +751,7 @@ void paint_files(){
  if(file_trash_view||file_temp_view){
     if(file_trash_view)text(x+224,y+46,"Obnovit",0x8ABFFF,TERM_BG);
     text(x+(file_trash_view?304:224),y+46,"Smazat",0xE9A9A9,TERM_BG);
+    if(w>=600)text(x+400,y+46,file_trash_view?"Vysypat koš":"Vyčistit",0xE9A9A9,TERM_BG);
  }else if(w>=600){
     text(x+224,y+46,"+ Složka",0x8ABFFF,TERM_BG);text(x+328,y+46,"Kopírovat",0x8ABFFF,TERM_BG);text(x+440,y+46,"Vložit",0x8ABFFF,TERM_BG);
     text(x+520,y+46,"Do koše",0xE9A9A9,TERM_BG);
@@ -1388,6 +1389,7 @@ void show_browser(const char* address,const char* body,const char* footer,bool e
 void set_input_layout(bool cz){if(input_cz==cz)return;input_cz=cz;if(ready&&active_overlay==Overlay::Login){hide_pointer();paint_auth();draw_pointer();}}
 void pointer_enable(){pointer_on=true;mx=fb_w/2;my=fb_h/2;draw_pointer();}
 unsigned picked_file(){return file_selected;}
+void set_file_icon_view(bool enabled){file_icon_view=enabled;update_file_page();if(desktop)repaint();}
 void show_files(const char* path,const FileRow* rows,unsigned count,unsigned selected,const char* preview,const char* message,const char* input,bool profile_home,bool trash_view,bool temp_view){
  auto copy=[](char* d,const char* src,unsigned cap){unsigned i=0;for(;src[i]&&i+1<cap;i++)d[i]=src[i];d[i]=0;};
  file_profile_home=profile_home;file_trash_view=trash_view;file_temp_view=temp_view;
@@ -1583,7 +1585,7 @@ int pointer_event(int dx,int dy,uint8_t b){
  else if(active_overlay==Overlay::Files){
  auto box=window_box(Window::Files);int x=box.x,y=box.y,w=box.w,h=box.h;
  if(mx>=x&&mx<x+w&&my>=y&&my<y+h){
- if(my>=y+36&&my<y+68){int xx=mx-x;if(xx<112)key='\b';else if(xx<216)key=18;else if(file_trash_view||file_temp_view){if(file_trash_view&&xx<300)key=FileRestore;else if(xx<(file_trash_view?368:300))key=FileDelete;}else if(w>=600){if(xx<320)key=15;else if(xx<432)key=3;else if(xx<512)key=22;else if(xx<600)key=FileTrash;}else if(xx<304)key=FileTrash;}
+ if(my>=y+36&&my<y+68){int xx=mx-x;if(xx<112)key='\b';else if(xx<216)key=18;else if(file_trash_view||file_temp_view){if(file_trash_view&&xx<300)key=FileRestore;else if(xx<(file_trash_view?368:300))key=FileDelete;else if(w>=600&&xx>=392&&xx<504)key=FileClear;}else if(w>=600){if(xx<320)key=15;else if(xx<432)key=3;else if(xx<512)key=22;else if(xx<600)key=FileTrash;}else if(xx<304)key=FileTrash;}
  else if(!file_editing&&!file_preview[0]&&w>=600&&h>=242&&my>=y+72&&my<y+100&&mx>=x+w-64){file_icon_view=!file_icon_view;update_file_page();repaint();return 0;}
  else if(files_sidebar_width()&&mx<x+int(files_sidebar_width())&&my>=y+108){
     if(my>=y+int(PLACE_TOP)){
