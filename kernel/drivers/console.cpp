@@ -2,6 +2,7 @@
 // Copyright (c) 2026 EnoaSoft. All rights reserved.
 #include "console.h"
 #include "window_stack.h"
+#include "window_geometry.h"
 #include "../lib/string.h"
 #include "../lib/print.h"
 #include "../../common/utf8.h"
@@ -71,10 +72,16 @@ void open_window(Window w) {
     sync_focus();
 }
 
-int files_x=16,files_y=48,browser_x,browser_y,settings_x,settings_y;
+using Surface=wm::Rect;
+wm::Placement placements[wm::CAPACITY];
+Surface workspace(){return wm::work_area(int(fb_w),int(fb_h));}
+Surface window_box(Window id){
+    if(unsigned(id)>=wm::CAPACITY)return {};
+    return placements[unsigned(id)].box(workspace());
+}
 Window drag=Window::None;int grab_x,grab_y;
-unsigned files_width(){return fb_w>=800?fb_w-160:fb_w-32;}
-unsigned files_height(){return fb_h>=500?fb_h-180:fb_h-128;}
+unsigned files_width(){return unsigned(window_box(Window::Files).w);}
+unsigned files_height(){return unsigned(window_box(Window::Files).h);}
 char file_input[64];bool file_editing;
 
 console::FileRow file_rows[128];unsigned file_count,file_selected,file_offset;
@@ -303,26 +310,66 @@ void shadow(uint32_t x, uint32_t y, uint32_t w, uint32_t h) {
     round_rect(x + 3, y + 4, w, h, 12, 0x020610, 90);
 }
 
-void layout() {
-    view_x = view_y = 0;
-    uint32_t w = fb_w, h = fb_h;
-    if (desktop) {
-        uint32_t margin = fb_w >= 800 ? 64 : 16;
-        win_x = margin; win_y = 64;
-        win_w = ((fb_w - margin * 2 - 16) / CW) * CW + 16;
-        win_h = ((fb_h - win_y - PANEL_H - 72 - TITLE_H - 16) / CH) * CH + TITLE_H + 16;
-        view_x = win_x + 8;
-        view_y = win_y + TITLE_H + 8 - CH; // text begins at row 1
-        w = win_w - 16;
-        h = win_h - TITLE_H - 16 + CH;
+// Change terminal dimensions without writing beyond the fixed cell backing store.
+// Keep the cursor visible and the overlapping cells; no text reflow/scrollback yet.
+void terminal_geometry(bool preserve) {
+    auto box=window_box(Window::Terminal);
+    win_x=box.x;win_y=box.y;win_w=box.w;win_h=box.h;
+    view_x=win_x+8;
+    view_y=win_y+TITLE_H+8-CH;
+    unsigned cols=(win_w-16)/CW,rows=(win_h-TITLE_H-16)/CH+1;
+    if(cols>MAX_COLS)cols=MAX_COLS;
+    if(rows>MAX_ROWS)rows=MAX_ROWS;
+    if(!cols)cols=1;
+    if(rows<2)rows=2;
+    if(preserve && (cols!=ncols || rows!=nrows)) {
+        unsigned shift=cy>=rows?cy-(rows-1):0;
+        unsigned keep_rows=nrows-1-shift;
+        if(keep_rows>rows-1)keep_rows=rows-1;
+        if(shift && keep_rows)memmove(&grid[1][0],&grid[1+shift][0],sizeof(Cell)*MAX_COLS*keep_rows);
+        unsigned keep_cols=ncols<cols?ncols:cols;
+        for(unsigned y=1;y<MAX_ROWS;y++)for(unsigned x=0;x<MAX_COLS;x++)
+            if(y>keep_rows || x>=keep_cols)grid[y][x]=Cell{' ',fg,ansi_bg};
+        cy-=shift;
+        saved_cy=saved_cy>shift?saved_cy-shift:1;
+        if(saved_cy>=rows)saved_cy=rows-1;
+        if(saved_cx>=cols)saved_cx=cols-1;
+        if(wrap_pending && cols>ncols && cx+1<cols)++cx;
+        if(cx>=cols)cx=cols-1;
+        wrap_pending=false;
     }
-    ncols = w / CW; nrows = h / CH;
-    if (ncols > MAX_COLS) ncols = MAX_COLS;
-    if (nrows > MAX_ROWS) nrows = MAX_ROWS;
-    // Supported GOP modes always fit, but tiny framebuffers still need a grid.
-    if (!ncols) ncols = 1;
-    if (nrows < 2) nrows = 2;
+    ncols=cols;nrows=rows;
     layout_watermark();
+}
+void reset_placements() {
+    int w=fb_w,h=fb_h,margin=w>=800?64:16;
+    auto area=workspace();
+    auto reset=[&](Window id,Surface box){placements[unsigned(id)].reset(box,area);};
+    int tw=((w-margin*2-16)/int(CW))*int(CW)+16;
+    int th=((h-64-int(PANEL_H)-72-int(TITLE_H)-16)/int(CH))*int(CH)+int(TITLE_H)+16;
+    reset(Window::Terminal,{margin,64,tw,th});
+    reset(Window::Files,{w>=800?80:16,48,w>=800?w-160:w-32,h>=500?h-180:h-128});
+    int bw=w>=920?840:w-32;
+    reset(Window::Browser,{(w-bw)/2,42,bw,h-42-int(PANEL_H)-12});
+    int sw=w>=800?640:w-32,sy=h>=320?44:36;
+    int sh=area.h-(sy-area.y);
+    if(sh>232)sh=232;
+    reset(Window::Settings,{(w-sw)/2,sy,sw,sh});
+}
+void layout() {
+    view_x=view_y=0;
+    if(desktop){reset_placements();terminal_geometry(false);return;}
+    ncols=fb_w/CW;nrows=fb_h/CH;
+    if(ncols>MAX_COLS)ncols=MAX_COLS;
+    if(nrows>MAX_ROWS)nrows=MAX_ROWS;
+    if(!ncols)ncols=1;
+    if(nrows<2)nrows=2;
+    layout_watermark();
+}
+void update_file_page(){
+    unsigned page=(files_height()-150)/28;
+    if(!page)page=1;
+    file_offset=(file_selected/page)*page;
 }
 
 void app_icon(unsigned x,unsigned y,unsigned id,unsigned size);
@@ -377,9 +424,21 @@ void paint_status() {
 void title_controls(unsigned x,unsigned y,unsigned w,Window id) {
     bool focused=windows.focused()==id && active_overlay!=Overlay::Start;
     const unsigned button=focused?0x35475F:0x263646;
+    round_rect(x+w-104,y+4,28,24,5,button);
     round_rect(x+w-70,y+4,28,24,5,button);
     round_rect(x+w-36,y+4,28,24,5,button);
-    console::fill_rect(x+w-61,y+17,10,1,0xC6D9E7);
+    console::fill_rect(x+w-95,y+17,10,1,0xC6D9E7);
+    auto outline=[&](unsigned xx,unsigned yy){
+        console::fill_rect(xx,yy,10,1,0xC6D9E7);
+        console::fill_rect(xx,yy+9,10,1,0xC6D9E7);
+        console::fill_rect(xx,yy,1,10,0xC6D9E7);
+        console::fill_rect(xx+9,yy,1,10,0xC6D9E7);
+    };
+    if(placements[unsigned(id)].maximized) {
+        outline(x+w-58,y+9);
+        console::fill_rect(x+w-62,y+13,10,10,button);
+        outline(x+w-62,y+13);
+    }else outline(x+w-61,y+11);
     scaled_text(x+w-26,y+8,"x",0xE6EDF7,1);
 }
 
@@ -403,7 +462,6 @@ void menu_item(uint32_t x, uint32_t y, uint32_t width, const char* label, unsign
     text(x + 12, y + 6, label, selection == index ? 0xFFFFFF : 0xB8C9DE, bg);
 }
 
-struct Surface { int x,y,w,h;bool contains(int xx,int yy)const{return xx>=x&&yy>=y&&xx<x+w&&yy<y+h;} };
 Surface dock_box(){int w=270;return {(int(fb_w)-w)/2,int(fb_h)-64,w,52};}
 Surface dock_item(const Surface& dock, int index) {
     return {dock.x + 8 + index * 64, dock.y + 4, 56, 44};
@@ -439,18 +497,6 @@ Surface shortcut_box(unsigned i) {
     return {12+int(i/rows)*92,44+int(i%rows)*88,88,84};
 }
 Surface browser_box();
-Surface window_box(Window id) {
-    switch(id) {
-    case Window::Terminal: return {int(win_x),int(win_y),int(win_w),int(win_h)};
-    case Window::Files: return {files_x,files_y,int(files_width()),int(files_height())};
-    case Window::Browser: return browser_box();
-    case Window::Settings: {
-        int w=fb_w>=800?640:fb_w-32;
-        return {settings_x,settings_y,w,fb_h>=320?232:224};
-    }
-    default: return {};
-    }
-}
 Window window_at(int x,int y) {
     for(unsigned i=windows.count();i>0;i--)
         if(window_box(windows.at(i-1)).contains(x,y)) return windows.at(i-1);
@@ -516,8 +562,7 @@ void paint_start() {
 }
 
 Surface browser_box() {
-    int w=fb_w>=920?840:fb_w-32;
-    return {browser_x,browser_y,w,int(fb_h)-42-int(PANEL_H)-12};
+    return window_box(Window::Browser);
 }
 void paint_browser() {
     auto b=browser_box(); unsigned x=b.x,y=b.y,w=b.w,h=b.h;
@@ -552,9 +597,10 @@ void paint_browser() {
     footer[n]=0;text(x+16,y+h-26,footer,0x95BECE,bg);
 }
 void paint_settings() {
-    uint32_t w = fb_w >= 800 ? 640 : fb_w - 32;
-    uint32_t h = fb_h >= 320 ? 232 : 224;
-    uint32_t x = settings_x, y = settings_y;
+    auto box=window_box(Window::Settings);
+    uint32_t x=box.x,y=box.y,w=box.w,h=box.h;
+    bool compact=h<232;
+    unsigned first=compact?62:72,second=compact?112:136;
     shadow(x, y, w, h);
     round_rect(x, y, w, h, 12, 0x20324A);
     text(x + 16, y + 8, "Nastavení EnoaOS", 0xFFFFFF, 0x20324A);
@@ -562,11 +608,11 @@ void paint_settings() {
     console::fill_rect(x + 1, y + TITLE_H, w - 2, h - TITLE_H - 1, TERM_BG);
     text(x + 16, y + 44, "Systém: EnoaOS | Edice:", 0x8FA6C4, TERM_BG);
     text(x + 200, y + 44, settings_edition, 0xE6EDF7, TERM_BG);
-    menu_item(x + 12, y + 72, w - 24, "Klávesnice: přepnout CZ / US", 0);
-    text(x + 28, y + 108, settings_layout, 0x7CCBFF, TERM_BG);
-    menu_item(x + 12, y + 136, w - 24, "Vzhled: další tapeta", 1);
-    text(x + 28, y + 172, settings_wallpaper, 0x7CCBFF, TERM_BG);
-    text(x + 16, y + 204, "Šipky / Enter | Esc zpět", 0x8FA6C4, TERM_BG);
+    menu_item(x+12,y+first,w-24,"Klávesnice: přepnout CZ / US",0);
+    text(x+28,y+first+30,settings_layout,0x7CCBFF,TERM_BG);
+    menu_item(x+12,y+second,w-24,"Vzhled: další tapeta",1);
+    text(x+28,y+second+30,settings_wallpaper,0x7CCBFF,TERM_BG);
+    text(x+16,y+(compact?170:204),"Šipky / Enter | Esc zpět",0x8FA6C4,TERM_BG);
 }
 
 // Shared geometry for drawing and hit testing the file manager navigation.
@@ -584,7 +630,7 @@ int files_place_key(unsigned i) {
     return i==0?23:i==1?24:int(profile::FOLDERS[i-2].key);
 }
 void paint_files(){
- unsigned x=files_x,y=files_y,w=files_width(),h=files_height();
+ auto box=window_box(Window::Files);unsigned x=box.x,y=box.y,w=box.w,h=box.h;
  unsigned side=files_sidebar_width();
  shadow(x,y,w,h);round_rect(x,y,w,h,12,TERM_BG);
  unsigned title=windows.focused()==Window::Files?0x20324A:0x1B2939;
@@ -797,9 +843,6 @@ void init(const enoa::Framebuffer& f) {
     rgbx = f.format == enoa::FB_RGBX;
     backdrop_scale_x = (1024u << 10) / (fb_w ? fb_w : 1);
     backdrop_scale_y = (768u << 10) / (fb_h ? fb_h : 1);
-    files_x=fb_w>=800?80:16;files_y=48;
-    browser_x=(int(fb_w)-(fb_w>=920?840:int(fb_w)-32))/2;browser_y=42;
-    settings_x=(int(fb_w)-(fb_w>=800?640:int(fb_w)-32))/2;settings_y=fb_h>=320?44:36;
     drag=Window::None;pointer_drawn=false;pointer_on=false;
     desktop = false; visible = true;
     buttons=0; selection=settings_selection=0; windows.reset(); composing_terminal=false;
@@ -878,6 +921,16 @@ void minimize_focused() {
     sync_focus(); repaint();
 }
 
+void toggle_maximize_focused() {
+    if(!desktop || modal() || active_overlay==Overlay::Start) return;
+    auto id=windows.focused();
+    if(id==Window::None)return;
+    placements[unsigned(id)].toggle();drag=Window::None;
+    if(id==Window::Terminal)terminal_geometry(true);
+    if(id==Window::Files)update_file_page();
+    repaint();
+}
+
 void close_focused() {
     if(!desktop || modal()) return;
     if(active_overlay!=Overlay::Start) windows.close(windows.focused());
@@ -890,7 +943,9 @@ unsigned selected_item() { return selection; }
 void show_login(const char* username, unsigned chars, bool secret, const char* message) {
     bool existing = desktop && active_overlay == Overlay::Login;
     // Never expose the previous account's retained windows after login.
-    if(!existing) { windows.reset(); sync_focus(); settings_selection=0; drag=Window::None; }
+    if(!existing) { windows.reset(); sync_focus(); settings_selection=0; drag=Window::None;
+        if(desktop){reset_placements();terminal_geometry(true);}
+    }
     unsigned i = 0; for (; username[i] && i < sizeof(login_name) - 1; i++) login_name[i] = username[i]; login_name[i] = 0;
     i = 0; for (; message[i] && i < sizeof(auth_message) - 1; i++) auth_message[i] = message[i]; auth_message[i] = 0;
     password_chars = chars; password_field = secret;
@@ -1153,7 +1208,7 @@ void show_files(const char* path,const FileRow* rows,unsigned count,unsigned sel
  file_editing=input!=nullptr;copy(file_input,input?input:"",sizeof(file_input));
  copy(file_path,path,sizeof(file_path));copy(file_preview,preview,sizeof(file_preview));copy(file_message,message,sizeof(file_message));
  file_count=count>128?128:count;for(unsigned i=0;i<file_count;i++)file_rows[i]=rows[i];file_selected=selected;
- unsigned page=(files_height()-150)/28;if(!page)page=1;file_offset=(selected/page)*page;open_window(Window::Files);repaint();}
+ update_file_page();open_window(Window::Files);repaint();}
 int pointer_event(int dx,int dy,uint8_t b){
  if(!desktop||!pointer_on)return 0;
  int old_hover = dock_hit(mx,my);
@@ -1161,19 +1216,8 @@ int pointer_event(int dx,int dy,uint8_t b){
  bool click=(b&1)&&!(buttons&1);buttons=b;int key=0;
  if(!(b&1)||modal()||active_overlay==Overlay::Start)drag=Window::None;
  if(drag!=Window::None){
-    auto box=window_box(drag);
-    int x=mx-grab_x,y=my-grab_y,max_x=int(fb_w)-box.w,max_y=int(fb_h)-int(PANEL_H)-box.h;
-    if(max_x<0)max_x=0;
-    if(max_y<32)max_y=32;
-    if(x<0)x=0;if(y<32)y=32;
-    if(x>max_x)x=max_x;if(y>max_y)y=max_y;
-    switch(drag){
-    case Window::Terminal:win_x=x;win_y=y;view_x=win_x+8;view_y=win_y+TITLE_H+8-CH;break;
-    case Window::Files:files_x=x;files_y=y;break;
-    case Window::Browser:browser_x=x;browser_y=y;break;
-    case Window::Settings:settings_x=x;settings_y=y;break;
-    default:break;
-    }
+    placements[unsigned(drag)].move(mx-grab_x,my-grab_y,workspace());
+    if(drag==Window::Terminal)terminal_geometry(true);
     repaint();return 0;
  }
 
@@ -1209,11 +1253,12 @@ int pointer_event(int dx,int dy,uint8_t b){
     auto id=windows.focused(); auto box=window_box(id);
     int xx=mx-box.x, yy=my-box.y;
     if(yy>=4 && yy<28 && xx>=box.w-36 && xx<box.w-8) close_focused();
-    else if(yy>=4 && yy<28 && xx>=box.w-70 && xx<box.w-42) minimize_focused();
-    else {drag=id;grab_x=xx;grab_y=yy;}
+    else if(yy>=4 && yy<28 && xx>=box.w-70 && xx<box.w-42) toggle_maximize_focused();
+    else if(yy>=4 && yy<28 && xx>=box.w-104 && xx<box.w-76) minimize_focused();
+    else if(!placements[unsigned(id)].maximized){drag=id;grab_x=xx;grab_y=yy;}
  }
  else if(active_overlay==Overlay::Files){
- int x=files_x,y=files_y,w=files_width(),h=files_height();
+ auto box=window_box(Window::Files);int x=box.x,y=box.y,w=box.w,h=box.h;
  if(mx>=x&&mx<x+w&&my>=y&&my<y+h){
  if(my>=y+36&&my<y+68){int xx=mx-x;if(xx<112)key='\b';else if(xx<216)key=18;else if(w>=600){if(xx<320)key=15;else if(xx<432)key=3;else if(xx<528)key=22;}}
  else if(files_sidebar_width()&&mx<x+int(files_sidebar_width())&&my>=y+108){
@@ -1232,8 +1277,9 @@ int pointer_event(int dx,int dy,uint8_t b){
     auto box=window_box(Window::Settings);
     if(box.contains(mx,my)){
         int yy=my-box.y;
-        if(yy>=72&&yy<100){selection=settings_selection=0;key='\n';}
-        else if(yy>=136&&yy<164){selection=settings_selection=1;key='\n';}
+        int first=box.h<232?62:72,second=box.h<232?112:136;
+        if(yy>=first&&yy<first+28){selection=settings_selection=0;key='\n';}
+        else if(yy>=second&&yy<second+28){selection=settings_selection=1;key='\n';}
     }
  }
  else if(active_overlay==Overlay::Browser) {
