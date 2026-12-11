@@ -91,7 +91,7 @@ void settings_window(const char* wallpaper_note = nullptr, bool saved = true) {
     if (!saved) layout = "Zmeneno, ale neulozeno na disk";
     IrqGuard g;
     console::show_settings(layout, wallpaper_note ? wallpaper_note : appearance::current_theme(),
-                           license::edition_name(license::current().edition));
+                           license::edition_name(license::current().edition), ENOA_VERSION " " ENOA_CODENAME);
 }
 
 console::FileRow desktop_rows[console::DESKTOP_ITEMS_MAX];
@@ -1073,6 +1073,18 @@ void cmd_wallpaper(const char* arg) {
     else if (e) report(e, "wallpaper", arg);
 }
 
+void cmd_security(const char* arg){
+    if(*arg&&strcmp(arg,"status")){
+        kprintf("  Pouziti: security status | secscan SOUBOR\n");return;
+    }
+    kset_color(color::ORANGE);kprintf("  === Enoa Security ===\n");kreset_color();
+    kprintf("  Rezim: manualni kontrola (read-only)\n");
+    kprintf("  Signatury: 1 neskodna testovaci signatura SHA-512\n");
+    kprintf("  Ochrana v realnem case: neni aktivni\n");
+    kprintf("  Karantena: zatim neimplementovana\n");
+    kprintf("  Kontrola souboru: secscan SOUBOR\n");
+    kprintf("  Bez shody neznamena bezpecny soubor.\n");
+}
 void cmd_secscan(const char* arg){
     char path[vfs::PATH_MAX];vfs::Inode node;
     if(!*arg||!resolve(arg,path)||!vfs::lookup(path,node)||node.dir){
@@ -1621,6 +1633,7 @@ const Cmd CMDS[] = {
     {"wallpaper",cmd_wallpaper,"tapeta plochy (od edice Osobni)"},
     {"bundles",  cmd_bundles,  "baliky aplikaci (bundles install JMENO)"},
     {"apps",     cmd_apps,     "seznam nainstalovanych aplikaci"},
+    {"security", cmd_security, "Enoa Security: stav ochrany"},
     {"secscan",  cmd_secscan,  "Enoa Security: testovaci kontrola souboru"},
     {"peimports",cmd_peimports,"EWCL staticke importy funkci PE (bez spusteni)"},
     {"pecheck",  cmd_pecheck,  "EWCL izolovane mapovani (move SOUBOR; bez spusteni)"},

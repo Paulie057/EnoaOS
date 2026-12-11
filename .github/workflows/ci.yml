@@ -23,7 +23,7 @@ jobs:
 
       - name: Install toolchain
         run: |
-          sudo apt-get update
+          sudo apt-get -o Acquire::Retries=3 -o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=- update
           sudo apt-get install -y --no-install-recommends \
             clang lld nasm python3-pil fonts-dejavu-core espeak-ng \
             mtools dosfstools gdisk qemu-system-x86 qemu-utils ovmf xorriso python3-cryptography exfatprogs sbsigntool
@@ -77,7 +77,9 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: enoaos-security-scan
-          path: build/security-scan.serial.txt
+          path: |
+            build/security-scan.serial.txt
+            build/security-scan.png
           if-no-files-found: warn
           retention-days: 30
 
@@ -185,7 +187,7 @@ jobs:
       - uses: actions/checkout@v4
       - name: Install build and VM tools
         run: |
-          sudo apt-get update
+          sudo apt-get -o Acquire::Retries=3 -o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=- update
           sudo apt-get install -y --no-install-recommends clang lld nasm python3-pil fonts-dejavu-core espeak-ng mtools dosfstools gdisk qemu-system-x86 qemu-utils ovmf xorriso python3-cryptography
       - name: Build current disk image
         run: make -j"$(nproc)" all
@@ -195,7 +197,7 @@ jobs:
         run: |
           python3 - <<'PY'
           from PIL import Image
-          for path in ("build/desktop-current.png", "build/desktop-current-plain.png"):
+          for path in ("build/desktop-current.png", "build/desktop-current-plain.png", "build/desktop-current-start.png", "build/desktop-current-settings.png"):
               with Image.open(path) as im:
                   assert im.format == "PNG", path
                   im.verify()
@@ -208,6 +210,8 @@ jobs:
           path: |
             build/desktop-current.png
             build/desktop-current-plain.png
+            build/desktop-current-start.png
+            build/desktop-current-settings.png
             build/desktop-current-welcome.png
             build/desktop-current.serial.txt
           if-no-files-found: error
@@ -220,7 +224,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Install host tools
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends clang python3-pil fonts-dejavu-core
+        run: sudo apt-get -o Acquire::Retries=3 -o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=- update && sudo apt-get install -y --no-install-recommends clang python3-pil fonts-dejavu-core
       - name: Framebuffer, window stack, UI and pointer tests
         run: make test-desktop test-windows test-dock test-keymap test-mouse
 
@@ -232,7 +236,7 @@ jobs:
       - uses: actions/checkout@v4
       - name: Install build and VM tools
         run: |
-          sudo apt-get update
+          sudo apt-get -o Acquire::Retries=3 -o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=- update
           sudo apt-get install -y --no-install-recommends clang lld nasm python3-pil fonts-dejavu-core espeak-ng mtools dosfstools gdisk qemu-system-x86 qemu-utils ovmf xorriso python3-cryptography
       - name: Build boot media
         run: make -j"$(nproc)" all iso
@@ -276,7 +280,7 @@ jobs:
       - uses: actions/checkout@v4
       - name: Install dependencies
         run: |
-          sudo apt-get update
+          sudo apt-get -o Acquire::Retries=3 -o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=- update
           sudo apt-get install -y --no-install-recommends clang python3-cryptography
       - name: SHA-512 / Ed25519 vectors (RFC 8032 + pyca/cryptography)
         run: make test-crypto
