@@ -44,6 +44,24 @@ int main(){
         put(d,0x1000,4);put(d+4,16,4);assert(validate(b,sizeof b,img));
         put(d+4,0xffffffff,4);assert(!validate(b,sizeof b,img));fixture(b,wide);
         put(d+32,0xfffffff8,4);put(d+36,16,4);assert(!validate(b,sizeof b,img));fixture(b,wide);
+        // One valid descriptor, then an all-zero terminator.
+        fixture(b,wide);d=b+88+(wide?112:96);
+        put(d+8,0x1080,4);put(d+12,40,4);
+        auto* desc=b+512+0x80;
+        put(desc,0x1100,4);put(desc+12,0x1140,4);put(desc+16,0x1120,4);
+        memcpy(b+512+0x140,"KERNEL32.dll",13);
+        assert(validate(b,sizeof b,img));
+        unsigned imports=0;
+        assert(import_names(b,sizeof b,img,[&](const char* name){assert(!strcmp(name,"KERNEL32.dll"));++imports;})&&imports==1);
+        put(desc+12,0xffffffff,4);
+        assert(!import_names(b,sizeof b,img,[](const char*){}));
+        put(desc+12,0x1140,4);
+        b[512+0x140]='/';
+        assert(!import_names(b,sizeof b,img,[](const char*){}));
+        b[512+0x140]='K';
+        img.imports_size=20;
+        assert(!import_names(b,sizeof b,img,[](const char*){}));
+        fixture(b,wide);
         put(b+70,2,2);memcpy(b+s+40,b+s,40);assert(!validate(b,sizeof b,img));
     }
     std::puts("PASS: PE32/PE32+ structure, bounds, sections, entry and directory validation");
