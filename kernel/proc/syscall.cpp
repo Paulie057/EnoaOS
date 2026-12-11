@@ -266,6 +266,9 @@ static bool file_call(const SyscallFrame* f) {
 extern "C" void syscall_dispatch(SyscallFrame* f) {
     __atomic_add_fetch(&calls, 1, __ATOMIC_RELAXED);
     Process* me = process::current();
+    // Native32 processes must use the dedicated ABI even if they far-jump
+    // to the 64-bit user selector.
+    if(me&&me->abi==ProcessAbi::Native32){bkl::enter();process::exit_current(-38);}
     int64_t r;
     switch (f->rax) {
     case sys::SLEEP_MS:  sched::sleep_ms(f->rdi > 3600000 ? 3600000 : f->rdi); r = 0; break;
