@@ -14,13 +14,19 @@ constexpr uint32_t PT_LOAD=1, PF_X=1, PF_W=2;
 namespace elf {
 
 bool load(vmm::AddressSpace* as, const uint8_t* data, uint64_t size, uint64_t* entry, const char** error,
-          uint64_t* image_end) {
+          uint64_t* image_end,bool allow32) {
     uint64_t top = 0;
     auto fail = [&](const char* m) { if(error)*error=m; return false; };
     elf_image::Image img;
     // Validate the entire header table before the first page allocation.
     if(!elf_image::validate(data,size,img,error))return false;
-    if(img.abi!=elf_image::Abi::X86_64)return fail("ELF32: 32bitovy runtime zatim neni podporovan");
+    if(img.abi==elf_image::Abi::I386&&!allow32)return fail("ELF32: pouzij experimentalni run32");
+    if(img.abi==elf_image::Abi::I386){
+        for(unsigned i=0;i<img.phnum;i++){
+            auto s=elf_image::segment(data,img,i);
+            if(s.type==PT_LOAD&&s.memsz&&(s.vaddr+s.memsz>0xBFEFF000ULL))return fail("ELF32 koliduje se zasobnikem");
+        }
+    }
     for(unsigned i=0;i<img.phnum;i++){
         auto segment=elf_image::segment(data,img,i);
         const auto* ph=&segment;
@@ -34,11 +40,12 @@ bool load(vmm::AddressSpace* as, const uint8_t* data, uint64_t size, uint64_t* e
             uint64_t phys = vmm::translate(as, v);
             if (!phys) {
                 phys = pmm::alloc_page();                       // zeroed -> .bss for free
-                if (!phys || !vmm::map(as, v, phys, flags)) return fail("nedostatek pameti");
+                if(!phys)return fail("nedostatek pameti");
+                if(!vmm::map(as,v,phys,flags)){pmm::free_page(phys);return fail("nedostatek pameti");}
             } else {                                            // page shared by two segments: union of rights
                 uint64_t merged = vmm::flags_of(as, v) | (flags & vmm::WRITE);
                 if (!(flags & vmm::NX)) merged &= ~vmm::NX;
-                vmm::map(as, v, phys, merged);
+                if(!vmm::map(as,v,phys,merged))return fail("nelze aktualizovat prava segmentu");
             }
             // copy the part of the file image that falls into this page
             uint64_t file_lo = ph->vaddr, file_hi = ph->vaddr + ph->filesz;
