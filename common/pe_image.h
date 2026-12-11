@@ -12,7 +12,7 @@ struct Image {
     uint64_t base=0,sections=0;
     uint32_t entry=0,image_size=0,headers=0,section_align=0,file_align=0;
     uint16_t count=0,subsystem=0;
-    uint32_t directories=0,imports_rva=0,imports_size=0,relocs_rva=0,relocs_size=0;
+    uint32_t directory_mask=0,directories=0,imports_rva=0,imports_size=0,relocs_rva=0,relocs_size=0;
 };
 struct Section { uint32_t va,virtual_size,raw,raw_size,flags; };
 constexpr bool span(uint64_t off,uint64_t n,uint64_t size){return off<=size&&n<=size-off;}
@@ -84,6 +84,7 @@ inline bool validate(const uint8_t* p,uint64_t size,Image& out,const char** erro
         uint64_t rva=le(h+fixed+i*8,4),n=le(h+fixed+i*8+4,4);
         if(!rva&&!n)continue;
         if(!rva||!n)return fail("neuplny PE datovy adresar");
+        img.directory_mask|=1u<<i;
         if(i==1){img.imports_rva=uint32_t(rva);img.imports_size=uint32_t(n);}
         if(i==5){img.relocs_rva=uint32_t(rva);img.relocs_size=uint32_t(n);}
         // Security directory uses a file offset instead of an RVA.
