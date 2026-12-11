@@ -142,23 +142,23 @@ The [developer platform plan](docs/DEVELOPER_PLATFORM.md) tracks the work requir
 for native Enoa Engine, development tools and eventually VS Code / Code - OSS.
 
 ```text
-paulie@devbox /home/paulie > help                     # all commands
-paulie@devbox /home/paulie > code /home/paulie/web     # Enoa Studio: files, editor, live preview, own domain
-paulie@devbox /home/paulie > edit main.c               # full-screen editor: ^S save, ^Q quit, ^F find
-paulie@devbox /home/paulie > tcc -o hello hello.c     # compile C on EnoaOS, then ./hello
-paulie@devbox /home/paulie > lua                      # Lua 5.4 REPL (Ctrl+D quits); lua script.lua runs a file
-paulie@devbox /home/paulie > ls /bin                  # installed programs
-paulie@devbox /home/paulie > run hello                # a ring-3 program that reads the keyboard
-paulie@devbox /home/paulie > bg bounce                # graphics animation in the background
-paulie@devbox /home/paulie > run note todo.txt        # append lines to a file
-paulie@devbox /home/paulie > echo text > file.txt     # write files from the shell
-paulie@devbox /home/paulie > run fputest              # three processes doing SSE math at once
-paulie@devbox /home/paulie > ps                       # threads and processes
-paulie@devbox /home/paulie > disks                    # disks, partitions, file system
-paulie@devbox /home/paulie > ping enoasoft.cz            # programs from /bin also run without `run`
-paulie@devbox /home/paulie > fetch https://enoasoft.cz/ index.html
-paulie@devbox /home/paulie > update online            # download, verify, install at next start
-paulie@devbox /home/paulie > update                   # version, update apply FILE.enu, update rollback
+paulie@devbox /Users/paulie > help                     # all commands
+paulie@devbox /Users/paulie > code /Users/paulie/Projects/web     # Enoa Studio: files, editor, live preview, own domain
+paulie@devbox /Users/paulie > edit main.c               # full-screen editor: ^S save, ^Q quit, ^F find
+paulie@devbox /Users/paulie > tcc -o hello hello.c     # compile C on EnoaOS, then ./hello
+paulie@devbox /Users/paulie > lua                      # Lua 5.4 REPL (Ctrl+D quits); lua script.lua runs a file
+paulie@devbox /Users/paulie > ls /bin                  # installed programs
+paulie@devbox /Users/paulie > run hello                # a ring-3 program that reads the keyboard
+paulie@devbox /Users/paulie > bg bounce                # graphics animation in the background
+paulie@devbox /Users/paulie > run note todo.txt        # append lines to a file
+paulie@devbox /Users/paulie > echo text > file.txt     # write files from the shell
+paulie@devbox /Users/paulie > run fputest              # three processes doing SSE math at once
+paulie@devbox /Users/paulie > ps                       # threads and processes
+paulie@devbox /Users/paulie > disks                    # disks, partitions, file system
+paulie@devbox /Users/paulie > ping enoasoft.cz            # programs from /bin also run without `run`
+paulie@devbox /Users/paulie > fetch https://enoasoft.cz/ index.html
+paulie@devbox /Users/paulie > update online            # download, verify, install at next start
+paulie@devbox /Users/paulie > update                   # version, update apply FILE.enu, update rollback
 ```
 
 Writing your own program takes one C++ file in `user/` and one line in the
