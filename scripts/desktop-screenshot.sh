@@ -37,11 +37,18 @@ Image.open(sys.argv[1]).save(sys.argv[2])
 PY
 cp "$tmp/current.png" "$out.png"
 python3 - "$tmp" "$out" <<'PY'
-from PIL import Image
+from PIL import Image, ImageChops
 import sys
+with Image.open(f"{sys.argv[1]}/plain.ppm") as im:
+    plain = im.convert("RGB")
+previous = plain
 for name in ("start", "settings"):
     with Image.open(f"{sys.argv[1]}/{name}.ppm") as im:
-        im.save(f"{sys.argv[2]}-{name}.png")
+        frame = im.convert("RGB")
+        frame.save(f"{sys.argv[2]}-{name}.png")
+        if frame.size != plain.size or ImageChops.difference(frame, plain).getbbox() is None or ImageChops.difference(frame, previous).getbbox() is None:
+            raise SystemExit(f"Screenshot did not change: {name}")
+        previous = frame
 PY
 # The preview is the same renderer as the authenticated welcome, with no audio.
 if test -s "$tmp/welcome.ppm"; then
