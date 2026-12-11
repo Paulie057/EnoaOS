@@ -43,6 +43,27 @@ int main() {
         assert(horizontal.h==start.h && horizontal.y==start.y);
         auto vertical=resized(start,area,Bottom,40,40,240,96);
         assert(vertical.w==start.w && vertical.x==start.x);
+        // A window can be snapped only to a zone large enough for its content.
+        assert(snap_target(area,w/2,0,368,196)==Snap::Top);
+        assert(snap_target(area,w/2,h-1,368,196)==Snap::None);
+        auto left_target=snap_target(area,0,h/2,368,196);
+        auto right_target=snap_target(area,w-1,h/2,368,196);
+        assert(left_target==(w/2>=368?Snap::Left:Snap::None));
+        assert(right_target==(w/2>=368?Snap::Right:Snap::None));
+        Rect left_box=snap_box(area,Snap::Left),right_box=snap_box(area,Snap::Right);
+        assert(left_box.x==area.x && left_box.x+left_box.w==right_box.x);
+        assert(right_box.x+right_box.w==area.x+area.w && right_box.h==area.h);
+        p.reset(start,area);
+        p.snap(Snap::Left);
+        assert(p.arranged() && !p.maximized);
+        p.move(100,100,area);
+        assert(p.box(area).x==left_box.x && p.box(area).w==left_box.w);
+        p.toggle();
+        assert(!p.arranged() && p.box(area).x==start.x && p.box(area).w==start.w);
+        p.snap(Snap::Top);
+        assert(p.maximized && p.box(area).w==area.w);
+        p.toggle();
+        assert(!p.arranged() && p.box(area).h==start.h);
     }
-    std::puts("PASS: window geometry, work area, drag bounds, resize and maximize/restore");
+    std::puts("PASS: window geometry, work area, drag bounds, resize, snap and maximize/restore");
 }
