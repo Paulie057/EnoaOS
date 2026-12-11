@@ -28,7 +28,7 @@ struct Process {
     vfs::File*        fds[16];
     net::Socket*      sockets[8];  // fds 32..39 (sys::SOCKET_FD_BASE)
     char              path[vfs::PATH_MAX];
-    char              cwd[64];
+    char              cwd[vfs::PATH_MAX];
     uint64_t          heap_start, heap_end;   // brk area right after the program image
 };
 
