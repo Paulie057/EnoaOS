@@ -25,7 +25,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            clang lld nasm python3-pil fonts-dejavu-core \
+            clang lld nasm python3-pil fonts-dejavu-core espeak-ng \
             mtools dosfstools gdisk qemu-system-x86 qemu-utils ovmf xorriso python3-cryptography exfatprogs sbsigntool
           pip install --break-system-packages virt-firmware   # Secure Boot test: enrolls keys into OVMF variables
 
@@ -166,6 +166,18 @@ jobs:
             build/studio-jarvis-studio.png
             build/studio-jarvis-jarvis.png
             build/studio-jarvis.serial.txt
+          if-no-files-found: warn
+          retention-days: 30
+      - name: Jarvis startup PCM audio on emulated AC97
+        run: bash scripts/audio-test.sh build/enoaos.img /usr/share/OVMF/OVMF_CODE_4M.fd /usr/share/OVMF/OVMF_VARS_4M.fd build/jarvis-audio
+      - name: Upload actual guest audio recording
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: enoaos-jarvis-audio
+          path: |
+            build/jarvis-audio.wav
+            build/jarvis-audio.serial.txt
           if-no-files-found: warn
           retention-days: 30
       - name: Test offline project server
