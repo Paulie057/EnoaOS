@@ -64,6 +64,7 @@ int64_t sys_spawn(uint64_t name_ptr, uint64_t args_ptr) {
     if (args_ptr && !copy_str(args_ptr, args, sizeof(args))) return sys::E_FAULT;
     const char* err;
     Process* p = process::spawn(name, args, nullptr, false, &err);
+    if(!p)kprintf("  spawn %s: %s\n",name,err?err:"unknown error");
     return p ? p->pid : sys::E_NOENT;
 }
 
