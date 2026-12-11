@@ -7,6 +7,7 @@ All notable changes to EnoaOS are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- Jarvis offline system assistant in Start and the shell. Ask for the OS version, memory or network status, open Files or Settings, or confirm a switch to the Czech keyboard.
 - C compiler on EnoaOS: TinyCC 0.9.28 as `/bin/tcc` builds static EnoaOS
   programs from C, with headers, `crt1.o`, `libc.a` and `libtcc1.a` in
   `/lib/tcc`. Enoa Studio's Ctrl+R compiles and runs `.c` files.

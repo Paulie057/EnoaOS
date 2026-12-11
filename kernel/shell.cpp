@@ -198,6 +198,8 @@ void browser_key(uint8_t c) {
 }
 
 // 0 = ordinary shell input, 1 = handled by desktop, 2 = logout requested.
+void cmd_jarvis(const char*);
+
 int desktop_input(uint8_t c) {
     if(c==5){guides::studio("");return 1;}
     if(c==11 && sys_info::live()){guides::install();return 1;}
@@ -212,15 +214,22 @@ int desktop_input(uint8_t c) {
     if (c == 30) { settings_window(); return 1; }
     console::Overlay view = console::overlay();
     if (view == console::Overlay::None || c == 4 || c == 20) return 0;
+    if (c == 27 && view == console::Overlay::Jarvis) { IrqGuard g; console::show_terminal(false); return 1; }
     if (c == 27) { IrqGuard g; console::toggle_start(); return 1; }
     unsigned index = console::selected_item();
-    unsigned count = view == console::Overlay::Start ? 6 : 2;
+    unsigned count = view == console::Overlay::Start ? 7 : view == console::Overlay::Jarvis ? 6 : 2;
     if (c == 16 || c == 14 || c == '\t') {
         IrqGuard g;
         console::select_item((index + (c == 16 ? count - 1 : 1)) % count);
         return 1;
     }
     if (c != '\n') return 1;
+    if (view == console::Overlay::Jarvis) {
+        const char* requests[] = {"","otevri soubory","stav site","pamet","verze","otevri nastaveni"};
+        { IrqGuard g; console::show_terminal(true); }
+        cmd_jarvis(requests[index % 6]);
+        return 1;
+    }
     if (view == console::Overlay::Start) {
         switch (index) {
         case 0: { IrqGuard g; console::show_terminal(true); return 1; }
@@ -229,6 +238,7 @@ int desktop_input(uint8_t c) {
         case 3: acpi::shutdown(); return 1;
         case 4: cmd_files(""); return 1;
         case 5: cmd_web(""); return 1;
+        case 6: { IrqGuard g; console::show_jarvis(); return 1; }
         }
     } else if (index == 0) {
         bool cz = keyboard::layout() != keyboard::Layout::CZ;
@@ -1070,7 +1080,43 @@ void cmd_keymap(const char* arg) {
     if (e) err("  rozlozeni zmeneno, ulozeni selhalo: %s\n", vfs::strerror(e));
     cmd_keymap("");
 }
+void cmd_jarvis(const char* request) {
+    char input[160];
+    if (!*request) {
+        { IrqGuard guard; console::show_terminal(true); }
+        kprintf("\nJarvis | Offline asistent EnoaOS\n"
+                "Zkus: verze, stav site, pamet, otevri soubory, otevri nastaveni, ceska klavesnice.\n"
+                "Jarvis > ");
+        if (read_line(input, sizeof(input)) <= 0) return;
+        request = input;
+    }
+    char phrase[160];
+    if (strlen(request) >= sizeof(phrase)) { kprintf("Dotaz je prilis dlouhy.\n"); return; }
+    memcpy(phrase, request, strlen(request) + 1);
+    for (char* p = phrase; *p; ++p)
+        if (*p >= 'A' && *p <= 'Z') *p += 'a' - 'A';
+    size_t n = strlen(phrase);
+    while (n && (phrase[n-1] == '?' || phrase[n-1] == ' ')) phrase[--n] = 0;
+    auto is = [&](const char* text) { return !strcmp(phrase, text); };
+    if (is("verze") || is("jakou mam verzi") || is("jakou mám verzi"))
+        kprintf("Jarvis: Pouzivas EnoaOS %s.\n", sys_info::version());
+    else if (is("stav site") || is("stav sítě")) cmd_net("");
+    else if (is("pamet") || is("paměť")) cmd_mem("");
+    else if (is("ceska klavesnice") || is("česká klávesnice")) {
+        kprintf("Prepnout klavesnici na CZ QWERTZ? Potvrd slovem ano: ");
+        char answer[16];
+        if (read_line(answer, sizeof(answer)) > 0 && !strcmp(answer, "ano")) cmd_keymap("cz");
+        else kprintf("Zmena zrusena.\n");
+    } else if (is("otevri soubory") || is("otevři soubory") ||
+               is("otevri nastaveni") || is("otevři nastavení")) {
+        { IrqGuard guard; console::set_desktop(true); }
+        if (is("otevri soubory") || is("otevři soubory")) cmd_files("");
+        else settings_window();
+    } else kprintf("Jarvis: Tomu zatim nerozumim. Napis jarvis pro seznam moznosti.\n");
+}
+
 const Cmd CMDS[] = {
+    {"jarvis", cmd_jarvis, "offline asistent systemu"},
     {"help",     cmd_help,     "tento seznam"},
     {"web",cmd_web,"Enoa Web [http://server/cesta]"},
     {"net",cmd_net,"sitovy adapter, IPv4, brana a DNS"},

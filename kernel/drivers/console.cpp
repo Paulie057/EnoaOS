@@ -277,6 +277,7 @@ void paint_status() {
             case console::Overlay::Files: title="Soubory"; break;
             case console::Overlay::Browser: title="Web"; break;
             case console::Overlay::Settings: title="Nastavení"; break;
+            case console::Overlay::Jarvis: title="Jarvis"; break;
             case console::Overlay::Start: title="Aplikace"; break;
             default: if(visible) title="Terminál"; break;
             }
@@ -387,10 +388,46 @@ void paint_dock(){
  if(active)round_rect(x+step/2-10,b.y+45,20,2,1,0x91CEFF);
  }
 }
+Surface jarvis_box() {
+    int w = fb_w >= 640 ? 560 : int(fb_w) - 24;
+    int h = fb_h >= 440 ? 260 : 176;
+    return {(int(fb_w)-w)/2, 34+(int(fb_h)-104-h)/2, w, h};
+}
+
+Surface jarvis_card(Surface box, unsigned i) {
+    int top = box.h == 260 ? 76 : 50;
+    int width = (box.w-40)/2, height = (box.h-top-24)/3;
+    return {box.x+16+int(i%2)*(width+8), box.y+top+int(i/2)*(height+4), width, height};
+}
+
+void paint_jarvis() {
+    auto b = jarvis_box();
+    shadow(b.x,b.y,b.w,b.h);
+    round_rect(b.x,b.y,b.w,b.h,16,0x446273);
+    round_rect(b.x+1,b.y+1,b.w-2,b.h-2,15,0x112131);
+    round_rect(b.x+16,b.y+10,36,32,9,0x174755);
+    const int bars[] = {7,14,22,12,6};
+    for (int i=0;i<5;++i)
+        round_rect(b.x+23+i*5,b.y+26-bars[i]/2,3,bars[i],1,0x83E9D1);
+    scaled_text(b.x+64,b.y+10,"Jarvis",0xEBF8F5,b.h==260?2:1);
+    if (b.h==260) text(b.x+64,b.y+46,"Asistent EnoaOS",0x9FB6C8,0x112131);
+    text(b.x+b.w-82,b.y+18,"Offline",0x83E9D1,0x112131);
+    const char* labels[] = {"Napsat dotaz","Soubory","Stav sítě","Paměť","Verze systému","Nastavení"};
+    for (unsigned i=0;i<6;++i) {
+        auto card=jarvis_card(b,i);
+        bool focused=selection==i;
+        uint32_t bg=focused?0x204752:0x203348;
+        round_rect(card.x,card.y,card.w,card.h,8,focused?0x83E9D1:0x30475B);
+        round_rect(card.x+1,card.y+1,card.w-2,card.h-2,7,bg);
+        text(card.x+12,card.y+(card.h-16)/2,labels[i],0xE2EFF4,bg);
+    }
+}
+
 void paint_start() {
  auto b=launcher_box();unsigned x=b.x,y=b.y,w=b.w;bool large=b.h>200;
  shadow(x,y,w,b.h);round_rect(x,y,w,b.h,18,0x31435E);round_rect(x+1,y+1,w-2,b.h-2,17,0x121E32);
  scaled_text(x+24,y+16,"EnoaOS",0xF1F6FF,large?2:1);
+ menu_item(x+w-112,y+12,96,"Jarvis",6);
  if(large)text(x+24,y+52,"Aplikace",0x91A7C6,0x121E32);
  unsigned cy=y+(large?84:48),cw=(w-56)/4,ch=large?92:66;
  unsigned indices[]={0,4,5,1},icons[]={0,1,4,2};const char* labels[]={"Terminal","Soubory","Web","Nastaveni"};
@@ -603,6 +640,7 @@ void paint_desktop() {
     blend_watermark(0, 0, fb_w, fb_h);
     if (active_overlay == console::Overlay::Start) paint_start();
     else if (active_overlay == console::Overlay::Settings) paint_settings();
+    else if (active_overlay == console::Overlay::Jarvis) paint_jarvis();
     else if(active_overlay==console::Overlay::Files)paint_files();
     else if(active_overlay==console::Overlay::Browser) paint_browser();
     else paint_terminal();
@@ -721,9 +759,15 @@ void show_settings(const char* layout, const char* wallpaper, const char* editio
     repaint();
 }
 
+void show_jarvis() {
+    active_overlay = Overlay::Jarvis;
+    selection = 0;
+    repaint();
+}
+
 void select_item(unsigned index) {
     if (active_overlay == Overlay::None) return;
-    selection = index % (active_overlay == Overlay::Start ? 6 : 2);
+    selection = index % (active_overlay == Overlay::Start ? 7 : active_overlay == Overlay::Jarvis ? 6 : 2);
     repaint();
 }
 
@@ -991,9 +1035,14 @@ int pointer_event(int dx,int dy,uint8_t b){
  else if(my>=y+108&&my<y+h-42&&!file_preview[0]&&!file_editing){unsigned row=(my-y-108)/28+file_offset;if(row<file_count){if(row==file_selected)key='\n';else{file_selected=row;key=25;}}}
  }
  }else if(active_overlay==Overlay::Start){auto b=launcher_box();int cy=b.y+(b.h>200?84:48),cw=(b.w-56)/4,ch=b.h>200?92:66;
- if(b.contains(mx,my)){if(my>=cy&&my<cy+ch){for(unsigned i=0;i<4;i++)if(mx>=b.x+16+int(i)*(cw+8)&&mx<b.x+16+int(i)*(cw+8)+cw){unsigned order[]={0,4,5,1};selection=order[i];key='\n';}}
+ if(b.contains(mx,my)){if(mx>=b.x+b.w-112&&mx<b.x+b.w-16&&my>=b.y+12&&my<b.y+40){selection=6;key='\n';}
+ else if(my>=cy&&my<cy+ch){for(unsigned i=0;i<4;i++)if(mx>=b.x+16+int(i)*(cw+8)&&mx<b.x+16+int(i)*(cw+8)+cw){unsigned order[]={0,4,5,1};selection=order[i];key='\n';}}
  else if(my>=b.y+b.h-44&&my<b.y+b.h-16){selection=mx<b.x+b.w/2?2:3;key='\n';}}
  else {active_overlay=launcher_return;repaint();}}
+ else if(active_overlay==Overlay::Jarvis){
+    auto box=jarvis_box();
+    for(unsigned i=0;i<6;++i) if(jarvis_card(box,i).contains(mx,my)){selection=i;key='\n';break;}
+ }
  else if(active_overlay==Overlay::Settings){unsigned x=(fb_w-(fb_w>=800?640:fb_w-32))/2,y=fb_h>=320?44:36;if(mx>=int(x)&&mx<int(fb_w-x)){if(my>=int(y+72)&&my<int(y+100)){selection=0;key='\n';}if(my>=int(y+136)&&my<int(y+164)){selection=1;key='\n';}}}
  else if(active_overlay==Overlay::None&&visible&&my>=int(win_y)&&my<int(win_y+32)&&mx>=int(win_x)&&mx<int(win_x+win_w)){
  if(mx>int(win_x+win_w)-80)show_terminal(false);else{drag=1;grab_x=mx-win_x;grab_y=my-win_y;}}

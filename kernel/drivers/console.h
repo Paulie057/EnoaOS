@@ -34,12 +34,13 @@ void set_desktop(bool enabled);
 bool desktop_enabled();
 void show_terminal(bool visible);
 bool terminal_visible();
-enum class Overlay { None, Start, Settings, Login, Update, Files, Browser, Wizard };
+enum class Overlay { None, Start, Settings, Login, Update, Files, Browser, Wizard, Jarvis };
 Overlay overlay();
 void toggle_start();
 void show_settings(const char* layout, const char* wallpaper, const char* edition);
 void select_item(unsigned index);
 unsigned selected_item();
+void show_jarvis();
 void show_login(const char* username, unsigned password_chars, bool password_field, const char* message);
 void show_update(const char* message);
 
