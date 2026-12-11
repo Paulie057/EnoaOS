@@ -12,7 +12,7 @@ struct Image {
     uint64_t base=0,sections=0;
     uint32_t entry=0,image_size=0,headers=0,section_align=0,file_align=0;
     uint16_t count=0,subsystem=0;
-    uint32_t directories=0;
+    uint32_t directories=0,imports_rva=0,imports_size=0;
 };
 struct Section { uint32_t va,virtual_size,raw,raw_size,flags; };
 constexpr bool span(uint64_t off,uint64_t n,uint64_t size){return off<=size&&n<=size-off;}
@@ -84,6 +84,7 @@ inline bool validate(const uint8_t* p,uint64_t size,Image& out,const char** erro
         uint64_t rva=le(h+fixed+i*8,4),n=le(h+fixed+i*8+4,4);
         if(!rva&&!n)continue;
         if(!rva||!n)return fail("neuplny PE datovy adresar");
+        if(i==1){img.imports_rva=uint32_t(rva);img.imports_size=uint32_t(n);}
         // Security directory uses a file offset instead of an RVA.
         if(i==4){if(rva%8||!span(rva,n,size))return fail("certifikat mimo soubor");continue;}
         if(!span(rva,n,img.image_size))return fail("PE adresar mimo obraz");
@@ -95,5 +96,52 @@ inline bool validate(const uint8_t* p,uint64_t size,Image& out,const char** erro
         if(!backed)return fail("PE adresar neni kryty souborem");
     }
     out=img;return true;
+}
+
+// The Image argument must be obtained by validate() on these same bytes.
+// Translate only file-backed RVAs; never dereference mapped addresses.
+inline const uint8_t* file_at(const uint8_t* p,uint64_t size,const Image& img,uint64_t rva,uint64_t n){
+    if(span(rva,n,img.headers)&&span(rva,n,size))return p+rva;
+    for(unsigned i=0;i<img.count;i++){
+        auto s=section(p,img,i);
+        if(rva>=s.va&&span(rva-s.va,n,s.raw_size)){
+            uint64_t off=uint64_t(s.raw)+rva-s.va;
+            if(span(off,n,size))return p+off;
+        }
+    }
+    return nullptr;
+}
+// Static DLL inventory only. Reject unsupported names, missing terminators,
+// and unbacked descriptor/thunk addresses. No import calls are resolved.
+template<class Visitor>
+inline bool import_names(const uint8_t* p,uint64_t size,const Image& img,Visitor visit){
+    if(!img.imports_rva)return img.imports_size==0;
+    for(unsigned i=0;i<=128;i++){
+        uint64_t off=uint64_t(i)*20;
+        if(!span(off,20,img.imports_size))return false;
+        auto* d=file_at(p,size,img,uint64_t(img.imports_rva)+off,20);
+        if(!d)return false;
+        bool zero=true;
+        for(unsigned j=0;j<20;j++)if(d[j])zero=false;
+        if(zero)return true;
+        if(i==128)return false;
+        uint64_t name=le(d+12,4),iat=le(d+16,4),ilt=le(d,4);
+        unsigned word=img.abi==Abi::X86_64?8:4;
+        if(!name||!iat||!file_at(p,size,img,iat,word)||
+           (ilt&&!file_at(p,size,img,ilt,word)))return false;
+        char dll[129]{};
+        unsigned n=0;
+        for(;n<sizeof(dll);n++){
+            auto* c=file_at(p,size,img,name+n,1);
+            if(!c)return false;
+            if(!*c)break;
+            if(n==sizeof(dll)-1||!((*c>='a'&&*c<='z')||(*c>='A'&&*c<='Z')||
+                (*c>='0'&&*c<='9')||*c=='.'||*c=='_'||*c=='-'))return false;
+            dll[n]=char(*c);
+        }
+        if(!n||n==sizeof(dll))return false;
+        visit(dll);
+    }
+    return false;
 }
 }
