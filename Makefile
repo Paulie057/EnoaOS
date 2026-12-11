@@ -445,6 +445,12 @@ test-window-stack:
 	$(CXX) -std=c++20 -O2 -Wall -Wextra -Werror tests/window_stack_test.cpp -o $(BUILD)/tests/window_stack_test
 	$(BUILD)/tests/window_stack_test
 
+.PHONY: test-window-geometry
+test-window-geometry:
+	@mkdir -p $(BUILD)/tests
+	$(CXX) -std=c++20 -O2 -Wall -Wextra -Werror tests/window_geometry_test.cpp -o $(BUILD)/tests/window_geometry_test
+	$(BUILD)/tests/window_geometry_test
+
 # Host-side desktop rendering tests (no QEMU needed).
 test-desktop: $(FONT_INC)
 	@mkdir -p $(BUILD)/tests
