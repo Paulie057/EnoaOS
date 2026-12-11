@@ -333,7 +333,7 @@ $(STAGE)/.done: tools/mk-welcome.py $(BOOT_EFI) $(KERNEL_ELF) $(BOOT_KEY) tools/
 	cp $(BOOT_EFI) $(STAGE)/EFI/BOOT/BOOTX64.EFI
 	$(STRIP) --strip-debug -o $(STAGE)/EnoaOS/kernel.elf $(KERNEL_ELF)   # debug info stays in $(KERNEL_ELF) for gdb
 	python3 tools/enoa-boot-sign.py sign --key $(BOOT_KEY) --kind kernel $(STAGE)/EnoaOS/kernel.elf
-	for p in $(USER_PROGS); do $(STRIP) --strip-debug -o $(STAGE)/bin/$p $(BUILD)/user/$p.elf; done
+	for p in $(USER_PROGS); do $(STRIP) --strip-debug -o $(STAGE)/bin/$$p $(BUILD)/user/$$p.elf; done
 	cp $(BUILD)/user/hello32.elf $(STAGE)/bin/hello32
 	cp $(BUILD)/user/enoa.elf $(STAGE)/system/bundles/enoasoft/enoa
 	printf 'NAME="EnoaOS"\nID=enoaos\nVERSION="%s"\nVERSION_CODENAME=Genesis\nPRETTY_NAME="EnoaOS %s"\nHOME_URL="https://github.com/Paulie057/EnoaOS"\n' $(VERSION) $(VERSION) > $(STAGE)/etc/os-release
