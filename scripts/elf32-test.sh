@@ -9,7 +9,7 @@ cp --reflink=auto "$1" "$tmp/disk.img"
 out=$4
 mkdir -p "$(dirname "$out")"
 scenario=$'ci\nheslo1\nheslo1\nelf-pc\n\n{w:3}ci\nheslo1\n{w:4}{!sendkey ctrl-t}{w:1}'
-scenario+=$'hello32\n{w:1}run32 hello\n{w:1}run32 hello32\n{w:2}run32 hello32 fault\n{w:2}run32 hello32 syscall\n{w:2}run32 hello32\n{w:2}run32 demo32 ok\n{w:2}hello\n{w:1}native64\n{w:2}'
+scenario+=$'hello32\n{w:1}run32 hello\n{w:1}run32 hello32\n{w:2}run32 hello32 fault\n{w:2}run32 hello32 syscall\n{w:2}run32 hello32\n{w:2}run32 demo32 ok\n{w:2}appinstall x86demo /bin/demo32\n{w:1}appinstall x86demo /bin/hello\n{w:1}run32 x86demo ok\n{w:2}run32 "/Program Files (x86)/x86demo/x86demo" ok\n{w:2}run "/Program Files (x86)/x86demo/x86demo"\n{w:1}apps\n{w:1}hello\n{w:1}native64\n{w:2}'
 python3 scripts/qemu-scenario.py "$tmp/session" --disk "$tmp/disk.img" \
     --ovmf-code "$2" --ovmf-vars "$3" --nic none --boot-wait 20 --end-wait 2 -- "$scenario"
 cp "$tmp/session.serial.txt" "$out.serial.txt"
@@ -17,10 +17,19 @@ log="$out.serial.txt"
 for label in 'ELF32: pouzij experimentalni run32' 'run32 vyzaduje ELF32' \
     'ELF32: Hello from native i386 ring 3!' '[hello32 skoncil s kodem -134]' \
     'ELF32 C: arguments, heap and file I/O OK' '[demo32 skoncil s kodem 33]' \
+    'appinstall: /Program Files (x86)/x86demo/x86demo' 'appinstall x86demo: uz existuje' '[x86demo skoncil s kodem 33]' \
     'Vitej v EnoaOS, native64!' '[hello skoncil s kodem 0]'; do
     grep -Fq "$label" "$log" || { cat "$log"; exit 1; }
 done
 test "$(grep -Fc '[hello32 skoncil s kodem 32]' "$log")" -eq 2
+test "$(grep -Fc '[x86demo skoncil s kodem 33]' "$log")" -eq 2
+test "$(grep -Fc 'ELF32: pouzij experimentalni run32' "$log")" -eq 2
+mcopy -i "$tmp/disk.img@@1M" "::/Program Files (x86)/x86demo/x86demo" "$tmp/installed32"
+mcopy -i "$tmp/disk.img@@1M" ::/bin/demo32 "$tmp/original32"
+cmp "$tmp/installed32" "$tmp/original32"
+if mdir -i "$tmp/disk.img@@1M" "::/Program Files/x86demo" >/dev/null 2>&1; then
+    echo "ELF32 routed to wrong directory"; exit 1
+fi
 test "$(grep -Ec '\[hello32 skoncil s kodem (-38|-134)\]' "$log")" -eq 2
 mtype -i "$tmp/disk.img@@1M" ::/bin/hello32 > "$tmp/hello32"
 python3 - "$tmp/hello32" <<'PY'
