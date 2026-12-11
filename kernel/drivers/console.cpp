@@ -385,7 +385,7 @@ void app_icon(unsigned x,unsigned y,unsigned id,unsigned size){
 }
 bool installer_available=false;
 const char* shortcut_names[]={"Soubory","Terminál","Web","Nastavení","Studio","Instalace"};
-constexpr unsigned shortcut_icons[]={1,0,4,2,0,3};
+constexpr unsigned shortcut_icons[]={1,0,4,2,5,3};
 constexpr int shortcut_keys[]={28,20,2,30,5,11};
 Surface shortcut_box(unsigned i) {
     unsigned rows=(fb_h-44-PANEL_H)/88;
@@ -505,15 +505,17 @@ void paint_settings() {
     uint32_t x = (fb_w - w) / 2, y = fb_h >= 320 ? 44 : 36;
     shadow(x, y, w, h);
     round_rect(x, y, w, h, 12, 0x20324A);
-    text(x + 16, y + 8, "Nastaveni EnoaOS", 0xFFFFFF, 0x20324A);
+    text(x + 16, y + 8, "Nastavení EnoaOS", 0xFFFFFF, 0x20324A);
+    round_rect(x+w-36,y+4,28,24,5,0x35475F);
+    text(x+w-26,y+8,"x",0xE6EDF7,0x35475F);
     console::fill_rect(x + 1, y + TITLE_H, w - 2, h - TITLE_H - 1, TERM_BG);
-    text(x + 16, y + 44, "System: EnoaOS | Edice:", 0x8FA6C4, TERM_BG);
+    text(x + 16, y + 44, "Systém: EnoaOS | Edice:", 0x8FA6C4, TERM_BG);
     text(x + 200, y + 44, settings_edition, 0xE6EDF7, TERM_BG);
-    menu_item(x + 12, y + 72, w - 24, "Klavesnice: prepnout CZ / US", 0);
+    menu_item(x + 12, y + 72, w - 24, "Klávesnice: přepnout CZ / US", 0);
     text(x + 28, y + 108, settings_layout, 0x7CCBFF, TERM_BG);
-    menu_item(x + 12, y + 136, w - 24, "Vzhled: dalsi tapeta", 1);
+    menu_item(x + 12, y + 136, w - 24, "Vzhled: další tapeta", 1);
     text(x + 28, y + 172, settings_wallpaper, 0x7CCBFF, TERM_BG);
-    text(x + 16, y + 204, "Sipky / Enter | Esc zpet", 0x8FA6C4, TERM_BG);
+    text(x + 16, y + 204, "Šipky / Enter | Esc zpět", 0x8FA6C4, TERM_BG);
 }
 
 void paint_files(){
@@ -529,7 +531,21 @@ void paint_files(){
  if(side){text(x+24,y+120,"PROSTOR",0x758FAF,TERM_BG);text(x+24,y+156,"Domov",0xBBD8FF,TERM_BG);text(x+24,y+192,"Pocitac",0xBBD8FF,TERM_BG);console::fill_rect(x+side,y+110,1,h-150,0x243650);}
  unsigned page=(h-150)/28;if(!page)page=1;
  if(file_editing){text(x+24,y+116,"Nazev slozky / Enter ulozit / Esc zrusit",0x8FA6C4,TERM_BG);round_rect(x+20,y+148,w-40,36,6,0x263751);text(x+32,y+158,file_input,0xFFFFFF,0x263751);}
- else if(file_preview[0]){unsigned row=0,col=0;for(const char* p=file_preview;*p&&row<(h-148)/18;p++){if(*p=='\n'){row++;col=0;continue;}if(*p=='\r')continue;char c[2]={*p,0};text(x+24+col*8,y+112+row*18,c,0xD6E4FA,TERM_BG);if(++col>=(w-48)/8){row++;col=0;}}}
+ else if(file_preview[0]){
+    unsigned row=0,col=0,columns=(w-48)/CW,lines=(h-148)/18;
+    utf8::Decoder decoder;
+    for(const char* p=file_preview;*p&&row<lines;p++){
+        uint32_t cp;
+        if(!decoder.feed(uint8_t(*p),cp))continue;
+        if(cp=='\r')continue;
+        if(cp=='\n'){row++;col=0;continue;}
+        if(col>=columns){row++;col=0;}
+        if(row>=lines)break;
+        char encoded[5]{};utf8::encode(cp,encoded);
+        text(x+24+col*CW,y+112+row*18,encoded,0xD6E4FA,TERM_BG);
+        col++;
+    }
+ }
  else for(unsigned i=0;i<page&&file_offset+i<file_count;i++){
  unsigned n=file_offset+i,yy=y+108+i*28;uint32_t bg=n==file_selected?0x294D70:TERM_BG;
  round_rect(x+side+12,yy,w-side-24,27,5,bg);
@@ -699,6 +715,8 @@ void init(const enoa::Framebuffer& f) {
     backdrop_scale_y = (768u << 10) / (fb_h ? fb_h : 1);
     files_x=fb_w>=800?80:16;files_y=48;drag=0;pointer_drawn=false;pointer_on=false;
     desktop = false; visible = true;
+    buttons=0; selection=0; launcher_return=Overlay::None;
+    wrap_pending=false; cursor_hidden=false;
     active_overlay = Overlay::None;
     layout();
     ready = true;
@@ -726,7 +744,7 @@ void clear() {
     text_decoder.reset();
     for (uint32_t r = 0; r < MAX_ROWS; r++)
         for (uint32_t c = 0; c < MAX_COLS; c++) grid[r][c] = Cell{' ', fg};
-    cx = 0; cy = 1;
+    cx = 0; cy = 1; wrap_pending = false;
     repaint();
 }
 
@@ -980,11 +998,11 @@ void putc(char byte) {
         if (wrap_pending) {                                    // at the right margin: erase the last cell in place
             wrap_pending = false;
             grid[cy][cx] = Cell{' ', cell_fg(), ansi_bg}; draw_cell(cx, cy);
-            return;
+            draw_pointer(); return;
         }
         if (cx == 0 && cy > 1) { cy--; cx = ncols; }
         if (cx > 0) { cx--; grid[cy][cx] = Cell{' ', cell_fg(), ansi_bg}; draw_cell(cx, cy); }
-        return;
+        draw_pointer(); return;
     }
     if (wrap_pending) newline();                               // deferred wrap, like a VT100
     uint32_t f = cell_fg(), bgc = ansi_bg;
@@ -1074,7 +1092,14 @@ int pointer_event(int dx,int dy,uint8_t b){
  if(b.contains(mx,my)){if(my>=cy&&my<cy+ch){for(unsigned i=0;i<4;i++)if(mx>=b.x+16+int(i)*(cw+8)&&mx<b.x+16+int(i)*(cw+8)+cw){unsigned order[]={0,4,5,1};selection=order[i];key='\n';}}
  else if(my>=b.y+b.h-44&&my<b.y+b.h-16){selection=mx<b.x+b.w/2?2:3;key='\n';}}
  else {active_overlay=launcher_return;repaint();}}
- else if(active_overlay==Overlay::Settings){unsigned x=(fb_w-(fb_w>=800?640:fb_w-32))/2,y=fb_h>=320?44:36;if(mx>=int(x)&&mx<int(fb_w-x)){if(my>=int(y+72)&&my<int(y+100)){selection=0;key='\n';}if(my>=int(y+136)&&my<int(y+164)){selection=1;key='\n';}}}
+ else if(active_overlay==Overlay::Settings){
+    unsigned w=fb_w>=800?640:fb_w-32,x=(fb_w-w)/2,y=fb_h>=320?44:36;
+    if(mx>=int(x)&&mx<int(x+w)){
+        if(mx>=int(x+w-36)&&mx<int(x+w-8)&&my>=int(y+4)&&my<int(y+28)) show_terminal(false);
+        else if(my>=int(y+72)&&my<int(y+100)){selection=0;key='\n';}
+        else if(my>=int(y+136)&&my<int(y+164)){selection=1;key='\n';}
+    }
+ }
  else if(active_overlay==Overlay::None&&visible&&my>=int(win_y)&&my<int(win_y+32)&&mx>=int(win_x)&&mx<int(win_x+win_w)){
  if(mx>int(win_x+win_w)-80)show_terminal(false);else{drag=1;grab_x=mx-win_x;grab_y=my-win_y;}}
  else if(active_overlay==Overlay::Browser) {
