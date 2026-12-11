@@ -102,7 +102,7 @@ int minimum_height(Window id){
 }
 unsigned files_width(){return unsigned(window_box(Window::Files).w);}
 unsigned files_height(){return unsigned(window_box(Window::Files).h);}
-char file_input[64];bool file_editing,file_profile_home;
+char file_input[64];bool file_editing,file_profile_home,file_trash_view,file_temp_view,file_icon_view;
 
 console::FileRow file_rows[128];unsigned file_count,file_selected,file_offset;
 char file_path[256],file_preview[2048],file_message[96];
@@ -572,8 +572,8 @@ void paint_desktop_menu(){
     shadow(b.x,b.y,b.w,b.h);
     round_rect(b.x,b.y,b.w,b.h,9,0x324760);
     round_rect(b.x+1,b.y+1,b.w-2,b.h-2,8,0x162332);
-    const char* names[]={"Otevřít plochu","Nová složka","Obnovit"};
-    for(unsigned i=0;i<3;i++){
+    const char* names[]={"Otevřít plochu","Nová složka","Obnovit","Koš","Dočasné soubory"};
+    for(unsigned i=0;i<5;i++){
         int y=b.y+6+i*30;
         if(mx>=b.x+4 && mx<b.x+b.w-4 && my>=y && my<y+28)
             round_rect(b.x+4,y,b.w-8,28,5,0x294D70);
@@ -708,9 +708,12 @@ unsigned files_place_count() {
     if(!files_sidebar_width()) return 0;
     unsigned room=(files_height()-32-PLACE_TOP)/PLACE_H;
     unsigned total=2+profile::QUICK_COUNT;
+    total+=2;
     return room<total?room:total;
 }
 int files_place_key(unsigned i) {
+    if(i==2+profile::QUICK_COUNT)return console::DesktopTrash;
+    if(i==3+profile::QUICK_COUNT)return console::DesktopTemp;
     return i==0?23:i==1?24:int(profile::FOLDERS[i-2].key);
 }
 void paint_files(){
@@ -721,7 +724,13 @@ void paint_files(){
  console::fill_rect(x,y,w,32,title);text(x+16,y+8,"Enoa Soubory",0xFFFFFF,title);
  title_controls(x,y,w,Window::Files);
  text(x+16,y+46,"< Nahoru",0x8ABFFF,TERM_BG);text(x+120,y+46,"Obnovit",0x8ABFFF,TERM_BG);
- if(w>=600){text(x+224,y+46,"+ Složka",0x8ABFFF,TERM_BG);text(x+328,y+46,"Kopírovat",0x8ABFFF,TERM_BG);text(x+440,y+46,"Vložit",0x8ABFFF,TERM_BG);}
+ if(file_trash_view||file_temp_view){
+    if(file_trash_view)text(x+224,y+46,"Obnovit",0x8ABFFF,TERM_BG);
+    text(x+(file_trash_view?304:224),y+46,"Smazat",0xE9A9A9,TERM_BG);
+ }else if(w>=600){
+    text(x+224,y+46,"+ Složka",0x8ABFFF,TERM_BG);text(x+328,y+46,"Kopírovat",0x8ABFFF,TERM_BG);text(x+440,y+46,"Vložit",0x8ABFFF,TERM_BG);
+    text(x+520,y+46,"Do koše",0xE9A9A9,TERM_BG);
+ }else text(x+224,y+46,"Do koše",0xE9A9A9,TERM_BG);
  console::fill_rect(x+12,y+72,w-24,28,0x19263B);
  char path[256];unsigned limit=(w-48)/8;if(limit>255)limit=255;unsigned k=0;for(;file_path[k]&&k<limit;k++)path[k]=file_path[k];path[k]=0;text(x+24,y+78,path,0xFFFFFF,0x19263B);
  if(side){
@@ -729,7 +738,7 @@ void paint_files(){
     scaled_text(x+20,y+116,"RYCHLÝ PŘÍSTUP",0x8FA6C4,1);
     for(unsigned i=0;i<files_place_count();i++){
         unsigned yy=y+PLACE_TOP+i*PLACE_H;
-        const char* label=i==0?"Domov":i==1?"Počítač":profile::FOLDERS[i-2].label;
+        const char* label=i==0?"Domov":i==1?"Počítač":i==2+profile::QUICK_COUNT?"Koš":i==3+profile::QUICK_COUNT?"Dočasné":profile::FOLDERS[i-2].label;
         round_rect(x+18,yy+5,13,13,3,i==3||i==4?0xD6A75F:0x72A8CC);
         if(i==1)console::fill_rect(x+21,yy+8,7,5,0x18263A);
         scaled_text(x+39,yy+5,label,0xDDE9F8,1);
@@ -756,7 +765,7 @@ void paint_files(){
  else for(unsigned i=0;i<page&&file_offset+i<file_count;i++){
  unsigned n=file_offset+i,yy=y+108+i*28;uint32_t bg=n==file_selected?0x294D70:TERM_BG;
  round_rect(x+side+12,yy,w-side-24,27,5,bg);
- if(file_rows[n].dir){round_rect(x+side+24,yy+5,10,7,2,0xD39B42);round_rect(x+side+24,yy+9,22,14,3,0xF1BC62);console::fill_rect(x+side+27,yy+12,16,1,0xFFE0A0);}
+ if(file_rows[n].dir&&!file_trash_view){round_rect(x+side+24,yy+5,10,7,2,0xD39B42);round_rect(x+side+24,yy+9,22,14,3,0xF1BC62);console::fill_rect(x+side+27,yy+12,16,1,0xFFE0A0);}
  else {round_rect(x+side+27,yy+3,15,21,2,0x8ABFFF);for(unsigned line=0;line<3;line++)console::fill_rect(x+side+30,yy+8+line*4,9,1,0x375783);}
  const char* label=file_rows[n].name;
  if(file_profile_home && file_rows[n].dir)
@@ -1311,9 +1320,9 @@ void show_browser(const char* address,const char* body,const char* footer,bool e
 void set_input_layout(bool cz){if(input_cz==cz)return;input_cz=cz;if(ready&&active_overlay==Overlay::Login){hide_pointer();paint_auth();draw_pointer();}}
 void pointer_enable(){pointer_on=true;mx=fb_w/2;my=fb_h/2;draw_pointer();}
 unsigned picked_file(){return file_selected;}
-void show_files(const char* path,const FileRow* rows,unsigned count,unsigned selected,const char* preview,const char* message,const char* input,bool profile_home){
+void show_files(const char* path,const FileRow* rows,unsigned count,unsigned selected,const char* preview,const char* message,const char* input,bool profile_home,bool trash_view,bool temp_view){
  auto copy=[](char* d,const char* src,unsigned cap){unsigned i=0;for(;src[i]&&i+1<cap;i++)d[i]=src[i];d[i]=0;};
- file_profile_home=profile_home;
+ file_profile_home=profile_home;file_trash_view=trash_view;file_temp_view=temp_view;
  file_editing=input!=nullptr;copy(file_input,input?input:"",sizeof(file_input));
  copy(file_path,path,sizeof(file_path));copy(file_preview,preview,sizeof(file_preview));copy(file_message,message,sizeof(file_message));
  file_count=count>128?128:count;for(unsigned i=0;i<file_count;i++)file_rows[i]=rows[i];file_selected=selected;
@@ -1405,8 +1414,8 @@ int pointer_event(int dx,int dy,uint8_t b){
             int event=0;
             if(desktop_menu_box.contains(mx,my)){
                 int row=(my-desktop_menu_box.y-6)/30;
-                if(my>=desktop_menu_box.y+6 && row>=0 && row<3){
-                    const int events[]={DesktopFolder,DesktopNewFolder,DesktopRefresh};event=events[row];
+                if(my>=desktop_menu_box.y+6 && row>=0 && row<5){
+                    const int events[]={DesktopFolder,DesktopNewFolder,DesktopRefresh,DesktopTrash,DesktopTemp};event=events[row];
                 }
             }
             desktop_menu=false;repaint();return event;
@@ -1419,7 +1428,7 @@ int pointer_event(int dx,int dy,uint8_t b){
     if(right && !background){repaint();return 0;}
     if(right && background){
         desktop_selected=-1;
-        desktop_menu_box=wm::fit({mx,my,200,102},workspace());
+        desktop_menu_box=wm::fit({mx,my,200,162},workspace());
         desktop_menu=true;repaint();return 0;
     }
     if(click && background){
@@ -1468,7 +1477,7 @@ int pointer_event(int dx,int dy,uint8_t b){
  else if(active_overlay==Overlay::Files){
  auto box=window_box(Window::Files);int x=box.x,y=box.y,w=box.w,h=box.h;
  if(mx>=x&&mx<x+w&&my>=y&&my<y+h){
- if(my>=y+36&&my<y+68){int xx=mx-x;if(xx<112)key='\b';else if(xx<216)key=18;else if(w>=600){if(xx<320)key=15;else if(xx<432)key=3;else if(xx<528)key=22;}}
+ if(my>=y+36&&my<y+68){int xx=mx-x;if(xx<112)key='\b';else if(xx<216)key=18;else if(file_trash_view||file_temp_view){if(file_trash_view&&xx<300)key=FileRestore;else if(xx<(file_trash_view?368:300))key=FileDelete;}else if(w>=600){if(xx<320)key=15;else if(xx<432)key=3;else if(xx<512)key=22;else if(xx<600)key=FileTrash;}else if(xx<304)key=FileTrash;}
  else if(files_sidebar_width()&&mx<x+int(files_sidebar_width())&&my>=y+108){
     if(my>=y+int(PLACE_TOP)){
         unsigned place=(my-y-PLACE_TOP)/PLACE_H;
