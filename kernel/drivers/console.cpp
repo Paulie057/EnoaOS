@@ -1020,7 +1020,7 @@ void paint_startup(){
     constexpr unsigned bg=0x07121D,dim=0x18394C,teal=0x70D6E6;
     console::fill_rect(0,0,fb_w,fb_h,bg);
     int w=fb_w,h=fb_h,cx=w/2,cy=h/2-24;
-    int radius=h/4;if(radius>w/5)radius=w/5;if(radius>132)radius=132;
+    int radius=h<400?h/5:h/4;if(radius>w/5)radius=w/5;if(radius>132)radius=132;
     unsigned phase=startup_frame;
     for(int x=0;x<w;x+=48)console::fill_rect(x,0,1,h,0x0C2030);
     for(int y=0;y<h;y+=32)console::fill_rect(0,y,w,1,0x0C2030);
