@@ -42,15 +42,38 @@ constexpr Rect resized(Rect original,Rect area,unsigned edges,int dx,int dy,int 
     return fit(original,area);
 }
 
+// Snap is deliberately unavailable when a half-width workspace cannot fit
+// the application. Top-edge maximize takes priority over corner snapping.
+enum class Snap { None, Left, Right, Top };
+constexpr Rect snap_box(Rect area,Snap zone) {
+    if(zone==Snap::Left)return {area.x,area.y,area.w/2,area.h};
+    if(zone==Snap::Right)return {area.x+area.w/2,area.y,area.w-area.w/2,area.h};
+    return area;
+}
+constexpr Snap snap_target(Rect area,int x,int y,int min_w,int min_h,int grip=12) {
+    if(area.w<min_w || area.h<min_h)return Snap::None;
+    if(y<=area.y+grip)return Snap::Top;
+    if(y>=area.y+area.h || area.w/2<min_w)return Snap::None;
+    if(x<=area.x+grip)return Snap::Left;
+    if(x>=area.x+area.w-1-grip)return Snap::Right;
+    return Snap::None;
+}
+
 // The normal rectangle is retained across maximize, minimize and restore.
 struct Placement {
     Rect normal{};
     bool maximized=false;
-    void reset(Rect r,Rect area) { normal=fit(r,area); maximized=false; }
-    Rect box(Rect area) const { return maximized?area:fit(normal,area); }
-    void toggle() { maximized=!maximized; }
+    Snap snapped=Snap::None;
+    bool arranged() const { return maximized || snapped!=Snap::None; }
+    void reset(Rect r,Rect area) { normal=fit(r,area); maximized=false;snapped=Snap::None; }
+    Rect box(Rect area) const { return maximized?area:snapped!=Snap::None?snap_box(area,snapped):fit(normal,area); }
+    void toggle() {
+        if(arranged()){maximized=false;snapped=Snap::None;}
+        else maximized=true;
+    }
+    void snap(Snap zone) { maximized=zone==Snap::Top;snapped=maximized?Snap::None:zone; }
     void move(int x,int y,Rect area) {
-        if(maximized)return;
+        if(arranged())return;
         normal.x=x;normal.y=y;normal=fit(normal,area);
     }
 };
