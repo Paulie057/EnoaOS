@@ -173,7 +173,7 @@ void add_dir(const char* dir, int depth) {
     sys::DirEntry list[256]; int n = 0;
     sys::DirEntry e;
     for (uint64_t i = 0; n < 256 && readdir(dir[0] ? dir : "/", i, &e) > 0; i++) {
-        if (!strcmp(e.name, ".") || !strcmp(e.name, "..")) continue;
+        if (!strcmp(e.name, ".") || !strcmp(e.name, "..") || !strcmp(e.name,".enoa-studio-status")) continue;
         list[n++] = e;
     }
     for (int i = 1; i < n; i++)                              // folders first, then by name
@@ -499,6 +499,7 @@ bool show_tree = true, show_preview = true;
 int cols = 80, rows = 25;
 uint32_t* row_hash; int hash_rows;
 char message[200];
+char last_build[120]="Zatim bez buildu";
 int tree_w, ed_w, pv_w, body_rows;
 
 void invalidate() { for (int i = 0; i < hash_rows; i++) row_hash[i] = 0; }
@@ -603,7 +604,7 @@ void draw() {
     // status bar
     const char* base = ed.path[0] ? base_name(ed.path) : "(zadny soubor)";
     snprintf(l, sizeof l, " %s%s  %d:%d  %s", base, ed.dirty ? " \xe2\x97\x8f" : "", ed.line() + 1, ed.column() + 1, ed.language());
-    snprintf(rt, sizeof rt, "^E soubory ^P nahled ^R spustit ^N novy ^S ulozit ^Q konec ");
+    snprintf(rt, sizeof rt, "^E soubory ^R build ^Y Jarvis ^S ulozit ^Q konec ");
     row.clear(); bar(row, l, rt, "\x1b[30;47m"); emit(rows - 2);
     row.clear(); row.append("\x1b[K"); row.append(message[0] ? message : ed.message); emit(rows - 1);
     write_all(1, frame.c_str(), frame.len);
@@ -649,7 +650,7 @@ bool open_file(const char* path) {
 }
 
 void run_current() {
-    if (ed.dirty) ed.save();
+    if(ed.dirty&&!ed.save()){snprintf(message,sizeof message,"Build zastaven: %s",ed.message);return;}
     char cmd[300] = "", exe[260] = "";
     if (run_cmd[0]) {                                          // {file} -> open file
         int o = 0;
@@ -674,29 +675,44 @@ void run_current() {
             return;
         }
     }
-    char prog[100]; int i = 0;
+    char prog[256]; int i = 0;
     const char* c = cmd; while (*c == ' ') c++;
-    while (*c && *c != ' ' && i < 99) prog[i++] = *c++;
+    while (*c && *c != ' ' && i < (int)sizeof(prog)-1) prog[i++] = *c++;
+    if(*c&&*c!=' '){snprintf(message,sizeof message,"Prikaz je prilis dlouhy");return;}
     prog[i] = 0; while (*c == ' ') c++;
     print("\x1b[0m\x1b[2J\x1b[H\x1b[?25h");
     printf("\x1b[1;96m\xe2\x96\xb6 %s\x1b[0m\n\n", cmd);
     uint64_t t0 = uptime_ms();
     int pid = spawn(prog, c);
     int code = pid < 0 ? pid : wait(pid);
+    int compile_code=code;bool compiled=exe[0]!=0,ran=!compiled;
     if (pid >= 0 && exe[0]) {                                  // compiled: run the program
         if (code) printf("\n\x1b[91mPreklad selhal.\x1b[0m\n");
         else {
             printf("\x1b[1;96m\xe2\x96\xb6 %s\x1b[0m\n\n", exe);
             snprintf(prog, sizeof prog, "%s", exe);
             pid = spawn(prog, "");
-            code = pid < 0 ? pid : wait(pid);
+            code = pid < 0 ? pid : wait(pid);ran=true;
         }
     }
     if (pid < 0) printf("\n\x1b[91mNelze spustit %s: %s\x1b[0m\n", prog, error_text(pid));
     else printf("\n\x1b[%sm\xe2\x96\xa0 konec s kodem %d za %lu ms\x1b[0m  - stiskni klavesu\n", code ? "91" : "92", code, (unsigned long)(uptime_ms() - t0));
+    if(compiled) {
+        if(ran)snprintf(last_build,sizeof last_build,"C build %d | run %d | %lu ms",compile_code,code,(unsigned long)(uptime_ms()-t0));
+        else snprintf(last_build,sizeof last_build,"C build selhal (%d) | program nespusten",compile_code);
+    }else snprintf(last_build,sizeof last_build,"Run %d | %lu ms",code,(unsigned long)(uptime_ms()-t0));
+    // Save only small structured build metadata, never code or credentials.
+    char report[256],status_path[256],old[256];
+    snprintf(status_path,sizeof status_path,"%s/.enoa-studio-status",root);
+    long prev=read_file(status_path,old,sizeof old);
+    if(prev<0||!strncmp(old,"ENOASTUDIO1\n",12)){
+        int length=snprintf(report,sizeof report,"ENOASTUDIO1\n%s\n",last_build);
+        if(length>0&&length<(int)sizeof report)write_file(status_path,report,length);
+    }
     read_key();
     print("\x1b[2J");
     invalidate();
+    snprintf(message,sizeof message,"%s",last_build);
     rebuild_tree();
     if (show_preview) refresh_preview();
 }
@@ -787,7 +803,7 @@ int main() {
     n = 0; while (a[n] && a[n] != ' ' && n < 199) { arg2[n] = a[n]; n++; } arg2[n] = 0;
     if (arg1[0] != '/') {
         print("pouziti: code /SLOZKA-PROJEKTU [/SOUBOR]\n"
-              "  napr. code /home/paulie/web - slozku zalozi, nastavi domenu a spusti server\n");
+              "  napr. code /Users/paulie/Projects/web - slozku zalozi, nastavi domenu a spusti server\n");
         return 2;
     }
     if (!is_dir(arg1)) {
@@ -843,6 +859,7 @@ int main() {
             focus = focus == F_PREVIEW ? F_EDITOR : F_PREVIEW;
             continue;
         case 12: refresh_preview(); invalidate(); snprintf(message, sizeof message, "Nahled obnoven"); continue;   // Ctrl+L
+        case 25: snprintf(message,sizeof message,"Jarvis: %s | %s:%d | %s",base_name(ed.path),ed.language(),ed.line()+1,last_build); continue;
         case 18: run_current(); continue;                        // Ctrl+R
         case 14: new_file(); continue;                           // Ctrl+N
         case 19:                                                 // Ctrl+S
