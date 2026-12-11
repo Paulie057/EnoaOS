@@ -51,7 +51,7 @@ constexpr int ARGS_MAX = 200;
 bool resolve_program(const char* program,const char* cwd,char* path,unsigned capacity);
 // program: absolute path, relative path containing '/', or bare executable name
 // cwd: working directory for relative paths (nullptr = inherit from the caller, or "/")
-Process* spawn(const char* program, const char* args, const char* cwd, bool detached, const char** error);
+Process* spawn(const char* program, const char* args, const char* cwd, bool detached, const char** error,bool allow32=false);
 int      wait(Process* p);              // blocks until exit, releases the slot
 Process* current();
 Process* find(int pid);               // includes exited-but-not-waited
