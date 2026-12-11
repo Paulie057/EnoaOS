@@ -1,13 +1,16 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: LicenseRef-EnoaSoft-Source-Available
 # Copyright (c) 2026 EnoaSoft. All rights reserved.
-"""Generate a proportional antialiased title atlas; terminal cells stay unchanged."""
+"""Generate a proportional antialiased UI atlas; terminal cells stay unchanged."""
 import sys
 from pathlib import Path
 from PIL import Image, ImageDraw, ImageFont
 from mkfont import extra_codepoints
 
-font = ImageFont.truetype(sys.argv[1], 21)
+size = int(sys.argv[3]) if len(sys.argv) > 3 else 21
+if not 12 <= size <= 21:
+    raise SystemExit("font size must be 12..21")
+font = ImageFont.truetype(sys.argv[1], size)
 ascent, _ = font.getmetrics()
 with Path(sys.argv[2]).open("w") as out:
     out.write("// generated proportional title coverage, 24x26 per glyph\n")
@@ -18,5 +21,5 @@ with Path(sys.argv[2]).open("w") as out:
         origin = max(0, -left)
         advance = max(1, min(24, int(font.getlength(ch) + 0.5) + origin))
         if ch != " ":
-            ImageDraw.Draw(img).text((origin, 21-ascent), ch, fill=255, font=font)
+            ImageDraw.Draw(img).text((origin, size-ascent), ch, fill=255, font=font)
         out.write("{" + str(advance) + ",{" + ",".join(str(v) for v in img.getdata()) + "}},\n")
