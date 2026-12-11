@@ -97,6 +97,62 @@ static void check_mode(uint32_t w, uint32_t h, uint32_t format) {
     }
 }
 
+// Regression coverage for desktop interaction and Unicode file previews.
+static void check_interaction(uint32_t w, uint32_t h) {
+    constexpr uint32_t GUARD = 0xDEADBEEF;
+    const unsigned pitch = w+8;
+    std::vector<uint32_t> pixels(pitch*h+32, GUARD);
+    enoa::Framebuffer fb{};
+    fb.virt = (uint64_t)(pixels.data()+16);
+    fb.width=w; fb.height=h; fb.pitch=pitch*4; fb.bpp=32; fb.format=enoa::FB_BGRX;
+    console::init(fb);
+    console::set_watermark(nullptr,nullptr);
+    console::set_desktop(true);
+    console::pointer_enable();
+    console::pointer_event(-2000,-2000,0);
+    console::pointer_event(0,100,0);
+    const auto empty=pixels;
+    console::write("a\b");
+    assert(pixels==empty); // Backspace must restore the pointer as well as the cell.
+    for(unsigned i=0;i<console::cols();i++)console::putc('a');
+    console::clear();
+    console::putc('X');
+    const auto after_clear=pixels;
+    console::clear();
+    console::putc('X');
+    assert(pixels==after_clear); // Clear must also reset deferred wrap.
+    console::show_settings("CZ QWERTZ","default","Free");
+    unsigned sw=w>=800?640:w-32, sx=(w-sw)/2, sy=h>=320?44:36;
+    console::pointer_event(-2000,-2000,0);
+    console::pointer_event(sx+sw-22,sy+16,1);
+    assert(console::overlay()==console::Overlay::None && !console::terminal_visible());
+    console::pointer_event(0,0,0);
+    console::pointer_event(-2000,-2000,0);
+
+    console::FileRow row{};
+    console::show_files("/",&row,1,0,"čA","");
+    const auto czech=pixels;
+    console::show_files("/",&row,1,0,"xA","");
+    const auto ascii=pixels;
+    console::show_files("/",&row,1,0,"  ","");
+    const unsigned x=(w>=800?80:16)+24, y=48+112;
+    bool different=false, nonempty=false, second_nonempty=false;
+    for(unsigned dy=0;dy<16;dy++)for(unsigned dx=0;dx<8;dx++){
+        unsigned i=16+(y+dy)*pitch+x+dx;
+        different |= czech[i]!=ascii[i];
+        nonempty |= czech[i]!=pixels[i];
+        second_nonempty |= czech[i+8]!=pixels[i+8];
+        assert(czech[i+8]==ascii[i+8]); // One Unicode codepoint occupies one cell.
+    }
+    assert(different && nonempty && second_nonempty);
+    for(unsigned y=0;y<h;y++)for(unsigned x=w;x<pitch;x++)
+        assert(pixels[16+y*pitch+x]==GUARD);
+    for(unsigned i=0;i<16;i++){
+        assert(pixels[i]==GUARD);
+        assert(pixels[16+pitch*h+i]==GUARD);
+    }
+}
+
 int main() {
     for (auto format : {enoa::FB_BGRX, enoa::FB_RGBX}) {
         check_mode(1280, 800, format);
@@ -105,5 +161,7 @@ int main() {
         check_mode(400, 300, format);
         check_mode(320, 200, format); // small displays fall back to the console
     }
-    std::puts("PASS: desktop restore, hidden output, scroll clipping, framebuffer bounds, RGB/BGR");
+    check_interaction(400,300);
+    check_interaction(1280,800);
+    std::puts("PASS: desktop restore, hidden output, scroll clipping, framebuffer bounds, RGB/BGR, pointer and Unicode previews");
 }
