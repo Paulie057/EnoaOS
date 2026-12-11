@@ -37,6 +37,15 @@ inline bool gpt_guid(const uint8_t* p,unsigned size,uint8_t out[16]){
     }
     return false;
 }
+// GPT uses the standard reflected CRC-32 (IEEE), not a security signature.
+inline uint32_t crc32(const uint8_t* bytes,uint64_t size,bool header=false){
+    uint32_t crc=0xffffffffu;
+    for(uint64_t i=0;i<size;i++){
+        crc^=(header&&i>=16&&i<20)?0:bytes[i];
+        for(unsigned b=0;b<8;b++)crc=(crc>>1)^(0xedb88320u&(0u-(crc&1)));
+    }
+    return ~crc;
+}
 inline bool partition_bounds(uint64_t sectors,uint64_t first,uint64_t last){
     return first>0&&first<=last&&last<sectors;
 }
