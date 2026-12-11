@@ -44,6 +44,12 @@ isr_common:
     cld
     mov rdi, rsp            ; InterruptFrame*
     call isr_dispatch
+    cmp qword [rsp + 144], 0x3b ; return to flat 32-bit user code
+    jne .restore_regs
+    mov ax, 0x1b
+    mov ds, ax
+    mov es, ax
+.restore_regs:
     pop r15
     pop r14
     pop r13
