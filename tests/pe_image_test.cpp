@@ -3,6 +3,7 @@
 #include "../common/pe_image.h"
 #include "../common/pe_layout.h"
 #include "../common/pe_imports.h"
+#include "../common/ewcl_console.h"
 #include <cassert>
 #include <cstdio>
 #include <cstring>
@@ -137,5 +138,21 @@ int main(){
         put(desc+4,0,4);
         assert(pe_imports::scan(b,sizeof b,visitor,count,&error)&&count==2&&seen==2);
     }
-    std::puts("PASS: PE32/PE32+ mapping, relocation and named/ordinal import validation");
+    uint8_t page[4098]{};
+    page[0]=page[4097]=0x5a;
+    ewcl::make_stubs(page+1);
+    assert(page[0]==0x5a&&page[4097]==0x5a);
+    for(unsigned i=0;i<ewcl::API_COUNT;i++){
+        auto* p=page+1+i*ewcl::SLOT;auto a=ewcl::APIS[i];
+        assert(p[0]==0xb8&&pe_image::le(p+1,4)==a.call&&p[5]==0xcd&&p[6]==0x80);
+        assert(p[7]==0xc2&&p[8]==a.args*4&&p[9]==0&&ewcl::argc(a.call)==a.args);
+    }
+    pe_imports::Symbol symbol{};
+    strcpy(symbol.dll,"KeRnEl32.DlL");strcpy(symbol.name,"WriteFile");
+    assert(ewcl::resolve(symbol)==2);
+    symbol.by_ordinal=true;assert(ewcl::resolve(symbol)<0);
+    symbol.by_ordinal=false;strcpy(symbol.dll,"user32.dll");assert(ewcl::resolve(symbol)<0);
+    strcpy(symbol.dll,"kernel32.dll");strcpy(symbol.name,"writefile");assert(ewcl::resolve(symbol)<0);
+    assert(ewcl::argc(0)==99);
+    std::puts("PASS: PE32/PE32+ mapping, relocation, import validation and narrow stdcall bridge");
 }
