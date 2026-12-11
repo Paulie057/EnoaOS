@@ -663,7 +663,7 @@ void cmd_disks(const char*) {
         kprintf("  / = %s (%s), %lu MiB, volne %lu MiB\n", vfs::root_source(), fs->type(), fs->total_bytes() >> 20, fs->free_bytes() >> 20);
 }
 
-void run_program(const char* line, bool background) {
+void run_program(const char* line, bool background,bool experimental32=false) {
     if (!*line) { kprintf("  pouziti: %s PROGRAM [argumenty]   (programy: ls /bin)\n", background ? "bg" : "run"); return; }
     char name[vfs::PATH_MAX];
     bool quoted=*line=='"';
@@ -683,7 +683,7 @@ void run_program(const char* line, bool background) {
     for (const char* c = name; *c; c++) if (*c == '/') has_slash = true;
     if (has_slash) { if (!resolve(name, path)) return; prog = path; }
     const char* e = nullptr;
-    Process* p = process::spawn(prog, args, cwd, background, &e);
+    Process* p = process::spawn(prog, args, cwd, background, &e,experimental32);
     if (!p) { err("  nelze spustit: %s\n", e); return; }
     if (background) { kprintf("  [%d] %s bezi na pozadi\n", p->pid, p->name); return; }
     process::set_foreground(p);
@@ -1461,6 +1461,11 @@ const Cmd CMDS[] = {
     {"usb",      cmd_usb, "USB radice a pripojena zarizeni"},
     {"disktest", cmd_disktest, "overi cteni/zapis disku (data obnovi)"},
     {"bg",       [](const char* a) { run_program(a, true); },  "spust program na pozadi"},
+    {"run32",    [](const char* a) {
+        const auto* u=users::current();
+        if(!u||!u->admin){err("  run32: jen administrator\n");return;}
+        run_program(a,false,true);
+    }, "experimentalni nativni ELF32 (admin, omezeny ABI)"},
     {"ps",       cmd_ps,       "bezici thready a procesy"},
     {"kill",     cmd_kill,     "ukonci proces podle PID"},
     {"mem",      cmd_mem,      "vyuziti pameti a heapu"},
