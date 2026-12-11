@@ -42,6 +42,12 @@ uthread_trampoline:
     push r12
     call sched_thread_start         ; user threads hold no big lock
     pop rdi                         ; argument string for crt0
+    cmp qword [rsp+8], 0x3b
+    jne .native64
+    mov ax, 0x1b
+    mov ds, ax
+    mov es, ax
+.native64:
     swapgs                          ; user GS base in, per-CPU pointer parked
     xor eax, eax
     xor ebx, ebx
