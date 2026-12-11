@@ -39,6 +39,7 @@ const Zone ZONES[] = {
     {"/etc/machine-id",         true,  LICENSE},
     {"/etc/studio.domains",     true,  DOMAINS},
     {"/home",                   false, ACCOUNTS},
+    {"/users",                  false, ACCOUNTS},
     {"/media",                  false, MOUNTS},
     {"/mnt",                    true,  MOUNTS},
 };
