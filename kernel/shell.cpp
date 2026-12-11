@@ -1041,9 +1041,10 @@ void cmd_appinstall(const char* arg){
     const char* source=arg+i;while(*source==' ')++source;
     char path[vfs::PATH_MAX];
     if(!*source||!resolve(source,path))return;
-    int e=bundles::install_local(id,path);
+    bool x86=false;
+    int e=bundles::install_local(id,path,&x86);
     if(e)report(e,"appinstall",id);
-    else kprintf("  appinstall: %s/%s/%s\n",app_layout::NATIVE,id,id);
+    else kprintf("  appinstall: %s/%s/%s\n",x86?app_layout::X86:app_layout::NATIVE,id,id);
 }
 void cmd_apps(const char*){
     kprintf("  Nativni aplikace: %s\n",app_layout::NATIVE);
@@ -1052,7 +1053,12 @@ void cmd_apps(const char*){
         return true;
     },nullptr);
     kprintf("  Systemove nastroje: /bin (ls /bin)\n");
-    kprintf("  Stare aplikace: /apps | x86: zatim nepodporovano\n");
+    kprintf("  Nativni x86 aplikace (run32): %s\n",app_layout::X86);
+    vfs::list(app_layout::X86,[](const vfs::DirEntry& e,void*){
+        if(e.dir&&strcmp(e.name,".")&&strcmp(e.name,".."))kprintf("    %s\n",e.name);
+        return true;
+    },nullptr);
+    kprintf("  Stare aplikace: /apps\n");
 }
 void cmd_bundles(const char* arg) {
     bundles::Bundle list[16];
@@ -1451,7 +1457,7 @@ const Cmd CMDS[] = {
     {"wallpaper",cmd_wallpaper,"tapeta plochy (od edice Osobni)"},
     {"bundles",  cmd_bundles,  "baliky aplikaci (bundles install JMENO)"},
     {"apps",     cmd_apps,     "seznam nainstalovanych aplikaci"},
-    {"appinstall",cmd_appinstall,"instaluj vlastni ELF64 (JMENO SOUBOR; admin)"},
+    {"appinstall",cmd_appinstall,"instaluj vlastni ELF64/ELF32 (JMENO SOUBOR; admin)"},
     {"studio",cmd_studio,"Enoa Studio IDE (new c|lua|web|empty JMENO; open JMENO; web)"},
     {"install",  cmd_install,  "instalace z ISO na disk (live rezim)"},
     {"update",   cmd_update,   "aktualizace systemu (status, apply, rollback)"},
