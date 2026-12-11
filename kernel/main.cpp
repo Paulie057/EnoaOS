@@ -204,6 +204,9 @@ extern "C" [[noreturn]] void kmain(enoa::BootInfo* bi) {
            off ? " (smp=off v boot.cfg)" : online > 1 ? " (programy, planovac a pamet paralelne)" : "");
     }
 
+    if(vfs::root_fs() && bundles::ensure_layout()) {
+        kprintf("  [VAROVANI] aplikacni adresare nelze pripravit\n");
+    }
     license::init();
     appearance::apply_at_boot();
     {
