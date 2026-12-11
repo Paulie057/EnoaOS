@@ -702,6 +702,7 @@ void cmd_hwreport(const char*){
             d->sectors>>11,d->logical_block?d->logical_block:512);
     }
     kprintf("xHCI controllers=%d audio=%s\n",xhci::controllers(),audio::available()?"AC97 ready":"unsupported or absent");
+    kprintf("HDA controllers=%u (detected only; driver pending)\n",audio::hda_count());
     kprintf("=== END ENOA HARDWARE REPORT ===\n");
 }
 void run_program(const char* line, bool background,bool experimental32=false,bool win32=false) {
@@ -1563,6 +1564,11 @@ void cmd_audio(const char* arg){
     if(!strcmp(arg,"stop")){audio::stop();return;}
     if(!strcmp(arg,"test")){if(!audio::play_async("/system/audio/welcome.wav"))kprintf("  audio: nedostupne nebo zaneprazdnene\n");return;}
     kprintf("  Audio AC97: %s (%s)\n",audio::status(),audio::available()?"dostupne":"nedostupne");
+    kprintf("  HD Audio: %u radic(u), ovladac prehravani zatim neni\n",audio::hda_count());
+    for(int i=0;i<pci::count();i++){
+        const auto& d=pci::get(i);
+        if(d.class_code==4&&d.subclass==3)kprintf("    HDA %02x:%02x.%x %04x:%04x\n",d.bus,d.slot,d.func,d.vendor,d.device);
+    }
 }
 void cmd_intro(const char* arg){
     if(!strcmp(arg,"preview")){intro_animation(true);return;}
