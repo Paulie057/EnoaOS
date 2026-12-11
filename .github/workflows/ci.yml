@@ -25,7 +25,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            clang lld nasm python3-pil fonts-dejavu-core \
+            clang lld nasm python3-pil fonts-dejavu-core espeak-ng \
             mtools dosfstools gdisk qemu-system-x86 qemu-utils ovmf xorriso python3-cryptography exfatprogs sbsigntool
           pip install --break-system-packages virt-firmware   # Secure Boot test: enrolls keys into OVMF variables
 
@@ -34,11 +34,45 @@ jobs:
           make -j"$(nproc)"
           make iso update
 
+      - name: Experimental native i386 execution
+        run: bash scripts/elf32-test.sh build/enoaos.img /usr/share/OVMF/OVMF_CODE_4M.fd /usr/share/OVMF/OVMF_VARS_4M.fd build/elf32
+      - name: Upload native i386 execution log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: enoaos-elf32
+          path: build/elf32.serial.txt
+          if-no-files-found: warn
+          retention-days: 30
+
+      - name: Capture current developer desktop (QEMU)
+        continue-on-error: true
+        run: bash scripts/desktop-screenshot.sh build/enoaos.img /usr/share/OVMF/OVMF_CODE_4M.fd /usr/share/OVMF/OVMF_VARS_4M.fd build/desktop-current
+
+      - name: Upload current desktop screenshot
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: enoaos-desktop-current
+          path: |
+            build/desktop-current.png
+            build/desktop-current-plain.png
+            build/desktop-current-welcome.png
+            build/desktop-current.serial.txt
+          if-no-files-found: warn
+          retention-days: 30
+
       - name: Boot smoke test (QEMU + OVMF)
         run: make test
 
       - name: Desktop and keyboard tests
         run: make test-desktop test-keymap test-mouse test-windows test-dock test-web
+
+      - name: Recycle bin and temporary files on real disk
+        run: bash scripts/trash-test.sh build/enoaos.img /usr/share/OVMF/OVMF_CODE_4M.fd /usr/share/OVMF/OVMF_VARS_4M.fd
+
+      - name: Installed native applications and legacy compatibility
+        run: bash scripts/app-layout-test.sh build/enoaos.img /usr/share/OVMF/OVMF_CODE_4M.fd /usr/share/OVMF/OVMF_VARS_4M.fd
 
       - name: Fetch a page over the emulated Intel and AMD PCnet NICs
         run: make test-network
@@ -109,6 +143,17 @@ jobs:
             build/enoa-web-qemu.png
           retention-days: 45
 
+  desktop-host:
+    name: Desktop host regression tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install host tools
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends clang python3-pil fonts-dejavu-core
+      - name: Framebuffer, window stack, UI and pointer tests
+        run: make test-desktop test-windows test-dock test-keymap test-mouse
+
   studio-setup:
     name: Offline Studio and graphical setup
     runs-on: ubuntu-24.04
@@ -118,9 +163,35 @@ jobs:
       - name: Install build and VM tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends clang lld nasm python3-pil fonts-dejavu-core mtools dosfstools gdisk qemu-system-x86 qemu-utils ovmf xorriso python3-cryptography
+          sudo apt-get install -y --no-install-recommends clang lld nasm python3-pil fonts-dejavu-core espeak-ng mtools dosfstools gdisk qemu-system-x86 qemu-utils ovmf xorriso python3-cryptography
       - name: Build boot media
         run: make -j"$(nproc)" all iso
+      - name: Studio native project build and Jarvis context
+        run: bash scripts/studio-jarvis-test.sh build/enoaos.img /usr/share/OVMF/OVMF_CODE_4M.fd /usr/share/OVMF/OVMF_VARS_4M.fd build/studio-jarvis
+      - name: Upload native Studio and Jarvis screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: enoaos-studio-jarvis
+          path: |
+            build/studio-jarvis-studio.png
+            build/studio-jarvis-jarvis.png
+            build/studio-jarvis.serial.txt
+          if-no-files-found: warn
+          retention-days: 30
+      - name: Jarvis startup PCM audio on emulated AC97
+        if: ${{ !cancelled() && hashFiles('build/enoaos.img') != '' }}
+        run: bash scripts/audio-test.sh build/enoaos.img /usr/share/OVMF/OVMF_CODE_4M.fd /usr/share/OVMF/OVMF_VARS_4M.fd build/jarvis-audio
+      - name: Upload actual guest audio recording
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: enoaos-jarvis-audio
+          path: |
+            build/jarvis-audio.wav
+            build/jarvis-audio.serial.txt
+          if-no-files-found: warn
+          retention-days: 30
       - name: Test offline project server
         run: make test-preview
       - name: Compile C with TinyCC on EnoaOS

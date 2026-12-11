@@ -1,14 +1,21 @@
 // SPDX-License-Identifier: LicenseRef-EnoaSoft-Source-Available
 // Copyright (c) 2026 EnoaSoft. All rights reserved.
 #include "console.h"
+#include "window_stack.h"
+#include "window_geometry.h"
 #include "../lib/string.h"
 #include "../lib/print.h"
 #include "../../common/utf8.h"
+#include "../../common/profile.h"
 
 namespace {
 
 const uint8_t FONT[utf8::FONT_GLYPHS][16] = {
 #include "font8x16.inc"
+};
+
+const uint8_t UI_FONT[utf8::FONT_GLYPHS][128] = {
+#include "ui-font.inc"
 };
 
 constexpr uint32_t CW = 8, CH = 16;
@@ -37,12 +44,73 @@ bool      ready = false;
 utf8::Decoder text_decoder;
 bool      desktop = false, visible = true;
 console::Overlay active_overlay = console::Overlay::None;
-console::Overlay launcher_return = console::Overlay::None;
-unsigned selection;
-int files_x=16,files_y=48;unsigned drag=0;int grab_x,grab_y;
-unsigned files_width(){return fb_w>=800?fb_w-160:fb_w-32;}
-unsigned files_height(){return fb_h>=500?fb_h-180:fb_h-128;}
-char file_input[64];bool file_editing;
+wm::Stack windows;
+bool composing_terminal=false;
+char terminal_title[32]="Enoa Terminal";
+bool desktop_menu=false;
+unsigned selection, settings_selection;
+using wm::Window;
+using console::Overlay;
+
+bool modal() {
+    return active_overlay==Overlay::Login || active_overlay==Overlay::Update || active_overlay==Overlay::Wizard || active_overlay==Overlay::Startup;
+}
+Window window_for(Overlay o) {
+    switch(o) {
+    case Overlay::None: return Window::Terminal;
+    case Overlay::Files: return Window::Files;
+    case Overlay::Browser: return Window::Browser;
+    case Overlay::Settings: return Window::Settings;
+    case Overlay::Jarvis: return Window::Jarvis;
+    default: return Window::None;
+    }
+}
+void sync_focus() {
+    desktop_menu=false;
+    visible=windows.visible(Window::Terminal);
+    switch(windows.focused()) {
+    case Window::Files: active_overlay=Overlay::Files; break;
+    case Window::Browser: active_overlay=Overlay::Browser; break;
+    case Window::Settings: active_overlay=Overlay::Settings; selection=settings_selection; break;
+    case Window::Jarvis: active_overlay=Overlay::Jarvis; break;
+    default: active_overlay=Overlay::None; break;
+    }
+}
+void open_window(Window w) {
+    windows.show(w);
+    sync_focus();
+}
+
+using Surface=wm::Rect;
+wm::Placement placements[wm::CAPACITY];
+Surface workspace(){return wm::work_area(int(fb_w),int(fb_h));}
+Surface window_box(Window id){
+    if(unsigned(id)>=wm::CAPACITY)return {};
+    return placements[unsigned(id)].box(workspace());
+}
+Window drag=Window::None;int grab_x,grab_y;
+Surface drag_origin{};
+wm::Snap snap_preview=wm::Snap::None;
+void cancel_drag(){drag=Window::None;snap_preview=wm::Snap::None;}
+Window resize_window=Window::None;
+unsigned resize_mask=0;
+int resize_x,resize_y;
+Surface resize_origin{},resize_preview{};
+void cancel_resize(){resize_window=Window::None;resize_mask=0;}
+int minimum_width(Window id){return id==Window::Terminal?240:368;}
+int minimum_height(Window id){
+    switch(id){
+    case Window::Terminal:return 96;
+    case Window::Files:return 216;
+    case Window::Browser:return 180;
+    case Window::Settings:return 196;
+    case Window::Jarvis:return 196;
+    default:return 96;
+    }
+}
+unsigned files_width(){return unsigned(window_box(Window::Files).w);}
+unsigned files_height(){return unsigned(window_box(Window::Files).h);}
+char file_input[64];bool file_editing,file_profile_home,file_trash_view,file_temp_view,file_icon_view;
 
 console::FileRow file_rows[128];unsigned file_count,file_selected,file_offset;
 char file_path[256],file_preview[2048],file_message[96];
@@ -71,7 +139,7 @@ void paint_desktop();
 void paint_status();
 void paint_terminal();
 
-const char* wm[2];           // watermark lines
+const char* watermark_lines[2];           // watermark lines
 uint32_t  wm_x[2], wm_y[2];  // pixel positions
 uint32_t  wm_row0;           // first text row touched by the watermark
 
@@ -99,10 +167,10 @@ inline volatile uint32_t* line_ptr(uint32_t y) { return (volatile uint32_t*)(fb 
 
 void hide_pointer(){if(!pointer_drawn)return;
  for(int y=0;y<22;y++)for(int x=0;x<16;x++){int xx=oldx+x,yy=oldy+y;if(xx>=int(fb_w)||yy>=int(fb_h))continue;auto* p=line_ptr(yy)+xx;unsigned i=y*16+x;if(*p==painted_pointer[i])*p=saved_pointer[i];}pointer_drawn=false;}
-void draw_pointer(){if(!pointer_on||!desktop||pointer_drawn)return;oldx=mx;oldy=my;
+void draw_pointer(){if(!pointer_on||!desktop||pointer_drawn||active_overlay==console::Overlay::Startup)return;oldx=mx;oldy=my;
  for(int y=0;y<22;y++)for(int x=0;x<16;x++){int xx=mx+x,yy=my+y;if(xx>=int(fb_w)||yy>=int(fb_h))continue;auto* p=line_ptr(yy)+xx;unsigned i=y*16+x;saved_pointer[i]=*p;if((y<18&&x<=y/2)||(y>=12&&x>=5&&x<=7))*p=px(x==0||x==y/2?0x101827:0xFFFFFF);painted_pointer[i]=*p;}pointer_drawn=true;}
 void render_cell(uint32_t col, uint32_t row) {
-    if (desktop && (!visible || active_overlay != console::Overlay::None)) return;
+    if (desktop && !composing_terminal && (!visible || active_overlay != console::Overlay::None)) return;
     const Cell& cell = grid[row][col];
     const uint8_t* g = FONT[utf8::glyph(cell.c)];
     uint32_t pf = px(cell.fg);
@@ -121,10 +189,10 @@ void blend_watermark(uint32_t rx, uint32_t ry, uint32_t rw, uint32_t rh) {
     static const uint32_t colors[2] = {0xC8CCD4, 0x8A8F98};
     static const uint32_t alpha[2]  = {150, 110};          // of 255
     for (int l = 0; l < 2; l++) {
-        if (!wm[l]) continue;
+        if (!watermark_lines[l]) continue;
         utf8::Decoder decoder;
         unsigned i = 0;
-        for (const char* c = wm[l]; *c; ++c) {
+        for (const char* c = watermark_lines[l]; *c; ++c) {
             uint32_t cp;
             if (!decoder.feed((uint8_t)*c, cp)) continue;
             uint32_t gx = wm_x[l] + i++ * CW, gy = wm_y[l];
@@ -183,8 +251,8 @@ void layout_watermark() {
     uint32_t reserve = desktop ? PANEL_H + 16 : 24;
     uint32_t y = fb_h > reserve + 2 * CH + 4 ? fb_h - reserve - 2 * CH - 4 : 0;
     for (int l = 0; l < 2; l++) {
-        if (!wm[l]) continue;
-        uint32_t w = glyph_count(wm[l]) * CW;
+        if (!watermark_lines[l]) continue;
+        uint32_t w = glyph_count(watermark_lines[l]) * CW;
         wm_x[l] = fb_w > w + 24 ? fb_w - w - 24 : 0;
         wm_y[l] = y + l * (CH + 4);
         uint32_t row = wm_y[l] / CH;
@@ -202,7 +270,7 @@ void text(uint32_t x, uint32_t y, const char* s, uint32_t color, uint32_t bg) {
         for (uint32_t dy = 0; dy < CH && y + dy < fb_h; dy++) {
             auto* line = line_ptr(y + dy) + x;
             for (uint32_t dx = 0; dx < CW; dx++)
-                line[dx] = px(glyph[dy] & (0x80 >> dx) ? color : bg);
+                line[dx] = px(desktop ? mix(bg,color,UI_FONT[utf8::glyph(codepoint)][dy*CW+dx],255) : (glyph[dy] & (0x80 >> dx) ? color : bg));
         }
         x += CW;
     }
@@ -258,9 +326,15 @@ void scaled_text(uint32_t x, uint32_t y, const char* label, uint32_t color, unsi
     utf8::Decoder decoder;
     for (; *label; label++) {
         uint32_t cp; if (!decoder.feed((uint8_t)*label, cp)) continue;
-        const uint8_t* glyph = FONT[utf8::glyph(cp)];
-        for (unsigned dy = 0; dy < CH; dy++) for (unsigned dx = 0; dx < CW; dx++)
-            if (glyph[dy] & (0x80 >> dx)) console::fill_rect(x + dx * scale, y + dy * scale, scale, scale, color);
+        const uint8_t* glyph = UI_FONT[utf8::glyph(cp)];
+        for(unsigned dy=0;dy<CH;dy++)for(unsigned dx=0;dx<CW;dx++){
+            unsigned alpha=glyph[dy*CW+dx];
+            if(!alpha)continue;
+            for(unsigned sy=0;sy<scale;sy++)for(unsigned sx=0;sx<scale;sx++){
+                unsigned xx=x+dx*scale+sx,yy=y+dy*scale+sy;
+                if(xx<fb_w && yy<fb_h){auto* p=line_ptr(yy)+xx;*p=px(mix(unpx(*p),color,alpha,255));}
+            }
+        }
         x += CW * scale;
     }
 }
@@ -270,26 +344,74 @@ void shadow(uint32_t x, uint32_t y, uint32_t w, uint32_t h) {
     round_rect(x + 3, y + 4, w, h, 12, 0x020610, 90);
 }
 
-void layout() {
-    view_x = view_y = 0;
-    uint32_t w = fb_w, h = fb_h;
-    if (desktop) {
-        uint32_t margin = fb_w >= 800 ? 64 : 16;
-        win_x = margin; win_y = 64;
-        win_w = ((fb_w - margin * 2 - 16) / CW) * CW + 16;
-        win_h = ((fb_h - win_y - PANEL_H - 72 - TITLE_H - 16) / CH) * CH + TITLE_H + 16;
-        view_x = win_x + 8;
-        view_y = win_y + TITLE_H + 8 - CH; // text begins at row 1
-        w = win_w - 16;
-        h = win_h - TITLE_H - 16 + CH;
+// Change terminal dimensions without writing beyond the fixed cell backing store.
+// Keep the cursor visible and the overlapping cells; no text reflow/scrollback yet.
+void terminal_geometry(bool preserve) {
+    auto box=window_box(Window::Terminal);
+    win_x=box.x;win_y=box.y;win_w=box.w;win_h=box.h;
+    view_x=win_x+8;
+    view_y=win_y+TITLE_H+8-CH;
+    unsigned cols=(win_w-16)/CW,rows=(win_h-TITLE_H-16)/CH+1;
+    if(cols>MAX_COLS)cols=MAX_COLS;
+    if(rows>MAX_ROWS)rows=MAX_ROWS;
+    if(!cols)cols=1;
+    if(rows<2)rows=2;
+    if(preserve && (cols!=ncols || rows!=nrows)) {
+        unsigned shift=cy>=rows?cy-(rows-1):0;
+        unsigned keep_rows=nrows-1-shift;
+        if(keep_rows>rows-1)keep_rows=rows-1;
+        if(shift && keep_rows)memmove(&grid[1][0],&grid[1+shift][0],sizeof(Cell)*MAX_COLS*keep_rows);
+        unsigned keep_cols=ncols<cols?ncols:cols;
+        for(unsigned y=1;y<MAX_ROWS;y++)for(unsigned x=0;x<MAX_COLS;x++)
+            if(y>keep_rows || x>=keep_cols)grid[y][x]=Cell{' ',fg,ansi_bg};
+        cy-=shift;
+        saved_cy=saved_cy>shift?saved_cy-shift:1;
+        if(saved_cy>=rows)saved_cy=rows-1;
+        if(saved_cx>=cols)saved_cx=cols-1;
+        if(wrap_pending && cols>ncols && cx+1<cols)++cx;
+        if(cx>=cols)cx=cols-1;
+        wrap_pending=false;
     }
-    ncols = w / CW; nrows = h / CH;
-    if (ncols > MAX_COLS) ncols = MAX_COLS;
-    if (nrows > MAX_ROWS) nrows = MAX_ROWS;
-    // Supported GOP modes always fit, but tiny framebuffers still need a grid.
-    if (!ncols) ncols = 1;
-    if (nrows < 2) nrows = 2;
+    ncols=cols;nrows=rows;
     layout_watermark();
+}
+void reset_placements() {
+    int w=fb_w,h=fb_h,margin=w>=800?64:16;
+    auto area=workspace();
+    auto reset=[&](Window id,Surface box){placements[unsigned(id)].reset(box,area);};
+    int tw=((w-margin*2-16)/int(CW))*int(CW)+16;
+    int th=((h-64-int(PANEL_H)-72-int(TITLE_H)-16)/int(CH))*int(CH)+int(TITLE_H)+16;
+    reset(Window::Terminal,{margin,64,tw,th});
+    reset(Window::Files,{w>=800?80:16,48,w>=800?w-160:w-32,h>=500?h-180:h-128});
+    int bw=w>=920?840:w-32;
+    reset(Window::Browser,{(w-bw)/2,42,bw,h-42-int(PANEL_H)-12});
+    int sw=w>=800?640:w-32,sy=h>=320?44:36;
+    int sh=area.h-(sy-area.y);
+    if(sh>232)sh=232;
+    reset(Window::Settings,{(w-sw)/2,sy,sw,sh});
+    int jw=w>=800?640:w-32,jh=area.h>=340?340:area.h;
+    reset(Window::Jarvis,{(w-jw)/2,area.y+(area.h-jh)/2,jw,jh});
+}
+void layout() {
+    view_x=view_y=0;
+    if(desktop){reset_placements();terminal_geometry(false);return;}
+    ncols=fb_w/CW;nrows=fb_h/CH;
+    if(ncols>MAX_COLS)ncols=MAX_COLS;
+    if(nrows>MAX_ROWS)nrows=MAX_ROWS;
+    if(!ncols)ncols=1;
+    if(nrows<2)nrows=2;
+    layout_watermark();
+}
+unsigned files_sidebar_width();
+bool files_grid_active(){return file_icon_view&&files_width()>=600&&files_height()>=242;}
+unsigned files_grid_columns(){unsigned w=files_width()-files_sidebar_width();return w>=128?w/128:1;}
+unsigned files_page(){
+    unsigned page=files_grid_active()?files_grid_columns()*((files_height()-150)/92):(files_height()-150)/28;
+    return page?page:1;
+}
+void update_file_page(){
+    unsigned page=files_page();
+    file_offset=(file_selected/page)*page;
 }
 
 void app_icon(unsigned x,unsigned y,unsigned id,unsigned size);
@@ -313,6 +435,7 @@ void paint_status() {
             case console::Overlay::Files: title="Soubory"; break;
             case console::Overlay::Browser: title="Web"; break;
             case console::Overlay::Settings: title="Nastavení"; break;
+            case console::Overlay::Jarvis: title="Jarvis"; break;
             case console::Overlay::Start: title="Aplikace"; break;
             default: if(visible) title="Terminál"; break;
             }
@@ -339,16 +462,41 @@ void paint_status() {
          status_right, 0xC8CCD4, 0x2A2F3A);
 }
 
+// Uniform title-bar controls: minimize preserves the app, close removes it
+// from the window stack. Their hit areas match the painted button rectangles.
+void title_controls(unsigned x,unsigned y,unsigned w,Window id) {
+    bool focused=windows.focused()==id && active_overlay!=Overlay::Start;
+    const unsigned button=focused?0x35475F:0x263646;
+    round_rect(x+w-104,y+4,28,24,5,button);
+    round_rect(x+w-70,y+4,28,24,5,button);
+    round_rect(x+w-36,y+4,28,24,5,button);
+    console::fill_rect(x+w-95,y+17,10,1,0xC6D9E7);
+    auto outline=[&](unsigned xx,unsigned yy){
+        console::fill_rect(xx,yy,10,1,0xC6D9E7);
+        console::fill_rect(xx,yy+9,10,1,0xC6D9E7);
+        console::fill_rect(xx,yy,1,10,0xC6D9E7);
+        console::fill_rect(xx+9,yy,1,10,0xC6D9E7);
+    };
+    if(placements[unsigned(id)].arranged()) {
+        outline(x+w-58,y+9);
+        console::fill_rect(x+w-62,y+13,10,10,button);
+        outline(x+w-62,y+13);
+    }else outline(x+w-61,y+11);
+    scaled_text(x+w-26,y+8,"x",0xE6EDF7,1);
+}
+
 void paint_terminal() {
     if (!visible) return;
     shadow(win_x, win_y, win_w, win_h);
     round_rect(win_x, win_y, win_w, win_h, 10, 0x35475F);
     round_rect(win_x + 1, win_y + 1, win_w - 2, win_h - 2, 9, TERM_BG);
-    console::fill_rect(win_x + 1, win_y + 1, win_w - 2, TITLE_H - 1, 0x20324A);
-    text(win_x + 12, win_y + 8, "Enoa Terminal", 0xE6EDF7, 0x20324A);
-    if (win_w >= 240)
-        text(win_x + win_w - 68, win_y + 8, "_    x", 0x9EB3CF, 0x20324A);
+    unsigned title=windows.focused()==Window::Terminal?0x20324A:0x1B2939;
+    console::fill_rect(win_x+1,win_y+1,win_w-2,TITLE_H-1,title);
+    text(win_x+12,win_y+8,terminal_title,0xE6EDF7,title);
+    title_controls(win_x,win_y,win_w,Window::Terminal);
+    composing_terminal=true;
     redraw_rows(1, nrows);
+    composing_terminal=false;
 }
 
 void menu_item(uint32_t x, uint32_t y, uint32_t width, const char* label, unsigned index) {
@@ -357,19 +505,22 @@ void menu_item(uint32_t x, uint32_t y, uint32_t width, const char* label, unsign
     text(x + 12, y + 6, label, selection == index ? 0xFFFFFF : 0xB8C9DE, bg);
 }
 
-struct Surface { int x,y,w,h;bool contains(int xx,int yy)const{return xx>=x&&yy>=y&&xx<x+w&&yy<y+h;} };
-Surface dock_box(){int w=270;return {(int(fb_w)-w)/2,int(fb_h)-64,w,52};}
-Surface dock_item(const Surface& dock, int index) {
-    return {dock.x + 8 + index * 64, dock.y + 4, 56, 44};
+constexpr int DOCK_COUNT=7;
+constexpr unsigned MOTION_STEPS=4;
+unsigned dock_motion[DOCK_COUNT]{},launcher_phase=MOTION_STEPS;
+Surface dock_box(){int w=fb_w>=508?484:int(fb_w)-24;return {(int(fb_w)-w)/2,int(fb_h)-66,w,60};}
+Surface dock_item(const Surface& dock,int index){
+    int step=(dock.w-16)/DOCK_COUNT;
+    return {dock.x+8+index*step,dock.y+4,step-4,46};
 }
 
 int dock_hit(int x, int y) {
     auto dock = dock_box();
-    for (int i = 0; i < 4; ++i) if (dock_item(dock, i).contains(x, y)) return i;
+    for (int i = 0; i < DOCK_COUNT; ++i) if (dock_item(dock, i).contains(x, y)) return i;
     return -1;
 }
 
-Surface launcher_box(){int w=fb_w>=640?560:fb_w-32,h=fb_h>=500?248:188;int y=int(fb_h)-72-h-12;if(y<32)y=32;return {(int(fb_w)-w)/2,y,w,h};}
+Surface launcher_box(){int w=fb_w>=640?560:fb_w-32,h=fb_h>=500?248:188;int y=int(fb_h)-72-h-12;if(y<32)y=32;y+=int(MOTION_STEPS-launcher_phase)*2;return {(int(fb_w)-w)/2,y,w,h};}
 void app_icon(unsigned x,unsigned y,unsigned id,unsigned size){
     static constexpr uint32_t art[][64*64]={
 #include "desktop-icons.inc"
@@ -385,31 +536,88 @@ void app_icon(unsigned x,unsigned y,unsigned id,unsigned size){
 }
 bool installer_available=false;
 const char* shortcut_names[]={"Soubory","Terminál","Web","Nastavení","Studio","Instalace"};
-constexpr unsigned shortcut_icons[]={1,0,4,2,0,3};
+constexpr unsigned shortcut_icons[]={1,0,4,2,5,3};
 constexpr int shortcut_keys[]={28,20,2,30,5,11};
+console::FileRow desktop_items[console::DESKTOP_ITEMS_MAX]{},desktop_pending{};
+unsigned desktop_count=0;
+unsigned desktop_slots[console::DESKTOP_ITEMS_MAX]{};
+int desktop_selected=-1,desktop_drag=-1,desktop_press_x,desktop_press_y;
+bool desktop_dragging=false;
+bool desktop_pending_valid=false;
+Surface desktop_menu_box{};
+void reset_desktop_items(){
+    desktop_count=0;desktop_selected=desktop_drag=-1;desktop_dragging=false;desktop_pending_valid=false;desktop_menu=false;
+}
 Surface shortcut_box(unsigned i) {
     unsigned rows=(fb_h-44-PANEL_H)/88;
     if(!rows) rows=1;
     return {12+int(i/rows)*92,44+int(i%rows)*88,88,84};
 }
+unsigned desktop_capacity(){
+    unsigned rows=(fb_h-44-PANEL_H)/88;
+    if(!rows)rows=1;
+    // Leave the memory widget and activation notice clear at larger modes.
+    unsigned width=fb_w>=800?fb_w-260:fb_w;
+    unsigned columns=width>=100?(width-8)/92:0;
+    unsigned slots=rows*columns,base=5u+installer_available;
+    return slots>base?slots-base:0;
+}
+int desktop_item_at(int x,int y){
+    for(unsigned i=0;i<desktop_count;i++)
+        if(desktop_slots[i]<desktop_capacity()&&shortcut_box(5u+installer_available+desktop_slots[i]).contains(x,y))return int(i);
+    return -1;
+}
+void paint_desktop_items(){
+    for(unsigned i=0;i<desktop_count;i++){
+        if(desktop_slots[i]>=desktop_capacity())continue;
+        auto b=shortcut_box(5u+installer_available+desktop_slots[i]);
+        if(int(i)==desktop_selected)round_rect(b.x,b.y,b.w,b.h,8,0x456582,130);
+        if(desktop_items[i].dir)app_icon(b.x+18,b.y+2,1,52);
+        else{
+            round_rect(b.x+25,b.y+4,38,48,5,0xD5E4F0);
+            round_rect(b.x+29,b.y+8,30,40,3,0xA9C6DE);
+            for(unsigned k=0;k<4;k++)console::fill_rect(b.x+34,b.y+16+k*7,20,2,0x426781);
+        }
+        // Decode and re-encode complete codepoints; never cut a UTF-8 byte sequence.
+        char label[48]{};unsigned len=0,n=0;utf8::Decoder dec;
+        const char* p=desktop_items[i].name;
+        for(;*p && n<10;p++){
+            uint32_t cp;if(!dec.feed(uint8_t(*p),cp))continue;
+            if(n==9 && p[1]){label[len++]='.';n++;break;}
+            char encoded[5]{};unsigned bytes=utf8::encode(cp,encoded);
+            for(unsigned k=0;k<bytes;k++)label[len++]=encoded[k];
+            ++n;
+        }
+        label[len]=0;
+        int x=b.x+(b.w-int(n)*8)/2;
+        scaled_text(x+1,b.y+61,label,0x162334,1);
+        scaled_text(x,b.y+60,label,0xEEF4FF,1);
+    }
+}
+void paint_desktop_menu(){
+    if(!desktop_menu)return;
+    auto b=desktop_menu_box;
+    shadow(b.x,b.y,b.w,b.h);
+    round_rect(b.x,b.y,b.w,b.h,9,0x324760);
+    round_rect(b.x+1,b.y+1,b.w-2,b.h-2,8,0x162332);
+    const char* names[]={"Otevřít plochu","Nová složka","Obnovit","Koš","Dočasné soubory"};
+    for(unsigned i=0;i<5;i++){
+        int y=b.y+6+i*30;
+        if(mx>=b.x+4 && mx<b.x+b.w-4 && my>=y && my<y+28)
+            round_rect(b.x+4,y,b.w-8,28,5,0x294D70);
+        scaled_text(b.x+14,y+6,names[i],0xE2ECFA,1);
+    }
+}
 Surface browser_box();
+Window window_at(int x,int y) {
+    for(unsigned i=windows.count();i>0;i--)
+        if(window_box(windows.at(i-1)).contains(x,y)) return windows.at(i-1);
+    return Window::None;
+}
 int exposed_shortcut(int x,int y) {
-    using console::Overlay;
-    Surface window{};
-    switch(active_overlay) {
-    case Overlay::None:
-        if(visible) window={int(win_x),int(win_y),int(win_w),int(win_h)};
-        break;
-    case Overlay::Files: window={files_x,files_y,int(files_width()),int(files_height())}; break;
-    case Overlay::Browser: window=browser_box();break;
-    case Overlay::Settings: {
-        int w=fb_w>=800?640:fb_w-32;
-        window={(int(fb_w)-w)/2,fb_h>=320?44:36,w,fb_h>=320?232:224};break;
-    }
-    default: return 0;
-    }
-    if(!window.contains(x,y))
-        for(unsigned i=0;i<5u+installer_available;i++) if(shortcut_box(i).contains(x,y)) return shortcut_keys[i];
+    if(modal() || active_overlay==Overlay::Start || window_at(x,y)!=Window::None) return 0;
+    for(unsigned i=0;i<5u+installer_available;i++)
+        if(shortcut_box(i).contains(x,y)) return shortcut_keys[i];
     return 0;
 }
 void paint_shortcuts() {
@@ -423,35 +631,86 @@ void paint_shortcuts() {
     }
 }
 void paint_dock() {
-    auto dock = dock_box();
-    shadow(dock.x, dock.y, dock.w, dock.h);
-    round_rect(dock.x, dock.y, dock.w, dock.h, 16, 0x475569, 135);
-    round_rect(dock.x+1, dock.y+1, dock.w-2, dock.h-2, 15, 0x0C1424, 210);
-    console::fill_rect(dock.x+67, dock.y+13, 1, 26, 0x536479);
-    const char* labels[] = {"Enoa", "Terminál", "Soubory", "Nastavení"};
-    const unsigned icons[] = {3, 0, 1, 2};
-    const bool active[] = {active_overlay == console::Overlay::Start,
-                           visible && active_overlay == console::Overlay::None,
-                           active_overlay == console::Overlay::Files, active_overlay == console::Overlay::Settings};
-    int hover = pointer_on ? dock_hit(mx, my) : -1;
-    for (int i = 0; i < 4; ++i) {
-        auto item = dock_item(dock, i);
-        if (active[i] || i == hover)
-            round_rect(item.x, item.y, item.w, item.h, 10, 0x60A5FA, active[i] ? 65 : 42);
-        app_icon(item.x+12, item.y+(i == hover ? 3 : 5), icons[i], 32);
-        if (active[i]) round_rect(item.x+20, dock.y+46, 16, 3, 1, 0x7DD3FC);
-        if (i == hover) {
-            int w = glyph_count(labels[i]) * CW + 18;
-            int x = item.x + (item.w-w)/2;
-            round_rect(x, dock.y-27, w, 24, 7, 0x172638);
-            scaled_text(x+9, dock.y-23, labels[i], 0xF1F5F9, 1);
+    auto dock=dock_box();
+    shadow(dock.x,dock.y,dock.w,dock.h);
+    round_rect(dock.x,dock.y,dock.w,dock.h,18,0x53677A,155);
+    round_rect(dock.x+1,dock.y+1,dock.w-2,dock.h-2,17,0x111C2B,220);
+    const char* labels[]={"Enoa","Terminál","Soubory","Nastavení","Web","Studio","Koš"};
+    const unsigned icons[]={3,0,1,2,4,5,6};
+    const bool active[]={active_overlay==Overlay::Start,
+        active_overlay==Overlay::None&&windows.focused()==Window::Terminal,
+        active_overlay==Overlay::Files&&!file_trash_view,active_overlay==Overlay::Settings,
+        active_overlay==Overlay::Browser,false,active_overlay==Overlay::Files&&file_trash_view};
+    const bool running[]={false,windows.opened(Window::Terminal),
+        windows.opened(Window::Files)&&!file_trash_view,windows.opened(Window::Settings),
+        windows.opened(Window::Browser),false,windows.opened(Window::Files)&&file_trash_view};
+    int hover=pointer_on?dock_hit(mx,my):-1;
+    for(int i=0;i<DOCK_COUNT;i++){
+        auto item=dock_item(dock,i);
+        if(active[i]||i==hover)
+            round_rect(item.x,item.y,item.w,item.h,10,0x60A5FA,active[i]?65:42);
+        unsigned size=(fb_w>=640?40:32)+dock_motion[i]*2;
+        if(size>unsigned(item.w))size=item.w;
+        app_icon(item.x+(item.w-int(size))/2,item.y+(item.h-int(size))/2,icons[i],size);
+        if(active[i]||running[i])round_rect(item.x+item.w/2-7,dock.y+53,14,3,1,active[i]?0x7DD3FC:0x64748B);
+        if(i==hover){
+            int w=glyph_count(labels[i])*CW+18,x=item.x+(item.w-w)/2;
+            if(x<0)x=0;if(x+w>int(fb_w))x=fb_w-w;
+            round_rect(x,dock.y-27,w,24,7,0x172638);
+            scaled_text(x+9,dock.y-23,labels[i],0xF1F5F9,1);
         }
     }
+}
+char jarvis_question[160]{},jarvis_answer[640]{};
+void jarvis_text(int x,int y,int width,int lines,const char* input,unsigned color,unsigned bg){
+    if(width<8||lines<1)return;
+    unsigned cap=unsigned(width/8);
+    if(cap>120)cap=120;
+    utf8::Decoder dec;char line[481]{};unsigned len=0,n=0;int row=0;
+    for(const char* p=input;*p&&row<lines;p++){
+        uint32_t cp;if(!dec.feed(uint8_t(*p),cp))continue;
+        if(cp=='\n'||n==cap){
+            line[len]=0;text(x,y+row*18,line,color,bg);++row;len=n=0;
+            if(row>=lines)break;
+            if(cp=='\n')continue;
+        }
+        if(cp<32||cp==127)cp=' ';
+        char bytes[4];unsigned m=utf8::encode(cp,bytes);
+        for(unsigned i=0;i<m;i++)line[len++]=bytes[i];++n;
+    }
+    if(row<lines){line[len]=0;text(x,y+row*18,line,color,bg);}
+}
+Surface jarvis_card(Surface b,unsigned i){
+    int cell=(b.w-32)/3;
+    return {b.x+16+int(i)*cell,b.y+b.h-42,cell-4,28};
+}
+void paint_jarvis(){
+    auto b=window_box(Window::Jarvis);
+    constexpr unsigned bg=0x142434,field=0x0F1D2B;
+    shadow(b.x,b.y,b.w,b.h);
+    round_rect(b.x,b.y,b.w,b.h,12,bg);
+    console::fill_rect(b.x,b.y,b.w,32,0x203D4E);
+    text(b.x+12,b.y+8,"JARVIS",0x8DE8D6,0x203D4E);
+    title_controls(b.x,b.y,b.w,Window::Jarvis);
+    scaled_text(b.x+16,b.y+40,"Offline | Asistent EnoaOS",0x8DE8D6,1);
+    round_rect(b.x+16,b.y+62,b.w-32,30,7,0x2A495D);
+    round_rect(b.x+17,b.y+63,b.w-34,28,6,field);
+    const char* q=jarvis_question[0]?jarvis_question:"Napiš dotaz a stiskni Enter";
+    // Show the tail of a long input, never start on a UTF-8 continuation byte.
+    unsigned len=strlen(q),cap=unsigned(b.w-52)/8;
+    if(len>cap){q+=len-cap;while((uint8_t(*q)&0xc0)==0x80)++q;}
+    jarvis_text(b.x+24,b.y+69,b.w-48,1,q,0xE2F3F4,field);
+    int h=b.h-148;
+    if(h>0)jarvis_text(b.x+16,b.y+104,b.w-32,h/18,jarvis_answer,0xDCEAF5,bg);
+    const char* labels[]={"Verze","Paměť","Projekt"};
+    for(unsigned i=0;i<3;i++){auto r=jarvis_card(b,i);round_rect(r.x,r.y,r.w,r.h,6,0x28485D);text(r.x+8,r.y+6,labels[i],0xD4F5F0,0x28485D);}
 }
 void paint_start() {
  auto b=launcher_box();unsigned x=b.x,y=b.y,w=b.w;bool large=b.h>200;
  shadow(x,y,w,b.h);round_rect(x,y,w,b.h,18,0x31435E);round_rect(x+1,y+1,w-2,b.h-2,17,0x121E32);
  scaled_text(x+24,y+16,"EnoaOS",0xF1F6FF,large?2:1);
+ menu_item(x+w-112,y+12,96,"Jarvis",6);
+ menu_item(x+w-216,y+12,96,"Studio",7);
  if(large)text(x+24,y+52,"Aplikace",0x91A7C6,0x121E32);
  unsigned cy=y+(large?84:48),cw=(w-56)/4,ch=large?92:66;
  unsigned indices[]={0,4,5,1},icons[]={0,1,4,2};const char* labels[]={"Terminal","Soubory","Web","Nastaveni"};
@@ -464,15 +723,14 @@ void paint_start() {
 }
 
 Surface browser_box() {
-    int w=fb_w>=920?840:fb_w-32;
-    return {(int(fb_w)-w)/2,42,w,int(fb_h)-42-int(PANEL_H)-12};
+    return window_box(Window::Browser);
 }
 void paint_browser() {
     auto b=browser_box(); unsigned x=b.x,y=b.y,w=b.w,h=b.h;
     constexpr uint32_t bg=0x152334,bar=0x223447,field=0x101D2D;
     shadow(x,y,w,h);round_rect(x,y,w,h,12,bg);
     app_icon(x+12,y+5,4,23);text(x+44,y+8,"Enoa Web",0xECF6FA,bg);
-    text(x+w-30,y+8,"x",0xBDCAD8,bg);
+    title_controls(x,y,w,Window::Browser);
     round_rect(x+10,y+36,40,33,7,bar);text(x+20,y+44,"<-",0xC5DBED,bar);
     round_rect(x+56,y+36,w-122,33,7,browser_edit?0x72BBDA:bar);
     round_rect(x+57,y+37,w-124,31,6,field);
@@ -500,42 +758,134 @@ void paint_browser() {
     footer[n]=0;text(x+16,y+h-26,footer,0x95BECE,bg);
 }
 void paint_settings() {
-    uint32_t w = fb_w >= 800 ? 640 : fb_w - 32;
-    uint32_t h = fb_h >= 320 ? 232 : 224;
-    uint32_t x = (fb_w - w) / 2, y = fb_h >= 320 ? 44 : 36;
+    auto box=window_box(Window::Settings);
+    uint32_t x=box.x,y=box.y,w=box.w,h=box.h;
+    bool compact=h<232;
+    unsigned first=compact?62:72,second=compact?112:136;
     shadow(x, y, w, h);
     round_rect(x, y, w, h, 12, 0x20324A);
-    text(x + 16, y + 8, "Nastaveni EnoaOS", 0xFFFFFF, 0x20324A);
+    text(x + 16, y + 8, "Nastavení EnoaOS", 0xFFFFFF, 0x20324A);
+    title_controls(x,y,w,Window::Settings);
     console::fill_rect(x + 1, y + TITLE_H, w - 2, h - TITLE_H - 1, TERM_BG);
-    text(x + 16, y + 44, "System: EnoaOS | Edice:", 0x8FA6C4, TERM_BG);
+    text(x + 16, y + 44, "Systém: EnoaOS | Edice:", 0x8FA6C4, TERM_BG);
     text(x + 200, y + 44, settings_edition, 0xE6EDF7, TERM_BG);
-    menu_item(x + 12, y + 72, w - 24, "Klavesnice: prepnout CZ / US", 0);
-    text(x + 28, y + 108, settings_layout, 0x7CCBFF, TERM_BG);
-    menu_item(x + 12, y + 136, w - 24, "Vzhled: dalsi tapeta", 1);
-    text(x + 28, y + 172, settings_wallpaper, 0x7CCBFF, TERM_BG);
-    text(x + 16, y + 204, "Sipky / Enter | Esc zpet", 0x8FA6C4, TERM_BG);
+    menu_item(x+12,y+first,w-24,"Klávesnice: přepnout CZ / US",0);
+    text(x+28,y+first+30,settings_layout,0x7CCBFF,TERM_BG);
+    menu_item(x+12,y+second,w-24,"Vzhled: další tapeta",1);
+    text(x+28,y+second+30,settings_wallpaper,0x7CCBFF,TERM_BG);
+    text(x+16,y+(compact?170:204),"Šipky / Enter | Esc zpět",0x8FA6C4,TERM_BG);
 }
 
+// Shared geometry for drawing and hit testing the file manager navigation.
+constexpr unsigned PLACE_TOP=144, PLACE_H=26;
+unsigned files_sidebar_width() {
+    return files_width()>=640 && files_height()>=220 && !file_editing && !file_preview[0] ? 152 : 0;
+}
+unsigned files_place_count() {
+    if(!files_sidebar_width()) return 0;
+    unsigned room=(files_height()-32-PLACE_TOP)/PLACE_H;
+    unsigned total=2+profile::QUICK_COUNT;
+    total+=4;
+    return room<total?room:total;
+}
+int files_place_key(unsigned i) {
+    if(i==2+profile::QUICK_COUNT)return console::DesktopTrash;
+    if(i==3+profile::QUICK_COUNT)return console::DesktopTemp;
+    if(i==4+profile::QUICK_COUNT)return console::DesktopPrograms;
+    if(i==5+profile::QUICK_COUNT)return console::DesktopProgramData;
+    return i==0?23:i==1?24:int(profile::FOLDERS[i-2].key);
+}
 void paint_files(){
- unsigned x=files_x,y=files_y,w=files_width(),h=files_height();
- unsigned side=w>=640?152:0;
+ auto box=window_box(Window::Files);unsigned x=box.x,y=box.y,w=box.w,h=box.h;
+ unsigned side=files_sidebar_width();
  shadow(x,y,w,h);round_rect(x,y,w,h,12,TERM_BG);
- console::fill_rect(x,y,w,32,0x20324A);text(x+16,y+8,"Enoa Soubory",0xFFFFFF,0x20324A);
- text(x+w-64,y+8,"_    x",0xFFFFFF,0x20324A);
+ unsigned title=windows.focused()==Window::Files?0x20324A:0x1B2939;
+ console::fill_rect(x,y,w,32,title);text(x+16,y+8,"Enoa Soubory",0xFFFFFF,title);
+ title_controls(x,y,w,Window::Files);
  text(x+16,y+46,"< Nahoru",0x8ABFFF,TERM_BG);text(x+120,y+46,"Obnovit",0x8ABFFF,TERM_BG);
- if(w>=600){text(x+224,y+46,"+ Slozka",0x8ABFFF,TERM_BG);text(x+328,y+46,"Kopirovat",0x8ABFFF,TERM_BG);text(x+440,y+46,"Vlozit",0x8ABFFF,TERM_BG);}
+ if(file_trash_view||file_temp_view){
+    if(file_trash_view)text(x+224,y+46,"Obnovit",0x8ABFFF,TERM_BG);
+    text(x+(file_trash_view?304:224),y+46,"Smazat",0xE9A9A9,TERM_BG);
+    if(w>=600)text(x+400,y+46,file_trash_view?"Vysypat koš":"Vyčistit",0xE9A9A9,TERM_BG);
+ }else if(w>=600){
+    text(x+224,y+46,"+ Složka",0x8ABFFF,TERM_BG);text(x+328,y+46,"Kopírovat",0x8ABFFF,TERM_BG);text(x+440,y+46,"Vložit",0x8ABFFF,TERM_BG);
+    text(x+520,y+46,"Do koše",0xE9A9A9,TERM_BG);
+ }else text(x+224,y+46,"Do koše",0xE9A9A9,TERM_BG);
  console::fill_rect(x+12,y+72,w-24,28,0x19263B);
- char path[256];unsigned limit=(w-48)/8;if(limit>255)limit=255;unsigned k=0;for(;file_path[k]&&k<limit;k++)path[k]=file_path[k];path[k]=0;text(x+24,y+78,path,0xFFFFFF,0x19263B);
- if(side){text(x+24,y+120,"PROSTOR",0x758FAF,TERM_BG);text(x+24,y+156,"Domov",0xBBD8FF,TERM_BG);text(x+24,y+192,"Pocitac",0xBBD8FF,TERM_BG);console::fill_rect(x+side,y+110,1,h-150,0x243650);}
- unsigned page=(h-150)/28;if(!page)page=1;
+ char path[256];unsigned limit=(w-((!file_editing&&!file_preview[0]&&w>=600&&h>=242)?96:48))/8;if(limit>255)limit=255;unsigned k=0;for(;file_path[k]&&k<limit;k++)path[k]=file_path[k];path[k]=0;text(x+24,y+78,path,0xFFFFFF,0x19263B);
+ if(side){
+    round_rect(x+8,y+108,side-16,h-138,7,0x18263A);
+    scaled_text(x+20,y+116,"RYCHLÝ PŘÍSTUP",0x8FA6C4,1);
+    for(unsigned i=0;i<files_place_count();i++){
+        unsigned yy=y+PLACE_TOP+i*PLACE_H;
+        const char* label=i==0?"Domov":i==1?"Počítač":i==2+profile::QUICK_COUNT?"Koš":i==3+profile::QUICK_COUNT?"Dočasné":i==4+profile::QUICK_COUNT?"Programy":i==5+profile::QUICK_COUNT?"ProgramData":profile::FOLDERS[i-2].label;
+        round_rect(x+18,yy+5,13,13,3,i==3||i==4?0xD6A75F:0x72A8CC);
+        if(i==1)console::fill_rect(x+21,yy+8,7,5,0x18263A);
+        scaled_text(x+39,yy+5,label,0xDDE9F8,1);
+    }
+    console::fill_rect(x+side,y+110,1,h-150,0x243650);
+ }
+ unsigned page=files_page();
+ if(!file_editing&&!file_preview[0]&&w>=600&&h>=242)text(x+w-56,y+80,files_grid_active()?"Seznam":"Ikony",0x8ABFFF,0x19263B);
  if(file_editing){text(x+24,y+116,"Nazev slozky / Enter ulozit / Esc zrusit",0x8FA6C4,TERM_BG);round_rect(x+20,y+148,w-40,36,6,0x263751);text(x+32,y+158,file_input,0xFFFFFF,0x263751);}
- else if(file_preview[0]){unsigned row=0,col=0;for(const char* p=file_preview;*p&&row<(h-148)/18;p++){if(*p=='\n'){row++;col=0;continue;}if(*p=='\r')continue;char c[2]={*p,0};text(x+24+col*8,y+112+row*18,c,0xD6E4FA,TERM_BG);if(++col>=(w-48)/8){row++;col=0;}}}
+ else if(file_preview[0]){
+    unsigned row=0,col=0,columns=(w-48)/CW,lines=(h-148)/18;
+    utf8::Decoder decoder;
+    for(const char* p=file_preview;*p&&row<lines;p++){
+        uint32_t cp;
+        if(!decoder.feed(uint8_t(*p),cp))continue;
+        if(cp=='\r')continue;
+        if(cp=='\n'){row++;col=0;continue;}
+        if(col>=columns){row++;col=0;}
+        if(row>=lines)break;
+        char encoded[5]{};utf8::encode(cp,encoded);
+        text(x+24+col*CW,y+112+row*18,encoded,0xD6E4FA,TERM_BG);
+        col++;
+    }
+ }
+ else if(files_grid_active()){
+    unsigned columns=files_grid_columns(),cell=(w-side)/columns;
+    for(unsigned i=0;i<page&&file_offset+i<file_count;i++){
+        unsigned n=file_offset+i,xx=x+side+(i%columns)*cell,yy=y+108+(i/columns)*92;
+        if(n==file_selected)round_rect(xx+4,yy+3,cell-8,86,8,0x294D70);
+        if(file_rows[n].dir&&!file_trash_view)app_icon(xx+(cell-48)/2,yy+8,1,48);
+        else{
+            unsigned fx=xx+(cell-32)/2;
+            round_rect(fx,yy+8,32,44,4,0xC8DDEC);
+            for(unsigned k=0;k<4;k++)console::fill_rect(fx+7,yy+18+k*7,18,2,0x53758E);
+        }
+        const char* label=file_rows[n].name;
+        if(file_profile_home&&file_rows[n].dir)
+            for(const auto& folder:profile::FOLDERS)if(!strcmp(label,folder.name)){label=folder.label;break;}
+        char clipped[64]{};unsigned len=0,nchars=0,cap=(cell-16)/8;utf8::Decoder dec;
+        for(const char* p=label;*p&&nchars<cap;p++){
+            uint32_t cp;if(!dec.feed(uint8_t(*p),cp))continue;
+            if(nchars+1==cap&&p[1]){clipped[len++]='.';++nchars;break;}
+            char enc[5]{};unsigned bytes=utf8::encode(cp,enc);
+            if(len+bytes>=sizeof(clipped))break;
+            for(unsigned j=0;j<bytes;j++)clipped[len++]=enc[j];++nchars;
+        }
+        scaled_text(xx+(cell-nchars*8)/2,yy+62,clipped,0xE2ECFA,1);
+    }
+ }
  else for(unsigned i=0;i<page&&file_offset+i<file_count;i++){
  unsigned n=file_offset+i,yy=y+108+i*28;uint32_t bg=n==file_selected?0x294D70:TERM_BG;
  round_rect(x+side+12,yy,w-side-24,27,5,bg);
- if(file_rows[n].dir){round_rect(x+side+24,yy+5,10,7,2,0xD39B42);round_rect(x+side+24,yy+9,22,14,3,0xF1BC62);console::fill_rect(x+side+27,yy+12,16,1,0xFFE0A0);}
+ if(file_rows[n].dir&&!file_trash_view){round_rect(x+side+24,yy+5,10,7,2,0xD39B42);round_rect(x+side+24,yy+9,22,14,3,0xF1BC62);console::fill_rect(x+side+27,yy+12,16,1,0xFFE0A0);}
  else {round_rect(x+side+27,yy+3,15,21,2,0x8ABFFF);for(unsigned line=0;line<3;line++)console::fill_rect(x+side+30,yy+8+line*4,9,1,0x375783);}
- char name[128];unsigned cap=(w-side-96)/8;if(cap>127)cap=127;unsigned j=0;for(;file_rows[n].name[j]&&j<cap;j++)name[j]=file_rows[n].name[j];name[j]=0;text(x+side+56,yy+6,name,0xE2ECFA,bg);
+ const char* label=file_rows[n].name;
+ if(file_profile_home && file_rows[n].dir)
+    for(const auto& folder:profile::FOLDERS)if(!strcmp(label,folder.name)){label=folder.label;break;}
+ char name[128]{};unsigned cap=(w-side-96)/8,used=0,glyphs=0;
+ utf8::Decoder dec;
+ for(const char* p=label;*p && glyphs<cap;p++){
+    uint32_t cp;if(!dec.feed(uint8_t(*p),cp))continue;
+    char encoded[5]{};unsigned bytes=utf8::encode(cp,encoded);
+    if(used+bytes>=sizeof(name))break;
+    for(unsigned i=0;i<bytes;i++)name[used++]=encoded[i];
+    ++glyphs;
+ }
+ name[used]=0;text(x+side+56,yy+6,name,0xE2ECFA,bg);
  }
  char status[96];unsigned cap=(w-32)/8;if(cap>95)cap=95;unsigned n=0;for(;file_message[n]&&n<cap;n++)status[n]=file_message[n];status[n]=0;
  text(x+16,y+h-24,status,0x8FA6C4,TERM_BG);
@@ -664,7 +1014,53 @@ void paint_memory_widget() {
     scaled_text(x+14, 80, memory, 0xEDF5FC, 1);
 }
 
+bool startup_welcome=false;
+unsigned startup_frame=0;
+void paint_startup(){
+    constexpr unsigned bg=0x07121D,dim=0x18394C,teal=0x70D6E6;
+    console::fill_rect(0,0,fb_w,fb_h,bg);
+    int w=fb_w,h=fb_h,cx=w/2,cy=h/2-24;
+    int radius=h<400?h/5:h/4;if(radius>w/5)radius=w/5;if(radius>132)radius=132;
+    unsigned phase=startup_frame;
+    for(int x=0;x<w;x+=48)console::fill_rect(x,0,1,h,0x0C2030);
+    for(int y=0;y<h;y+=32)console::fill_rect(0,y,w,1,0x0C2030);
+    // Integer radial geometry, no floating point or unbounded allocation.
+    for(int dy=-radius-4;dy<=radius+4;dy++)for(int dx=-radius-4;dx<=radius+4;dx++){
+        int d=dx*dx+dy*dy;
+        unsigned color=0;
+        if(d>=(radius-1)*(radius-1)&&d<=(radius+1)*(radius+1))color=dim;
+        int r=radius-10;
+        if(d>=(r-2)*(r-2)&&d<=(r+1)*(r+1)){
+            unsigned sector=(dy<0?0:4)+(dx<0?0:2)+((dx<0?-dx:dx)>(dy<0?-dy:dy)?1:0);
+            color=((sector+phase)%8<3)?teal:0x245568;
+        }
+        r=radius-22;
+        if(d>=(r-1)*(r-1)&&d<=r*r)color=0x32677D;
+        r=radius-28;
+        if(d<=r*r)color=0x0D2433;
+        if(color)console::fill_rect(cx+dx,cy+dy,1,1,color);
+    }
+    const int wave[]={9,15,28,44,31,16,8};
+    for(int i=0;i<7;i++){
+        int height=wave[(i+phase)%7]*radius/75;
+        round_rect(cx+(i-3)*9-2,cy-height/2,4,height,2,teal);
+    }
+    auto centered=[&](int y,const char* label,unsigned color,unsigned scale){
+        int n=strlen(label)*8*scale;
+        if(n>w-16){scale=1;n=strlen(label)*8;}
+        if(n<=w-16)scaled_text((w-n)/2,y,label,color,scale);
+    };
+    scaled_text(16,16,"ENOA SYSTEMS",0x74B6C7,1);
+    centered(cy+radius+12,startup_welcome?"J.A.R.V.I.S.":"EnoaOS",teal,2);
+    centered(cy+radius+48,startup_welcome?"Welcome home, sir.":"System ready",0xE2F4FA,1);
+    centered(h-42,startup_welcome?"SESSION AUTHENTICATED":"LOCAL STARTUP",0x6593A7,1);
+    int bw=w/3;
+    round_rect((w-bw)/2,h-17,bw,4,2,dim);
+    int progress=bw*int(phase+1)/int(console::STARTUP_FRAMES);
+    if(progress>0)round_rect((w-bw)/2,h-17,progress,4,2,teal);
+}
 void paint_desktop() {
+    if(active_overlay==Overlay::Startup){paint_startup();return;}
     for (uint32_t y = 0; y < fb_h; y++) {
         auto* line = line_ptr(y);
         uint32_t base = bg_at(y);
@@ -676,14 +1072,37 @@ void paint_desktop() {
     }
     if(active_overlay==console::Overlay::Wizard){paint_wizard();return;}
     paint_shortcuts();
+    paint_desktop_items();
     // Keep the license notice on the desktop, outside the terminal contents.
     blend_watermark(0, 0, fb_w, fb_h);
-    if (active_overlay == console::Overlay::Start) paint_start();
-    else if (active_overlay == console::Overlay::Settings) paint_settings();
-    else if(active_overlay==console::Overlay::Files)paint_files();
-    else if(active_overlay==console::Overlay::Browser) paint_browser();
-    else paint_terminal();
+    // Compose back to front; only the focused terminal may update cells
+    // directly outside this full repaint.
+    unsigned saved_selection=selection;
+    for(unsigned i=0;i<windows.count();i++) switch(windows.at(i)) {
+    case Window::Terminal: paint_terminal(); break;
+    case Window::Files: paint_files(); break;
+    case Window::Browser: paint_browser(); break;
+    case Window::Jarvis: paint_jarvis(); break;
+    case Window::Settings:
+        selection=settings_selection; paint_settings(); selection=saved_selection; break;
+    default: break;
+    }
+    if(resize_window!=Window::None || snap_preview!=wm::Snap::None){
+        auto b=resize_window!=Window::None?resize_preview:wm::snap_box(workspace(),snap_preview);
+        constexpr unsigned c=0x8ADBE8;
+        console::fill_rect(b.x,b.y,b.w,2,c);
+        console::fill_rect(b.x,b.y+b.h-2,b.w,2,c);
+        console::fill_rect(b.x,b.y,2,b.h,c);
+        console::fill_rect(b.x+b.w-2,b.y,2,b.h,c);
+    }
+    if (active_overlay == Overlay::Start) paint_start();
     paint_memory_widget();
+    if(desktop_dragging&&desktop_drag>=0){
+        auto b=wm::fit({mx-44,my-42,88,84},workspace());
+        round_rect(b.x,b.y,b.w,b.h,8,0x6CB9D4,90);
+        app_icon(b.x+18,b.y+2,desktop_items[desktop_drag].dir?1:0,52);
+    }
+    paint_desktop_menu();
     paint_dock();
     paint_status();
 }
@@ -697,8 +1116,11 @@ void init(const enoa::Framebuffer& f) {
     rgbx = f.format == enoa::FB_RGBX;
     backdrop_scale_x = (1024u << 10) / (fb_w ? fb_w : 1);
     backdrop_scale_y = (768u << 10) / (fb_h ? fb_h : 1);
-    files_x=fb_w>=800?80:16;files_y=48;drag=0;pointer_drawn=false;pointer_on=false;
+    cancel_drag();cancel_resize();reset_desktop_items();pointer_drawn=false;pointer_on=false;
     desktop = false; visible = true;
+    buttons=0; selection=settings_selection=0; windows.reset(); composing_terminal=false;file_icon_view=false;
+    for(auto& step:dock_motion)step=0;launcher_phase=MOTION_STEPS;
+    wrap_pending=false; cursor_hidden=false;
     active_overlay = Overlay::None;
     layout();
     ready = true;
@@ -726,7 +1148,7 @@ void clear() {
     text_decoder.reset();
     for (uint32_t r = 0; r < MAX_ROWS; r++)
         for (uint32_t c = 0; c < MAX_COLS; c++) grid[r][c] = Cell{' ', fg};
-    cx = 0; cy = 1;
+    cx = 0; cy = 1; wrap_pending = false;
     repaint();
 }
 
@@ -747,7 +1169,7 @@ void set_desktop(bool enabled) {
     // The desktop requires enough room for the title, panel and two text rows.
     enabled = enabled && fb_w >= 400 && fb_h >= 300;
     if (desktop == enabled) { show_terminal(true); return; }
-    desktop = enabled; visible = true; active_overlay = Overlay::None;
+    desktop = enabled; cancel_drag();cancel_resize(); windows.reset(); open_window(Window::Terminal);
     layout();
     clear();
 }
@@ -755,10 +1177,43 @@ void set_desktop(bool enabled) {
 bool desktop_enabled() { return desktop; }
 bool terminal_visible() { return !desktop || (visible && active_overlay == Overlay::None); }
 
+void set_terminal_title(const char* title){
+    unsigned i=0;for(;title&&title[i]&&i<sizeof(terminal_title)-1;i++)terminal_title[i]=title[i];
+    terminal_title[i]=0;if(desktop)repaint();
+}
 void show_terminal(bool show) {
-    if (!desktop || (visible == show && active_overlay == Overlay::None)) return;
-    visible = show; active_overlay = Overlay::None;
-    repaint(); // retained grid: hiding never destroys terminal output
+    if (!desktop) return;
+    desktop_menu=false;
+    if(show) open_window(Window::Terminal);
+    else { windows.minimize_all(); sync_focus(); }
+    repaint();
+}
+
+bool activate_window(Overlay app) {
+    if(!desktop || modal() || !windows.activate(window_for(app))) return false;
+    sync_focus(); repaint(); return true;
+}
+
+void minimize_focused() {
+    if(!desktop || modal()) return;
+    if(active_overlay!=Overlay::Start) windows.minimize(windows.focused());
+    sync_focus(); repaint();
+}
+
+void toggle_maximize_focused() {
+    if(!desktop || modal() || active_overlay==Overlay::Start) return;
+    auto id=windows.focused();
+    if(id==Window::None)return;
+    placements[unsigned(id)].toggle();cancel_drag();cancel_resize();
+    if(id==Window::Terminal)terminal_geometry(true);
+    if(id==Window::Files)update_file_page();
+    repaint();
+}
+
+void close_focused() {
+    if(!desktop || modal()) return;
+    if(active_overlay!=Overlay::Start) windows.close(windows.focused());
+    sync_focus(); repaint();
 }
 
 Overlay overlay() { return active_overlay; }
@@ -766,6 +1221,10 @@ unsigned selected_item() { return selection; }
 
 void show_login(const char* username, unsigned chars, bool secret, const char* message) {
     bool existing = desktop && active_overlay == Overlay::Login;
+    // Never expose the previous account's retained windows after login.
+    if(!existing) { windows.reset(); sync_focus(); settings_selection=0; jarvis_question[0]=jarvis_answer[0]=0;file_icon_view=false;cancel_drag();cancel_resize();reset_desktop_items();
+        if(desktop){reset_placements();terminal_geometry(true);}
+    }
     unsigned i = 0; for (; username[i] && i < sizeof(login_name) - 1; i++) login_name[i] = username[i]; login_name[i] = 0;
     i = 0; for (; message[i] && i < sizeof(auth_message) - 1; i++) auth_message[i] = message[i]; auth_message[i] = 0;
     password_chars = chars; password_field = secret;
@@ -773,6 +1232,14 @@ void show_login(const char* username, unsigned chars, bool secret, const char* m
     hide_pointer(); if (existing) {paint_auth();draw_pointer();} else repaint();
 }
 
+void show_startup(bool welcome,unsigned frame){
+    if(!desktop||!ready)return;
+    cancel_drag();cancel_resize();desktop_menu=false;
+    startup_welcome=welcome;
+    startup_frame=frame<STARTUP_FRAMES?frame:STARTUP_FRAMES-1;
+    active_overlay=Overlay::Startup;
+    repaint();
+}
 void show_update(const char* message) {
     unsigned i = 0; for (; message[i] && i < sizeof(auth_message) - 1; i++) auth_message[i] = message[i]; auth_message[i] = 0;
     active_overlay = Overlay::Update;
@@ -780,38 +1247,59 @@ void show_update(const char* message) {
 }
 
 void toggle_start() {
-    if (!desktop) return;
-    if(active_overlay==Overlay::Start)active_overlay=launcher_return;
-    else {launcher_return=active_overlay;active_overlay=Overlay::Start;}
-    selection = 0;
+    if (!desktop || modal()) return;
+    desktop_menu=false;
+    if(active_overlay==Overlay::Start)sync_focus();
+    else {active_overlay=Overlay::Start; selection=0;launcher_phase=0;}
     repaint();
 }
 
+void show_jarvis(const char* question,const char* answer){
+    if(!desktop)return;
+    auto copy=[](char* dst,unsigned cap,const char* src){
+        unsigned i=0;for(;src&&src[i]&&i+1<cap;i++)dst[i]=src[i];dst[i]=0;
+    };
+    copy(jarvis_question,sizeof jarvis_question,question);
+    copy(jarvis_answer,sizeof jarvis_answer,answer);
+    open_window(Window::Jarvis);repaint();
+}
 void show_settings(const char* layout, const char* wallpaper, const char* edition) {
     if (!desktop) return;
     auto copy = [](char* dst, const char* src) {
         unsigned i = 0; for (; src[i] && i < 31; i++) dst[i] = src[i]; dst[i] = 0;
     };
     copy(settings_layout, layout); copy(settings_wallpaper, wallpaper); copy(settings_edition, edition);
-    bool entering = active_overlay != Overlay::Settings;
-    active_overlay = Overlay::Settings;
-    if (entering) selection = 0;
+    if(!windows.opened(Window::Settings)) settings_selection=0;
+    open_window(Window::Settings);
     repaint();
 }
 
 void select_item(unsigned index) {
     if (active_overlay == Overlay::None) return;
-    selection = index % (active_overlay == Overlay::Start ? 6 : 2);
+    selection = index % (active_overlay == Overlay::Start ? 8 : 2);
+    if(active_overlay==Overlay::Settings) settings_selection=selection;
     repaint();
 }
 
+void animation_tick(){
+    if(!ready||!desktop||modal())return;
+    bool changed=false;
+    int hover=pointer_on?dock_hit(mx,my):-1;
+    for(int i=0;i<DOCK_COUNT;i++){
+        unsigned target=i==hover?MOTION_STEPS:0;
+        if(dock_motion[i]<target){++dock_motion[i];changed=true;}
+        else if(dock_motion[i]>target){--dock_motion[i];changed=true;}
+    }
+    if(active_overlay==Overlay::Start&&launcher_phase<MOTION_STEPS){++launcher_phase;changed=true;}
+    if(changed)repaint();
+}
 void set_wallpaper(uint32_t top, uint32_t bottom) {
     wall_top = top; wall_bottom = bottom;
     repaint();
 }
 
 void set_watermark(const char* l1, const char* l2) {
-    wm[0] = l1; wm[1] = l2;
+    watermark_lines[0] = l1; watermark_lines[1] = l2;
     uint32_t old = wm_row0;
     layout_watermark();
     if (desktop) { repaint(); return; }
@@ -831,15 +1319,17 @@ void set_status(const char* left, const char* right) {
     i = 0;
     for (; right[i] && i + 1 < sizeof(status_right); i++) status_right[i] = right[i];
     status_right[i] = 0;
-    if (active_overlay == Overlay::Login || active_overlay == Overlay::Update || active_overlay == Overlay::Wizard) return;
+    if (modal()) return;
     hide_pointer(); paint_status(); paint_memory_widget(); draw_pointer();
 }
 
 void draw_cursor(bool on) {
     if (!ready) return;
     if (!terminal_visible()) return;
+    hide_pointer();
     if (on && !cursor_hidden) fill_rect(view_x + cx * CW, view_y + cy * CH + CH - 3, CW, 2, fg);
     else draw_cell(cx, cy);
+    draw_pointer();
 }
 
 } // namespace console
@@ -980,11 +1470,11 @@ void putc(char byte) {
         if (wrap_pending) {                                    // at the right margin: erase the last cell in place
             wrap_pending = false;
             grid[cy][cx] = Cell{' ', cell_fg(), ansi_bg}; draw_cell(cx, cy);
-            return;
+            draw_pointer(); return;
         }
         if (cx == 0 && cy > 1) { cy--; cx = ncols; }
         if (cx > 0) { cx--; grid[cy][cx] = Cell{' ', cell_fg(), ansi_bg}; draw_cell(cx, cy); }
-        return;
+        draw_pointer(); return;
     }
     if (wrap_pending) newline();                               // deferred wrap, like a VT100
     uint32_t f = cell_fg(), bgc = ansi_bg;
@@ -1016,27 +1506,98 @@ void set_indicators(const char* net,const char* clock) {
 void show_browser(const char* address,const char* body,const char* footer,bool editing,unsigned scroll) {
     if(!desktop) return;
     browser_address=address;browser_body=body;browser_footer=footer;
-    browser_edit=editing;browser_scroll=scroll;active_overlay=Overlay::Browser;
+    browser_edit=editing;browser_scroll=scroll;open_window(Window::Browser);
     repaint();
 }
 void set_input_layout(bool cz){if(input_cz==cz)return;input_cz=cz;if(ready&&active_overlay==Overlay::Login){hide_pointer();paint_auth();draw_pointer();}}
 void pointer_enable(){pointer_on=true;mx=fb_w/2;my=fb_h/2;draw_pointer();}
 unsigned picked_file(){return file_selected;}
-void show_files(const char* path,const FileRow* rows,unsigned count,unsigned selected,const char* preview,const char* message,const char* input){
+void set_file_icon_view(bool enabled){file_icon_view=enabled;update_file_page();if(desktop)repaint();}
+void show_files(const char* path,const FileRow* rows,unsigned count,unsigned selected,const char* preview,const char* message,const char* input,bool profile_home,bool trash_view,bool temp_view){
  auto copy=[](char* d,const char* src,unsigned cap){unsigned i=0;for(;src[i]&&i+1<cap;i++)d[i]=src[i];d[i]=0;};
+ file_profile_home=profile_home;file_trash_view=trash_view;file_temp_view=temp_view;
  file_editing=input!=nullptr;copy(file_input,input?input:"",sizeof(file_input));
  copy(file_path,path,sizeof(file_path));copy(file_preview,preview,sizeof(file_preview));copy(file_message,message,sizeof(file_message));
  file_count=count>128?128:count;for(unsigned i=0;i<file_count;i++)file_rows[i]=rows[i];file_selected=selected;
- unsigned page=(files_height()-150)/28;if(!page)page=1;file_offset=(selected/page)*page;active_overlay=Overlay::Files;repaint();}
+ update_file_page();open_window(Window::Files);repaint();}
+void set_desktop_items(const FileRow* rows,unsigned count){
+    if(count>DESKTOP_ITEMS_MAX)count=DESKTOP_ITEMS_MAX;
+    bool same=count==desktop_count;
+    for(unsigned i=0;same&&i<count;i++)
+        if(rows[i].dir!=desktop_items[i].dir || strcmp(rows[i].name,desktop_items[i].name))same=false;
+    if(same)return;
+    // Retain session placement for names that survive refresh.
+    unsigned next[DESKTOP_ITEMS_MAX];bool used[256]{};
+    for(unsigned i=0;i<count;i++){
+        next[i]=256;
+        for(unsigned j=0;j<desktop_count;j++){
+            if(!strcmp(rows[i].name,desktop_items[j].name)&&rows[i].dir==desktop_items[j].dir&&desktop_slots[j]<256&&!used[desktop_slots[j]]){
+                next[i]=desktop_slots[j];used[next[i]]=true;break;
+            }
+        }
+    }
+    for(unsigned i=0;i<count;i++)if(next[i]==256){
+        unsigned slot=0;while(slot<256&&used[slot])++slot;
+        next[i]=slot;if(slot<256)used[slot]=true;
+    }
+    desktop_count=count;
+    for(unsigned i=0;i<count;i++){desktop_items[i]=rows[i];desktop_items[i].name[127]=0;desktop_slots[i]=next[i];}
+    desktop_selected=desktop_drag=-1;desktop_dragging=false;desktop_pending_valid=false;desktop_menu=false;
+    if(desktop)repaint();
+}
+bool take_desktop_item(FileRow& row){
+    if(!desktop_pending_valid)return false;
+    row=desktop_pending;desktop_pending_valid=false;return true;
+}
 int pointer_event(int dx,int dy,uint8_t b){
- if(!desktop||!pointer_on)return 0;
+ if(!desktop||!pointer_on||active_overlay==Overlay::Startup)return 0;
  int old_hover = dock_hit(mx,my);
  hide_pointer();mx+=dx;my+=dy;if(mx<0)mx=0;if(my<0)my=0;if(mx>=int(fb_w))mx=fb_w-1;if(my>=int(fb_h))my=fb_h-1;
- bool click=(b&1)&&!(buttons&1);buttons=b;int key=0;
- if(!(b&1))drag=0;
- if(drag){int w=drag==1?win_w:files_width(),h=drag==1?win_h:files_height();int x=mx-grab_x,y=my-grab_y;
- if(x<0)x=0;if(y<32)y=32;if(x+w>int(fb_w))x=fb_w-w;if(y+h>int(fb_h)-int(PANEL_H))y=fb_h-PANEL_H-h;
- if(drag==1){win_x=x;win_y=y;view_x=win_x+8;view_y=win_y+TITLE_H+8-CH;}else{files_x=x;files_y=y;}repaint();return 0;}
+ bool click=(b&1)&&!(buttons&1),right=(b&2)&&!(buttons&2);buttons=b;int key=0;
+ if(resize_window!=Window::None){
+    if(modal()||active_overlay==Overlay::Start||windows.focused()!=resize_window){
+        cancel_resize();repaint();return 0;
+    }
+    auto id=resize_window;
+    resize_preview=wm::resized(resize_origin,workspace(),resize_mask,mx-resize_x,my-resize_y,
+                               minimum_width(id),minimum_height(id));
+    if(!(b&1)){
+        // Commit once, so dragging the terminal smaller and larger does not
+        // discard text on every intermediate mouse movement.
+        if(mx!=resize_x||my!=resize_y){
+            placements[unsigned(id)].normal=resize_preview;
+            if(id==Window::Terminal)terminal_geometry(true);
+            if(id==Window::Files)update_file_page();
+        }
+        cancel_resize();
+    }
+    repaint();return 0;
+ }
+ if(drag!=Window::None){
+    if(modal()||active_overlay==Overlay::Start||windows.focused()!=drag){
+        cancel_drag();repaint();return 0;
+    }
+    auto id=drag;
+    auto& p=placements[unsigned(id)];
+    auto area=workspace();
+    auto target=wm::snap_target(area,mx,my,minimum_width(id),minimum_height(id));
+    // Snap only after real movement; a simple click near an edge must not tile.
+    if(mx==drag_origin.x+grab_x && my==drag_origin.y+grab_y)target=wm::Snap::None;
+    if(b&1){
+        snap_preview=target;
+        p.move(mx-grab_x,my-grab_y,area);
+        if(id==Window::Terminal)terminal_geometry(true);
+    }else{
+        if(target!=wm::Snap::None){
+            p.normal=drag_origin; // restore to the rectangle before this drag
+            p.snap(target);
+        }else p.move(mx-grab_x,my-grab_y,area);
+        cancel_drag();
+        if(id==Window::Terminal)terminal_geometry(true);
+        if(id==Window::Files)update_file_page();
+    }
+    repaint();return 0;
+ }
 
  if(active_overlay==Overlay::Wizard) {
     auto box=wizard_box(); int x=mx-box.x,y=my-box.y;
@@ -1053,6 +1614,66 @@ int pointer_event(int dx,int dy,uint8_t b){
     }
     draw_pointer();return key;
  }
+ if(desktop_drag>=0){
+    if(modal()||active_overlay==Overlay::Start||unsigned(desktop_drag)>=desktop_count){
+        desktop_drag=-1;desktop_dragging=false;repaint();return 0;
+    }
+    int dx=mx-desktop_press_x,dy=my-desktop_press_y;
+    if(dx*dx+dy*dy>=36)desktop_dragging=true;
+    if(b&1){if(desktop_dragging)repaint();else draw_pointer();return 0;}
+    if(desktop_dragging){
+        unsigned capacity=desktop_capacity();
+        if(capacity>256)capacity=256;
+        if(window_at(mx,my)==Window::None){
+            for(unsigned slot=0;slot<capacity;slot++){
+                if(!shortcut_box(5u+installer_available+slot).contains(mx,my))continue;
+                for(unsigned j=0;j<desktop_count;j++)
+                    if(int(j)!=desktop_drag&&desktop_slots[j]==slot)desktop_slots[j]=desktop_slots[desktop_drag];
+                desktop_slots[desktop_drag]=slot;break;
+            }
+        }
+        desktop_drag=-1;desktop_dragging=false;repaint();return 0;
+    }
+    // A selected item opens on its next click release; dragging never opens.
+    int idx=desktop_drag;desktop_drag=-1;
+    if(desktop_selected==idx){
+        desktop_pending=desktop_items[idx];desktop_pending_valid=true;desktop_selected=-1;repaint();return DesktopOpen;
+    }
+    desktop_selected=idx;repaint();return 0;
+ }
+ if(!modal() && active_overlay!=Overlay::Start){
+    auto dock=dock_box();
+    if(desktop_menu){
+        if(click){
+            int event=0;
+            if(desktop_menu_box.contains(mx,my)){
+                int row=(my-desktop_menu_box.y-6)/30;
+                if(my>=desktop_menu_box.y+6 && row>=0 && row<5){
+                    const int events[]={DesktopFolder,DesktopNewFolder,DesktopRefresh,DesktopTrash,DesktopTemp};event=events[row];
+                }
+            }
+            desktop_menu=false;repaint();return event;
+        }
+        if(!right){repaint();return 0;}
+        desktop_menu=false;
+    }
+    bool background=my>=32 && my<int(fb_h)-int(PANEL_H) && !dock.contains(mx,my) &&
+                    window_at(mx,my)==Window::None;
+    if(right && !background){repaint();return 0;}
+    if(right && background){
+        desktop_selected=-1;
+        desktop_menu_box=wm::fit({mx,my,200,162},workspace());
+        desktop_menu=true;repaint();return 0;
+    }
+    if(click && background){
+        int item=desktop_item_at(mx,my);
+        if(item>=0){
+            desktop_drag=item;desktop_press_x=mx;desktop_press_y=my;desktop_dragging=false;
+            draw_pointer();return 0;
+        }
+        if(desktop_selected>=0){desktop_selected=-1;repaint();}
+    }
+ }
  if(click&&active_overlay!=Overlay::Login&&active_overlay!=Overlay::Update){
  auto dock=dock_box();
  if(my<32) {
@@ -1060,28 +1681,68 @@ int pointer_event(int dx,int dy,uint8_t b){
     else if(mx>=int(fb_w)-HEADER_NETWORK_RIGHT-HEADER_NETWORK_W && mx<int(fb_w)-HEADER_NETWORK_RIGHT) key=29;
     else if(mx>=int(fb_w)-145 && mx<int(fb_w)-110) key=30;
  }
- else if(dock.contains(mx,my)){int cell=dock_hit(mx,my);const int keys[]={31,20,28,30};if(cell>=0)key=keys[cell];}
+ else if(dock.contains(mx,my)){int cell=dock_hit(mx,my);const int keys[]={31,20,28,30,2,5,DesktopTrash};if(cell>=0)key=keys[cell];}
+ else if(active_overlay!=Overlay::Start && window_at(mx,my)!=Window::None && window_at(mx,my)!=windows.focused()) {
+    open_window(window_at(mx,my)); repaint(); return 0; // first click raises the background window
+ }
  else if((key=exposed_shortcut(mx,my))!=0) { /* launch on uncovered desktop */ }
+ else if(active_overlay!=Overlay::Start && window_at(mx,my)!=Window::None &&
+         !placements[unsigned(windows.focused())].arranged() &&
+         wm::resize_edges(window_box(windows.focused()),mx,my)){
+    resize_window=windows.focused();
+    resize_origin=resize_preview=window_box(resize_window);
+    resize_mask=wm::resize_edges(resize_origin,mx,my);
+    resize_x=mx;resize_y=my;repaint();return 0;
+ }
+ else if(active_overlay!=Overlay::Start && window_at(mx,my)!=Window::None &&
+         my<window_box(windows.focused()).y+int(TITLE_H)) {
+    auto id=windows.focused(); auto box=window_box(id);
+    int xx=mx-box.x, yy=my-box.y;
+    if(yy>=4 && yy<28 && xx>=box.w-36 && xx<box.w-8) close_focused();
+    else if(yy>=4 && yy<28 && xx>=box.w-70 && xx<box.w-42) toggle_maximize_focused();
+    else if(yy>=4 && yy<28 && xx>=box.w-104 && xx<box.w-76) minimize_focused();
+    else if(!placements[unsigned(id)].arranged()){
+        drag=id;drag_origin=box;grab_x=xx;grab_y=yy;snap_preview=wm::Snap::None;
+    }
+ }
  else if(active_overlay==Overlay::Files){
- int x=files_x,y=files_y,w=files_width(),h=files_height();
+ auto box=window_box(Window::Files);int x=box.x,y=box.y,w=box.w,h=box.h;
  if(mx>=x&&mx<x+w&&my>=y&&my<y+h){
- if(my<y+32){if(mx>x+w-80)show_terminal(false);else{drag=2;grab_x=mx-x;grab_y=my-y;}}
- else if(my>=y+36&&my<y+68){int xx=mx-x;if(xx<112)key='\b';else if(xx<216)key=18;else if(w>=600){if(xx<320)key=15;else if(xx<432)key=3;else if(xx<528)key=22;}}
- else if(w>=640&&mx<x+152&&my>=y+144&&my<y+216)key=my<y+180?23:24;
- else if(my>=y+108&&my<y+h-42&&!file_preview[0]&&!file_editing){unsigned row=(my-y-108)/28+file_offset;if(row<file_count){if(row==file_selected)key='\n';else{file_selected=row;key=25;}}}
+ if(my>=y+36&&my<y+68){int xx=mx-x;if(xx<112)key='\b';else if(xx<216)key=18;else if(file_trash_view||file_temp_view){if(file_trash_view&&xx<300)key=FileRestore;else if(xx<(file_trash_view?368:300))key=FileDelete;else if(w>=600&&xx>=392&&xx<504)key=FileClear;}else if(w>=600){if(xx<320)key=15;else if(xx<432)key=3;else if(xx<512)key=22;else if(xx<600)key=FileTrash;}else if(xx<304)key=FileTrash;}
+ else if(!file_editing&&!file_preview[0]&&w>=600&&h>=242&&my>=y+72&&my<y+100&&mx>=x+w-64){file_icon_view=!file_icon_view;update_file_page();repaint();return 0;}
+ else if(files_sidebar_width()&&mx<x+int(files_sidebar_width())&&my>=y+108){
+    if(my>=y+int(PLACE_TOP)){
+        unsigned place=(my-y-PLACE_TOP)/PLACE_H;
+        if(place<files_place_count())key=files_place_key(place);
+    }
+ }
+ else if(my>=y+108&&my<y+h-42&&!file_preview[0]&&!file_editing){unsigned row=(my-y-108)/28+file_offset;
+ if(files_grid_active()){unsigned columns=files_grid_columns(),cell=(w-files_sidebar_width())/columns;unsigned col=(mx-x-files_sidebar_width())/cell;if(col>=columns)col=columns-1;row=file_offset+((my-y-108)/92)*columns+col;}
+ if(row<file_count&&row<file_offset+files_page()){if(row==file_selected)key='\n';else{file_selected=row;key=25;}}}
  }
  }else if(active_overlay==Overlay::Start){auto b=launcher_box();int cy=b.y+(b.h>200?84:48),cw=(b.w-56)/4,ch=b.h>200?92:66;
- if(b.contains(mx,my)){if(my>=cy&&my<cy+ch){for(unsigned i=0;i<4;i++)if(mx>=b.x+16+int(i)*(cw+8)&&mx<b.x+16+int(i)*(cw+8)+cw){unsigned order[]={0,4,5,1};selection=order[i];key='\n';}}
+ if(b.contains(mx,my)){if(my>=b.y+12&&my<b.y+40&&mx>=b.x+b.w-216&&mx<b.x+b.w-16){selection=mx>=b.x+b.w-112?6:7;key='\n';}
+ else if(my>=cy&&my<cy+ch){for(unsigned i=0;i<4;i++)if(mx>=b.x+16+int(i)*(cw+8)&&mx<b.x+16+int(i)*(cw+8)+cw){unsigned order[]={0,4,5,1};selection=order[i];key='\n';}}
  else if(my>=b.y+b.h-44&&my<b.y+b.h-16){selection=mx<b.x+b.w/2?2:3;key='\n';}}
- else {active_overlay=launcher_return;repaint();}}
- else if(active_overlay==Overlay::Settings){unsigned x=(fb_w-(fb_w>=800?640:fb_w-32))/2,y=fb_h>=320?44:36;if(mx>=int(x)&&mx<int(fb_w-x)){if(my>=int(y+72)&&my<int(y+100)){selection=0;key='\n';}if(my>=int(y+136)&&my<int(y+164)){selection=1;key='\n';}}}
- else if(active_overlay==Overlay::None&&visible&&my>=int(win_y)&&my<int(win_y+32)&&mx>=int(win_x)&&mx<int(win_x+win_w)){
- if(mx>int(win_x+win_w)-80)show_terminal(false);else{drag=1;grab_x=mx-win_x;grab_y=my-win_y;}}
+ else {sync_focus();repaint();}}
+ else if(active_overlay==Overlay::Jarvis){
+    auto box=window_box(Window::Jarvis);
+    const int events[]={JarvisVersion,JarvisMemory,JarvisProject};
+    for(unsigned i=0;i<3;i++)if(jarvis_card(box,i).contains(mx,my)){key=events[i];break;}
+ }
+ else if(active_overlay==Overlay::Settings){
+    auto box=window_box(Window::Settings);
+    if(box.contains(mx,my)){
+        int yy=my-box.y;
+        int first=box.h<232?62:72,second=box.h<232?112:136;
+        if(yy>=first&&yy<first+28){selection=settings_selection=0;key='\n';}
+        else if(yy>=second&&yy<second+28){selection=settings_selection=1;key='\n';}
+    }
+ }
  else if(active_overlay==Overlay::Browser) {
     auto w=browser_box();
     if(w.contains(mx,my)) {
-        if(my<w.y+30 && mx>w.x+w.w-44) show_terminal(false);
-        else if(my>=w.y+36 && my<w.y+72) key=mx<w.x+56?6:mx>=w.x+w.w-62?7:12;
+        if(my>=w.y+36 && my<w.y+72) key=mx<w.x+56?6:mx>=w.x+w.w-62?7:12;
         else if(my>=w.y+w.h-34) key=mx<w.x+w.w/2?'\t':'\n';
     }
  }

@@ -7,6 +7,7 @@ bits 64
 
 section .text
 extern syscall_dispatch
+extern compat_bad_syscall
 
 global syscall_entry
 syscall_entry:
@@ -51,5 +52,14 @@ syscall_entry:
     swapgs
     pop rsp
     o64 sysret
+
+global compat_syscall_reject
+compat_syscall_reject:
+    ; AMD compatibility-mode SYSCALL must never return via native SYSRET.
+    swapgs
+    mov rsp, [gs:8]
+    cld
+    call compat_bad_syscall
+    ud2
 
 section .note.GNU-stack noalloc noexec nowrite progbits

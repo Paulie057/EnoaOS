@@ -1,0 +1,98 @@
+# EnoaOS developer desktop
+
+EnoaOS is a developer-first operating system, combining familiar Windows-style file organization and window controls with a clean macOS-inspired desktop, while retaining its own identity and native toolchain.
+
+## User profiles
+
+New accounts are provisioned under `/Users/<username>`. The following actual directories are created on disk, not just displayed as shortcuts:
+
+| Directory | Czech display name | Purpose |
+| --- | --- | --- |
+| Desktop | Plocha | Desktop files (shown as live desktop icons) |
+| Documents | Dokumenty | Documents |
+| Downloads | Stažené | Downloaded files |
+| Projects | Projekty | Source repositories and development work |
+| Pictures | Obrázky | Images |
+| Music | Hudba | Audio |
+| Videos | Videa | Videos |
+| AppData | AppData | Future application-specific configuration and data |
+
+Paths remain language-independent for scripts and tooling. Existing accounts retain their recorded `/home/<username>` directories and receive the same standard folders at login. No automatic migration, deletion, or copying of old user files is performed. A separate migration with validation and recovery is needed before changing legacy account paths.
+
+The file manager exposes Home, Computer and standard profile folders in a responsive quick-access sidebar. On compact windows only the entries that fit are displayed; the physical directories can still be opened from Home. Live/emergency sessions retain their root home.
+
+The account-management policy protects the `/Users` and `/home` parent directories. This is not yet a per-user filesystem access-control implementation; account isolation, permissions, and application sandboxing remain separate work.
+
+## Desktop evolution
+
+1. **Foundation:** user profiles, file-manager navigation, Czech labels, reliable input and a coherent icon family.
+2. **Window manager:** retained windows, focus and z-order, minimize/maximize/restore, resizing, clipping and keyboard navigation. Establish a compositor boundary rather than creating further independent drawing overlays.
+3. **Desktop integration:** real Desktop folder contents, shortcuts, context menus, task indicators and a dock; accessible keyboard and mouse controls. Keep the existing Enoa color identity rather than copying platform branding.
+4. **Developer workspace:** Enoa Studio, project folders, native C compiler, terminal, build output, version control and debugging tools; add project-aware workflows without abandoning the native shell.
+5. **System integration:** configuration, updates, network settings, user permissions, system monitoring and graphical installation.
+
+## Window Manager — first implementation
+
+The desktop now has a fixed-capacity, allocation-free window stack for Terminal, Files, Browser and Settings. Existing application state remains in the legacy desktop adapter; the stack maintains open/minimized state and back-to-front order. A full desktop repaint composes all visible windows, and only the focused terminal writes directly to the framebuffer. A first click on an exposed background window raises it without activating its controls. Title bars share minimize, maximize/restore and close buttons; all four normal windows can be moved by dragging their title bars. Maximization uses the workspace between the top panel and dock and retains the normal rectangle. Resizing uses an outline preview and commits on release, avoiding repeated intermediate truncation of terminal cells. File selection stays visible after the page capacity changes; compact Settings layouts fit the smaller work area.
+
+The Files launcher restores the existing window and its navigation state instead of always returning to Home. The launcher overlays the current workspace and returns to the previous focus. Starting a new login clears retained window registrations. Closing or minimizing an app returns focus to the next visible window.
+
+This is a first compositor adapter, not yet an independent graphics server: one instance per built-in app, synchronous full-screen redraw, right/bottom edge resize, maximize/restore and left/right/top edge snapping, no generic user-space window API, and runtime screenshots available from CI. Background terminal output is retained but only appears in a repaint or on focus. Maximizing the terminal increases its logical grid within the existing fixed backing store. Restoring preserves the overlapping cells and keeps the cursor visible; cells outside the smaller grid can be discarded because there is no scrollback or text reflow yet.
+
+## Validation
+
+- `make test-window-stack` for the standalone window lifetime model. The exact committed header and test passed locally under Clang with AddressSanitizer and UndefinedBehaviorSanitizer; blob hashes verified.
+- `make test-window-geometry` covers maximize/restore, work-area boundaries and drag clamping at 1,209 resolution combinations. The exact committed files passed locally with Clang C++20, ASan and UBSan; blob hashes verified. Both standalone window tests are now dependencies of `test-desktop`.
+- `make test-desktop test-windows test-dock` for framebuffer and input regressions.
+- `make test-install` for first-boot profile provisioning and installation/update integration.
+- Boot a newly built ISO in a disposable VM and verify login, quick access, profile folders, old-account compatibility and compact resolutions.
+
+The standalone stack and geometry tests have been executed as described. Integrated framebuffer and VM results remain unverified locally: the environment cannot resolve github.com to clone the repository. GitHub CI is the next validation gate.
+
+## Runtime desktop screenshots
+
+The CI workflow runs `scripts/desktop-screenshot.sh` on a disposable disk-image copy after the build. It checks login and the new profile layout, captures the desktop and open file manager via QEMU, and publishes them in the `enoaos-desktop-current` artifact with the serial log. Screenshots are diagnostic artifacts, not proof that the complete CI suite passed.
+
+## Enoa Snap
+
+Drag a normal window by its title bar near the left or right screen edge to preview a half-workspace rectangle. Release to tile the window. Drag to the top edge to maximize. Side snapping is disabled when the target is narrower than the application's minimum size; the top panel and dock remain outside the workspace. The middle title-bar button restores the rectangle from before the drag. Snapped windows currently need to be restored before moving or resizing them. There is no automatic second-window selection, keyboard shortcut, quarter tiling or text reflow yet.
+
+The standalone geometry test passed with Clang C++20, ASan and UBSan across 1,209 resolution combinations (committed file hashes matched). An integrated pointer gesture test covers side-by-side Terminal and Files focus and top-edge maximize; CI must verify it.
+
+Baseline runtime evidence before Snap: commit `a0a012057048bb7ba8ec4b0247ac0950463bcd32`, [CI run 48750630561](https://github.com/Paulie057/EnoaOS/actions/runs/48750630561), artifact `enoaos-desktop-current` (two 1280x800 PNGs). Build, boot smoke test and desktop/keyboard tests succeeded in that run before subsequent work. Remaining suite was not yet complete when checked.
+
+## Desktop folder integration
+
+The shell enumerates the current account's `Desktop` directory outside the framebuffer interrupt guard, publishes a bounded snapshot of up to 32 entries, and refreshes it at session entry, after shell commands, and after file-manager refreshes. The renderer shows real folders and files in available grid slots after application shortcuts; labels are clipped at complete UTF-8 codepoints. A second click on a selected entry opens it in Files, after revalidating it against the current directory. Right-click on the exposed desktop opens a context menu for opening the Desktop directory, creating a folder in it, or refreshing the snapshot. No VFS I/O is performed in pointer rendering. Desktop actions use distinct integer event values outside the keyboard UTF-8 byte stream and are filtered from raw user-program keyboard reads. Login clears retained icons, selection and pending actions.
+
+Physical profile folder names remain English; Files displays localized labels only at the current user's home directory. No rename or migration of on-disk folders is performed. Icon placement is currently automatic; free dragging, timed double-click detection, filesystem event notifications and arbitrary file-type handlers are future work. The screenshot scenario now creates a real Workspace folder and notes.txt in the disposable demo profile before capturing the desktop. Integrated tests cover icon selection, one-shot events, context menu actions, and reset at login. New CI must verify these changes.
+
+## Application storage — native EnoaOS layout
+
+New disk images and ISO media contain `/Program Files`, `/Program Files (x86)` and `/ProgramData`; missing directories are provisioned on boot, including older installations. The current kernel executes native x86-64 ELF ET_EXEC applications, not Windows PE binaries. The x86 directory is reserved for future compatibility and is not included in executable search. The existing OS toolchain (TinyCC, Lua, code/edit, etc.) stays in the system-managed `/bin` and `/lib` layout to preserve update behavior and existing tools. User-specific app data belongs in the profile's AppData; ProgramData is a protected shared root reserved for future application-data management.
+
+Trusted bundled applications now install to `/Program Files/<package>` through the existing administrator/edition-aware bundle installer. Old `/apps` packages remain on disk and executable; no automatic deletion or migration. The shell's new `apps` command lists native package directories. `appinstall <id> <file>` explicitly installs a local developer-built x86-64 ELF64 ET_EXEC under `/Program Files/<id>/<id>` (administrator only; lowercase package ID, no traversal or overwrite, basic ELF header check, 16 MiB limit). Example: `appinstall devhello /bin/hello`, then `devhello` or `run "/Program Files/devhello/devhello"`. Native ELF header recognition is not proof of ABI compatibility. The program still goes through the normal ELF loader, and installing it does not execute it.
+
+Bare executable search is /bin first, then native package directories in sorted order, then legacy /apps. Explicit paths can be quoted with run/bg. The Files sidebar includes Programy and ProgramData when room permits; the Computer/root view exposes the physical directories. Installed roots are outside the system-slot update allowlist so existing application files remain intact; upgrades provision missing roots on the first new boot. This is a first package layout, not yet a signed third-party package manager, manifest/dependency resolver, graphical installer, uninstaller or Windows compatibility layer. Local installation is intentionally single-executable only; package enumeration is bounded. Existing per-user isolation limitations remain. Enoa Studio IDE is not modified in this milestone.
+
+Validation: `scripts/app-layout-test.sh` exercises actual installation, duplicate and malformed-file refusal, bare/quoted execution, legacy application compatibility, protected native paths, reserved directory existence and byte-identical persisted executable on a disposable QEMU disk. CI results must be checked before merging.
+
+## Native Studio and Jarvis milestone
+
+Studio now launches the existing native user-mode `code` editor from a graphical project chooser, or with `studio new c|lua|web|empty ID` and `studio open ID`. New projects are created exclusively under the current account's Projects directory, with a matching starter file. Existing projects are never overwritten by the creator. `studio web` retains the earlier visual HTML wizard. The IDE retains its native ANSI project tree, syntax highlighting, editor, undo/search/go-to-line, preview server and Ctrl+R compile/run behavior. The foreground terminal title changes to Enoa Studio IDE. Build/run outcomes are written to a bounded, marked `.enoa-studio-status` file (exit codes and elapsed time, not source text or full diagnostics). A failed save prevents a build. Ctrl+Y displays current file, line, language and last build result in Studio.
+
+Jarvis is integrated as a separate retained fifth window and Start entry. This ports the offline intent concept from PR #6 into the current window manager rather than replacing desktop code with the older overlay. It accepts a limited set of Czech phrases with case/diacritic normalization, version/memory/network queries, project/build status, and allowlisted actions to open Files, Settings, Studio, Trash, Temp and Program Files. Changing the keyboard requires a separate affirmative response in the panel. Unknown text is not executed. The shell's `jarvis projekt` reports the latest project launched via Studio in the current account session. Logout clears session state. No LLM, voice recognition, speech synthesis, autonomous command execution, live editor inter-process channel or full diagnostic parsing is present yet. Studio is still a native ANSI UI within the terminal window, not a fully independent graphical code-editor surface.
+
+CI includes the standalone Jarvis parser regression, retained-window and framebuffer checks, and a disposable-disk QEMU scenario for project creation, TinyCC compilation/run, persisted build status, duplicate project refusal and Jarvis context. Real Studio and Jarvis screenshots are uploaded under `enoaos-studio-jarvis` only if captured.
+
+## Jarvis startup experience
+
+A dedicated fullscreen Startup overlay draws original cyan HUD rings, moving waveform bars, progress indication and EnoaOS branding. The neutral boot screen plays after system initialization and before local setup/login; an authenticated welcome displays “Welcome home, sir.” only after successful login and profile preparation. Both use a finite 12-frame sequence from the shell thread, with 40 ms/80 ms frame delays respectively; actual rendering time is additional. No credentials or user input are consumed by the animation. Pointer, desktop shortcuts, status updates and other animations cannot paint over the overlay. Live media and text-only modes bypass the sequence. `intro off` disables the post-login sequence for the current profile, `intro on` enables it, and `intro preview` plays the welcome visually on demand. The preference is stored in AppData/intro.conf. The neutral prelogin screen remains short and independent of user settings.
+
+This is a visual-only implementation. No audio driver, speech synthesis, voice sample or licensed film soundtrack is added by this milestone. Audio work should first establish PCM playback on a supported virtual sound device (e.g. Intel HDA), then a bounded WAV reader, volume/mute controls, and an optional original British-English greeting and original cinematic startup sting. Audio must never block authentication or the desktop, and the profile may disable it. User-provided audio can be supported separately; do not distribute copyrighted movie music without permission. The desktop screenshot scenario attempts to capture a genuine welcome preview and checks the persistent opt-out; host regression covers animation isolation and bounds in both pixel formats.
+
+## Startup audio — first experimental backend
+
+The next implementation adds Intel ICH AC'97 PCI device 8086:2415 playback (not Intel HDA or USB audio). The original greeting is synthesized at media build time using eSpeak NG/eSpeak en-GB, with an independently generated quiet electronic chord. The build remains possible without TTS (instrumental cue only). No movie soundtrack, actor recording or voice clone is distributed. The 48 kHz signed 16-bit mono/stereo PCM WAV reader is bounded to eight seconds and rejects malformed chunks and unsupported formats. A user can supply AppData/intro.wav in that format; otherwise the system uses /system/audio/welcome.wav. The authenticated welcome queues the sound on a kernel worker and does not wait for playback to finish. Unsupported hardware is silent. intro off disables automatic welcome and cancels pending playback; audio test and audio stop provide manual control. The backend uses polling, bounded DMA buffers below 4 GiB, and disables playback if it cannot confirm DMA teardown. It is not a general audio mixer, microphone driver, live speech engine or HDA implementation. The actual sound of the generic eSpeak voice is intentionally a first prototype, not a recreation of the movie actor.
+
+Local verification: exact committed WAV parser and test passed Clang C++20 with -Wall -Wextra -Werror and ASan/UBSan; exact committed generator produced a 5.42-second 48 kHz mono WAV with the local eSpeak version. QEMU audio-test captures guest output into a WAV file and checks that playback completes and the capture is not silent. Actual hardware playback and this QEMU test remain unverified until new CI completes. AC'97 register reference: Intel ICH AC'97 programmer reference (https://www.alsa-project.org/files/pub/manuals/intel/30234902_ICH6.pdf).

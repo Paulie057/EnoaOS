@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: LicenseRef-EnoaSoft-Source-Available
 // Copyright (c) 2026 EnoaSoft. All rights reserved.
 #include "process.h"
+#include "../../common/app_layout.h"
+#include "../../common/elf_image.h"
 #include "../net/socket.h"
 #include "elf.h"
 #include "../lib/print.h"
@@ -19,10 +21,11 @@ Process  table[process::MAX];
 int      next_pid = 1;
 Process* fg;
 
-bool map_user_stack(vmm::AddressSpace* as) {
-    for (uint64_t v = process::USER_STACK_TOP - process::USER_STACK_SIZE; v < process::USER_STACK_TOP; v += 4096) {
+bool map_user_stack(vmm::AddressSpace* as,uint64_t top) {
+    for (uint64_t v = top - process::USER_STACK_SIZE; v < top; v += 4096) {
         uint64_t p = pmm::alloc_page();
-        if (!p || !vmm::map(as, v, p, vmm::USER | vmm::WRITE | vmm::NX)) return false;
+        if (!p) return false;
+        if(!vmm::map(as,v,p,vmm::USER|vmm::WRITE|vmm::NX)){pmm::free_page(p);return false;}
     }
     return true;
 }
@@ -31,29 +34,55 @@ bool map_user_stack(vmm::AddressSpace* as) {
 
 namespace process {
 
-Process* spawn(const char* program, const char* args, const char* cwd, bool detached, const char** error) {
-    if (!cwd) cwd = current() ? current()->cwd : "/";
-    char path[64];
-    if (strchr_(program, '/')) { if (!vfs::normalize(cwd, program, path, sizeof(path))) { *error = "neplatna cesta"; return nullptr; } }
-    else ksnprintf(path, sizeof(path), "/bin/%s", program);
-    uint8_t* image; uint64_t image_size;
-    bool found = vfs::read_all(path, &image, &image_size);
-    if (!found && !strchr_(program, '/')) {
-        // installed bundles: /apps/<bundle>/<program>
-        struct Dirs { char name[16][32]; int n; } dirs{};
-        vfs::list("/apps", [](const vfs::DirEntry& e, void* p) {
-            auto* d = (Dirs*)p;
-            if (!e.dir || d->n >= 16) return true;
-            size_t k = strlen(e.name); if (k > 31) k = 31;
-            memcpy(d->name[d->n], e.name, k); d->name[d->n][k] = 0; d->n++;
-            return true;
-        }, &dirs);
-        for (int i = 0; i < dirs.n && !found; i++) {
-            ksnprintf(path, sizeof(path), "/apps/%s/%s", dirs.name[i], program);
-            found = vfs::read_all(path, &image, &image_size);
-        }
+// Collect directory names before lookup: VFS list callbacks must not reenter VFS.
+static bool search_packages(const char* root,const char* program,char* path,unsigned cap){
+    struct Dirs {char name[64][32];unsigned count;};
+    auto* dirs=new Dirs{};
+    if(!dirs)return false;
+    vfs::list(root,[](const vfs::DirEntry& e,void* context){
+        auto* d=static_cast<Dirs*>(context);
+        unsigned len=strlen(e.name);
+        if(!e.dir||!len||len>=32||!strcmp(e.name,".")||!strcmp(e.name,".."))return true;
+        if(d->count>=64)return false;
+        memcpy(d->name[d->count++],e.name,len+1);return true;
+    },dirs);
+    // Stable ordering, independent of FAT directory insertion order.
+    for(unsigned i=1;i<dirs->count;i++)for(unsigned j=i;j>0&&strcmp(dirs->name[j-1],dirs->name[j])>0;j--){
+        char tmp[32];memcpy(tmp,dirs->name[j-1],32);
+        memcpy(dirs->name[j-1],dirs->name[j],32);memcpy(dirs->name[j],tmp,32);
     }
-    if (!found) { if (error) *error = "program nenalezen"; return nullptr; }
+    bool found=false;vfs::Inode node;
+    for(unsigned i=0;i<dirs->count&&!found;i++){
+        unsigned len=strlen(root)+strlen(dirs->name[i])+strlen(program)+3;
+        if(len>cap)continue;
+        ksnprintf(path,cap,"%s/%s/%s",root,dirs->name[i],program);
+        found=vfs::lookup(path,node)&&!node.dir;
+    }
+    delete dirs;return found;
+}
+bool resolve_program(const char* program,const char* cwd,char* path,unsigned capacity){
+    if(!program||!*program||!path||!capacity)return false;
+    if(!cwd)cwd=current()?current()->cwd:"/";
+    vfs::Inode node;
+    if(strchr_(program,'/'))return vfs::normalize(cwd,program,path,capacity)&&vfs::lookup(path,node)&&!node.dir;
+    if(!strcmp(program,".")||!strcmp(program,"..")||strchr_(program,'\\')||strlen(program)+6>capacity)return false;
+    ksnprintf(path,capacity,"/bin/%s",program);
+    if(vfs::lookup(path,node)&&!node.dir)return true;
+    return search_packages(app_layout::NATIVE,program,path,capacity)||
+           search_packages(app_layout::LEGACY,program,path,capacity);
+}
+
+Process* spawn(const char* program, const char* args, const char* cwd, bool detached, const char** error,bool allow32) {
+    if (!cwd) cwd = current() ? current()->cwd : "/";
+    char path[vfs::PATH_MAX]{};
+    uint8_t* image; uint64_t image_size;
+    if(!resolve_program(program,cwd,path,sizeof(path))||!vfs::read_all(path,&image,&image_size)){
+        if(error)*error="program nenalezen";return nullptr;
+    }
+    elf_image::Image format;
+    if(!elf_image::validate(image,image_size,format,error)){kfree(image);return nullptr;}
+    if(format.abi==elf_image::Abi::I386&&!allow32){if(error)*error="ELF32: pouzij experimentalni run32";kfree(image);return nullptr;}
+    if(allow32&&format.abi!=elf_image::Abi::I386){if(error)*error="run32 vyzaduje ELF32";kfree(image);return nullptr;}
     const char* name = path;
     for (const char* c = path; *c; c++) if (*c == '/') name = c + 1;
 
@@ -64,6 +93,7 @@ Process* spawn(const char* program, const char* args, const char* cwd, bool deta
         if (!p) { if (error) *error = "tabulka procesu je plna"; kfree(image); return nullptr; }
         *p = Process{};
         p->used = true;
+        p->abi=format.abi==elf_image::Abi::I386?ProcessAbi::Native32:ProcessAbi::Native64;
         p->pid = next_pid++;
     }
     size_t n = strlen(name); if (n > sizeof(p->name) - 1) n = sizeof(p->name) - 1;
@@ -78,8 +108,9 @@ Process* spawn(const char* program, const char* args, const char* cwd, bool deta
     uint64_t entry = 0;
     const char* err = nullptr;
     if (!p->as) err = "nedostatek pameti";
-    else if (!elf::load(p->as, image, image_size, &entry, &err, &p->heap_start)) {}
-    else if (!map_user_stack(p->as)) err = "nelze alokovat zasobnik";
+    else if (!elf::load(p->as, image, image_size, &entry, &err, &p->heap_start,allow32)) {}
+    else if(p->heap_start>=stack_top(p->abi)-USER_STACK_SIZE)err="ELF koliduje se zasobnikem";
+    else if (!map_user_stack(p->as,stack_top(p->abi))) err = "nelze alokovat zasobnik";
     p->heap_end = p->heap_start;
     kfree(image);
     if (err) {
@@ -90,7 +121,7 @@ Process* spawn(const char* program, const char* args, const char* cwd, bool deta
     }
 
     // argument string at the very top of the user stack; crt0 gets its address in rdi
-    uint64_t args_va = USER_STACK_TOP - 256;
+    uint64_t args_va = stack_top(p->abi) - 256;
     {
         auto* dst = (char*)pmm::phys_to_virt(vmm::translate(p->as, args_va));
         size_t n = args ? strlen(args) : 0;
@@ -98,7 +129,7 @@ Process* spawn(const char* program, const char* args, const char* cwd, bool deta
         if (n) memcpy(dst, args, n);
         dst[n] = 0;
     }
-    p->thread = sched::create_user_thread(p, name, entry, USER_STACK_TOP - 512, args_va);
+    p->thread = sched::create_user_thread(p, name, entry, stack_top(p->abi) - 512, args_va);
     return p;
 }
 
@@ -165,7 +196,7 @@ void for_each(void (*fn)(Process*, void*), void* ctx) {
 
 uint64_t brk(Process* p, uint64_t want) {
     if (!want) return p->heap_end;
-    if (want < p->heap_start || want > p->heap_start + HEAP_MAX || want >= USER_STACK_TOP - USER_STACK_SIZE) return p->heap_end;
+    if (want < p->heap_start || want > p->heap_start + HEAP_MAX || want >= stack_top(p->abi) - USER_STACK_SIZE) return p->heap_end;
     uint64_t old_top = (p->heap_end + 0xFFF) & ~0xFFFULL, new_top = (want + 0xFFF) & ~0xFFFULL;
     for (uint64_t v = old_top; v < new_top; v += 4096) {          // grow: zeroed pages
         uint64_t phys = pmm::alloc_page();

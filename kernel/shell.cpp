@@ -2,8 +2,12 @@
 // Copyright (c) 2026 EnoaSoft. All rights reserved.
 #include "sys/slots.h"
 #include "sys/fs_policy.h"
+#include "sys/trash.h"
 #include "shell.h"
 #include "../common/utf8.h"
+#include "../common/profile.h"
+#include "../common/app_layout.h"
+#include "../common/jarvis_intent.h"
 #include "version.h"
 #include "net/network.h"
 #include "arch/x86_64/acpi.h"
@@ -11,6 +15,7 @@
 #include "arch/x86_64/cpu.h"
 #include "drivers/block.h"
 #include "drivers/console.h"
+#include "drivers/audio.h"
 #include "drivers/pci.h"
 #include "fs/vfs.h"
 #include "drivers/rtc.h"
@@ -21,6 +26,7 @@
 #include "sys/appearance.h"
 #include "sys/installer.h"
 #include "sys/guides.h"
+#include "sys/studio.h"
 #include "sys/system.h"
 #include "sys/updater.h"
 #include "sys/update_channel.h"
@@ -47,6 +53,13 @@ const enoa::BootInfo* boot;
 constexpr int LINE_MAX = 320;   // long enough for a typed license key
 char history[LINE_MAX];
 char cwd[vfs::PATH_MAX] = "/";
+char studio_project[vfs::PATH_MAX]{};
+void cmd_studio(const char*);
+void cmd_jarvis(const char*);
+void jarvis_key(int);
+char jarvis_input[160]{},jarvis_reply[640]{};
+bool jarvis_confirm=false;
+utf8::Decoder jarvis_decoder;
 
 void prompt() {
     const users::User* u = users::current();
@@ -76,20 +89,71 @@ void settings_window(const char* wallpaper_note = nullptr, bool saved = true) {
                            license::edition_name(license::current().edition));
 }
 
+console::FileRow desktop_rows[console::DESKTOP_ITEMS_MAX];
+unsigned desktop_row_count;
+bool desktop_path(char* path) {
+    const auto* u=users::current();
+    return u && strcmp(u->home,"/") && vfs::normalize(u->home,"Desktop",path,vfs::PATH_MAX);
+}
+void refresh_desktop(){
+    char path[vfs::PATH_MAX];
+    desktop_row_count=0;
+    if(desktop_path(path)){
+        vfs::list(path,[](const vfs::DirEntry& e,void*){
+            if(!strcmp(e.name,".")||!strcmp(e.name,".."))return true;
+            if(desktop_row_count==console::DESKTOP_ITEMS_MAX)return false;
+            auto& row=desktop_rows[desktop_row_count++];
+            memcpy(row.name,e.name,sizeof(row.name));row.name[127]=0;row.dir=e.dir;
+            return true;
+        },nullptr);
+    }
+    // VFS traversal is complete before acquiring the framebuffer IRQ guard.
+    IrqGuard g;console::set_desktop_items(desktop_rows,desktop_row_count);
+}
 console::FileRow browse_rows[128]; unsigned browse_count,browse_selected;
 char browse_path[256]="/",browse_preview[2048],browse_message[96]="Enter otevrit | Backspace nahoru | Ctrl+R obnovit";
 bool browse_editing=false;char browse_entry[64],browse_clipboard[256];
+int browse_confirmation=0;char browse_delete_name[128],browse_delete_path[vfs::PATH_MAX];
 bool browse_collect(const vfs::DirEntry& e,void*){
  if(!strcmp(e.name,".")||!strcmp(e.name,".."))return true;
  if(browse_count==128)return false;auto& row=browse_rows[browse_count++];
  memcpy(row.name,e.name,sizeof(row.name));row.name[127]=0;row.dir=e.dir;return true;
 }
-void browse_paint(){IrqGuard g;console::show_files(browse_path,browse_rows,browse_count,browse_selected,browse_preview,browse_message,browse_editing?browse_entry:nullptr);}
-void browse_refresh(){browse_editing=false;ksnprintf(browse_message,sizeof(browse_message),"Ctrl+O slozka | Ctrl+C kopie | Ctrl+V vlozit");browse_count=0;browse_selected=0;browse_preview[0]=0;
+bool browse_special(const char* folder,bool descendants=false){
+    const auto* u=users::current();char path[vfs::PATH_MAX];
+    return u&&strcmp(u->home,"/")&&trash::join(u->home,folder,path)&&
+        (trash::equal(path,browse_path)||(descendants&&trash::within(path,browse_path)));
+}
+void browse_paint(){
+ const auto* u=users::current();
+ bool profile_home=u&&strcmp(u->home,"/")&&!strcmp(browse_path,u->home);
+ IrqGuard g;console::show_files(browse_path,browse_rows,browse_count,browse_selected,browse_preview,browse_message,browse_editing?browse_entry:nullptr,profile_home,browse_special("Trash"),browse_special("Temp",true));
+}
+void browse_refresh(){browse_editing=false;browse_confirmation=0;ksnprintf(browse_message,sizeof(browse_message),"Ctrl+O slozka | Ctrl+C kopie | Ctrl+V vlozit");browse_count=0;browse_selected=0;browse_preview[0]=0;
  if(!vfs::list(browse_path,browse_collect,nullptr)&&browse_count<128)memcpy(browse_message,"Slozku nelze precist",21);
- browse_paint();}
-void cmd_files(const char*){const auto* u=users::current();const char* path=u?u->home:"/";memcpy(browse_path,path,strlen(path)+1);browse_refresh();}
+ refresh_desktop();browse_paint();}
+void cmd_files(const char* arg){
+ if(!strcmp(arg,"icons")||!strcmp(arg,"list")){IrqGuard g;console::set_file_icon_view(!strcmp(arg,"icons"));}
+ const auto* u=users::current();const char* path=u?u->home:"/";memcpy(browse_path,path,strlen(path)+1);browse_refresh();}
 bool browse_key(uint8_t c){
+ if(browse_confirmation){
+    if(c!='\n'&&c!=27)return true;
+    int action=browse_confirmation;browse_confirmation=0;
+    if(c==27){browse_refresh();return true;}
+    const auto* u=users::current();int e=vfs::E_ACCES;
+    if(u&&strcmp(u->home,"/")){
+        if(action==console::FileTrash)e=trash::put(u->home,browse_delete_path);
+        if(action==console::FileClear&&(browse_special("Trash")||browse_special("Temp")))e=trash::clear(u->home,browse_special("Trash"));
+        if(action==console::FileDelete){
+            if(browse_special("Trash"))e=trash::purge(u->home,browse_delete_name);
+            else if(browse_special("Temp",true)&&trash::allowed(u->home,browse_delete_path))
+                e=vfs::unlink(browse_delete_path);
+        }
+    }
+    browse_refresh();
+    ksnprintf(browse_message,sizeof(browse_message),e?"Operace selhala: %s":"Hotovo.",vfs::strerror(e));
+    browse_paint();return true;
+ }
  if(browse_editing){unsigned n=strlen(browse_entry);
  if(c==27){browse_editing=false;browse_paint();return true;}
  if(c=='\b'){if(n)browse_entry[n-1]=0;browse_paint();return true;}
@@ -99,6 +163,16 @@ bool browse_key(uint8_t c){
  }
  if(c==23){cmd_files("");return true;}
  if(c==24){memcpy(browse_path,"/",2);browse_refresh();return true;}
+ for(const auto& folder: profile::FOLDERS) {
+    if(!folder.key || c!=folder.key) continue;
+    const auto* u=users::current();
+    char path[vfs::PATH_MAX]; vfs::Inode node;
+    if(!u || !strcmp(u->home,"/") || !vfs::normalize(u->home,folder.name,path,sizeof(path)) || !vfs::lookup(path,node) || !node.dir) {
+        ksnprintf(browse_message,sizeof(browse_message),"Složka není dostupná: %s",folder.label);browse_paint();return true;
+    }
+    memcpy(browse_path,path,strlen(path)+1);browse_refresh();return true;
+ }
+ if(browse_special("Trash") && (c==15||c==22||c==3||c=='\n'))return true;
  if(c==15){browse_editing=true;browse_entry[0]=0;browse_paint();return true;}
  if(c==3){if(browse_selected<browse_count&&!browse_rows[browse_selected].dir&&vfs::normalize(browse_path,browse_rows[browse_selected].name,browse_clipboard,sizeof(browse_clipboard)))ksnprintf(browse_message,sizeof(browse_message),"Soubor pripraven ke kopirovani.");else browse_clipboard[0]=0;browse_paint();return true;}
  if(c==22){
@@ -113,7 +187,7 @@ bool browse_key(uint8_t c){
  vfs::close(src);browse_refresh();ksnprintf(browse_message,sizeof(browse_message),error?"Kopie selhala: cil muze byt neuplny.":"Soubor zkopirovan.");browse_paint();return true;
  }
 
- if(c==27){IrqGuard g;console::show_terminal(false);return true;}
+ if(c==27){IrqGuard g;console::minimize_focused();return true;}
  if(c==25){browse_selected=console::picked_file();browse_paint();return true;}
  if(c==18){browse_refresh();return true;}
  if(c==16||c==14){if(c==16&&browse_selected)browse_selected--;if(c==14&&browse_selected+1<browse_count)browse_selected++;browse_paint();return true;}
@@ -124,6 +198,70 @@ bool browse_key(uint8_t c){
  bool binary=false;for(int64_t i=0;i<n;i++)if((uint8_t)browse_preview[i]<32&&browse_preview[i]!='\n'&&browse_preview[i]!='\r'&&browse_preview[i]!='\t')binary=true;
  if(binary){browse_preview[0]=0;memcpy(browse_message,"Binarni soubor: bez textoveho nahledu",38);}else browse_preview[n]=0;browse_paint();return true;}
  return true;
+}
+
+void desktop_action(int action){
+    if(action==console::JarvisOpen){cmd_jarvis("");return;}
+    if(action==console::JarvisVersion||action==console::JarvisMemory||action==console::JarvisProject){
+        if(console::overlay()==console::Overlay::Jarvis)
+            cmd_jarvis(action==console::JarvisVersion?"verze":action==console::JarvisMemory?"pamet":"projekt");
+        return;
+    }
+    if(action==console::DesktopPrograms||action==console::DesktopProgramData){
+        const char* path=action==console::DesktopPrograms?app_layout::NATIVE:app_layout::DATA;
+        vfs::Inode node;
+        if(!vfs::lookup(path,node)||!node.dir)return;
+        memcpy(browse_path,path,strlen(path)+1);browse_refresh();return;
+    }
+    if(action==console::FileClear){
+        if(console::overlay()!=console::Overlay::Files||browse_editing||browse_confirmation||
+           (!browse_special("Trash")&&!browse_special("Temp")))return;
+        browse_confirmation=action;
+        ksnprintf(browse_message,sizeof(browse_message),"Trvale vyčistit? Enter / Esc");browse_paint();return;
+    }
+    if(action==console::FileTrash||action==console::FileRestore||action==console::FileDelete){
+        if(console::overlay()!=console::Overlay::Files||browse_selected>=browse_count||browse_editing||browse_confirmation)return;
+        const auto* u=users::current();if(!u||!strcmp(u->home,"/"))return;
+        const auto& row=browse_rows[browse_selected];
+        if(action==console::FileRestore){
+            if(!browse_special("Trash"))return;
+            int e=trash::restore(u->home,row.name);
+            browse_refresh();ksnprintf(browse_message,sizeof(browse_message),e?"Obnova selhala: %s":"Obnoveno.",vfs::strerror(e));browse_paint();return;
+        }
+        if(!trash::join(browse_path,row.name,browse_delete_path))return;
+        if(action==console::FileTrash&&!trash::allowed(u->home,browse_delete_path)){
+            ksnprintf(browse_message,sizeof(browse_message),"Do koše lze přesunout jen vlastní položky.");browse_paint();return;
+        }
+        if(action==console::FileDelete&&!browse_special("Trash")&&!browse_special("Temp",true))return;
+        memcpy(browse_delete_name,row.name,sizeof(browse_delete_name));
+        browse_confirmation=action;
+        ksnprintf(browse_message,sizeof(browse_message),action==console::FileTrash?"Přesunout do koše? Enter / Esc":"Trvale odstranit? Enter / Esc");
+        browse_paint();return;
+    }
+    if(action==console::DesktopTrash||action==console::DesktopTemp){
+        const auto* u=users::current();char path[vfs::PATH_MAX];vfs::Inode node;
+        if(!u||!strcmp(u->home,"/")||!trash::join(u->home,action==console::DesktopTrash?"Trash":"Temp",path)||!vfs::lookup(path,node)||!node.dir)return;
+        memcpy(browse_path,path,strlen(path)+1);browse_refresh();return;
+    }
+    if(action==console::DesktopRefresh){refresh_desktop();return;}
+    console::FileRow picked{};
+    if(action==console::DesktopOpen){
+        IrqGuard g;if(!console::take_desktop_item(picked))return;
+    }
+    char path[vfs::PATH_MAX];vfs::Inode node;
+    if(!desktop_path(path)||!vfs::lookup(path,node)||!node.dir){refresh_desktop();return;}
+    memcpy(browse_path,path,strlen(path)+1);
+    browse_refresh();
+    if(action==console::DesktopNewFolder){browse_key(15);return;}
+    if(action==console::DesktopOpen){
+        // Resolve against the freshly enumerated directory, not the stale icon.
+        for(unsigned i=0;i<browse_count;i++)
+            if(!strcmp(browse_rows[i].name,picked.name)&&browse_rows[i].dir==picked.dir){
+                browse_selected=i;browse_key('\n');return;
+            }
+        ksnprintf(browse_message,sizeof(browse_message),"Položka již není dostupná.");
+        browse_paint();
+    }
 }
 
 web::Page page;
@@ -178,7 +316,7 @@ void browser_key(uint8_t c) {
     if(c==6) { if(back_count) navigate(back_stack[--back_count],false); return; }
     if(c==12) { address_focus=true;replace_address=true; }
     else if(c==27 && address_focus) { memcpy(address_bar,web_url,strlen(web_url)+1); address_focus=false; }
-    else if(c==27) { IrqGuard g; console::show_terminal(false); return; }
+    else if(c==27) { IrqGuard g; console::minimize_focused(); return; }
     else if(address_focus) {
         size_t n=strlen(address_bar);
         if(c=='\n') { if(n) navigate(address_bar); return; }
@@ -198,23 +336,25 @@ void browser_key(uint8_t c) {
 }
 
 // 0 = ordinary shell input, 1 = handled by desktop, 2 = logout requested.
-int desktop_input(uint8_t c) {
-    if(c==5){guides::studio("");return 1;}
+int desktop_input(int c) {
+    if(c>=256){desktop_action(c);return 1;}
+    if(c==5){cmd_studio("");return 1;}
     if(c==11 && sys_info::live()){guides::install();return 1;}
     if(c==2){cmd_web("");return 1;}
     if(c==29){navigate("enoa:sit");return 1;}
     if(console::overlay()==console::Overlay::Browser && c!=20 && c!=4 && c!=31 && c!=30 && c!=28) {
         browser_key(c); return 1;
     }
-    if(c==28){cmd_files("");return 1;}
+    if(c==28){ {IrqGuard g; if(console::activate_window(console::Overlay::Files))return 1;} cmd_files("");return 1;}
     if(console::overlay()==console::Overlay::Files&&c!=20&&c!=31&&c!=30){browse_key(c);return 1;}
     if (c == 31) { IrqGuard g; console::toggle_start(); return 1; }
     if (c == 30) { settings_window(); return 1; }
     console::Overlay view = console::overlay();
-    if (view == console::Overlay::None || c == 4 || c == 20) return 0;
-    if (c == 27) { IrqGuard g; console::toggle_start(); return 1; }
+    if(view==console::Overlay::Jarvis&&c!=4&&c!=20){jarvis_key(c);return 1;}
+    if (view == console::Overlay::None || c == 4 || c == 20) {jarvis_confirm=false;return 0;}
+    if (c == 27) { IrqGuard g; console::minimize_focused(); return 1; }
     unsigned index = console::selected_item();
-    unsigned count = view == console::Overlay::Start ? 6 : 2;
+    unsigned count = view == console::Overlay::Start ? 8 : 2;
     if (c == 16 || c == 14 || c == '\t') {
         IrqGuard g;
         console::select_item((index + (c == 16 ? count - 1 : 1)) % count);
@@ -227,8 +367,10 @@ int desktop_input(uint8_t c) {
         case 1: settings_window(); return 1;
         case 2: return 2;
         case 3: acpi::shutdown(); return 1;
-        case 4: cmd_files(""); return 1;
+        case 4: { {IrqGuard g; if(console::activate_window(console::Overlay::Files))return 1;} cmd_files(""); return 1; }
         case 5: cmd_web(""); return 1;
+        case 6: cmd_jarvis(""); return 1;
+        case 7: cmd_studio(""); return 1;
         }
     } else if (index == 0) {
         bool cz = keyboard::layout() != keyboard::Layout::CZ;
@@ -253,14 +395,16 @@ int read_line(char* buf, int max, bool secret = false, bool desktop_controls = f
     utf8::Decoder input_decoder;
     for (;;) {
         console::draw_cursor(true);
-        uint8_t c = (uint8_t)keyboard::getchar();
+        int event = desktop_controls?keyboard::get_event():(uint8_t)keyboard::getchar();
         console::draw_cursor(false);
+        if(event>=256 && (!desktop_controls || !console::desktop_enabled()))continue;
+        uint8_t c=(uint8_t)event;
         if (desktop_controls && console::desktop_enabled()) {
-            int action = desktop_input(c);
+            int action = desktop_input(event);
             if (action == 2) { buf[0] = 0; return -1; }
             if (action == 1) continue;
             IrqGuard g;
-            if (c == 4 || c == 27) { console::show_terminal(false); continue; } // Ctrl+D / Esc
+            if (c == 4 || c == 27) { console::minimize_focused(); continue; } // Ctrl+D / Esc
             if (c == 20) { console::show_terminal(true); continue; }          // Ctrl+T
             // Typing on the desktop focuses the terminal and keeps the key.
             if (!console::terminal_visible()) {
@@ -519,13 +663,19 @@ void cmd_disks(const char*) {
         kprintf("  / = %s (%s), %lu MiB, volne %lu MiB\n", vfs::root_source(), fs->type(), fs->total_bytes() >> 20, fs->free_bytes() >> 20);
 }
 
-void run_program(const char* line, bool background) {
+void run_program(const char* line, bool background,bool experimental32=false) {
     if (!*line) { kprintf("  pouziti: %s PROGRAM [argumenty]   (programy: ls /bin)\n", background ? "bg" : "run"); return; }
     char name[vfs::PATH_MAX];
-    int i = 0;
-    while (line[i] && line[i] != ' ' && i < vfs::PATH_MAX - 1) { name[i] = line[i]; i++; }
-    name[i] = 0;
-    const char* args = line + i;
+    bool quoted=*line=='"';
+    const char* first=line+(quoted?1:0);
+    unsigned i=0;
+    while(first[i]&&first[i]!=(quoted?'"':' ')&&i<sizeof(name)-1){name[i]=first[i];++i;}
+    if(!i||(quoted&&first[i]!='"')||(!quoted&&first[i]&&first[i]!=' ')){
+        err("  neplatny nazev programu\n");return;
+    }
+    name[i]=0;
+    const char* args=first+i+(quoted?1:0);
+    if(*args&&*args!=' '){err("  neplatny nazev programu\n");return;}
     while (*args == ' ') args++;
     char path[vfs::PATH_MAX];
     const char* prog = name;
@@ -533,7 +683,7 @@ void run_program(const char* line, bool background) {
     for (const char* c = name; *c; c++) if (*c == '/') has_slash = true;
     if (has_slash) { if (!resolve(name, path)) return; prog = path; }
     const char* e = nullptr;
-    Process* p = process::spawn(prog, args, cwd, background, &e);
+    Process* p = process::spawn(prog, args, cwd, background, &e,experimental32);
     if (!p) { err("  nelze spustit: %s\n", e); return; }
     if (background) { kprintf("  [%d] %s bezi na pozadi\n", p->pid, p->name); return; }
     process::set_foreground(p);
@@ -543,6 +693,37 @@ void run_program(const char* line, bool background) {
     kset_color(color::GREY); kprintf("  [%s skoncil s kodem %d]\n", name, code); kreset_color();
 }
 
+void cmd_studio(const char* arg){
+    if(!strcmp(arg,"web")){guides::studio("");return;}
+    char path[vfs::PATH_MAX]{};
+    const auto* user=users::current();
+    if(!*arg){
+        if(!guides::studio_project(path))return;
+    }else if(!strncmp(arg,"new ",4)){
+        char type[12];unsigned n=0;const char* p=arg+4;
+        while(p[n]&&p[n]!=' '&&n<sizeof(type)-1){type[n]=p[n];++n;}type[n]=0;
+        studio::Kind kind;
+        if(p[n]!=' '||!studio::parse_kind(type,kind)){err("  studio new c|lua|web|empty JMENO\n");return;}
+        p+=n;while(*p==' ')++p;
+        int e=studio::create(user,p,kind,path);
+        if(e){err("  studio: %s\n",vfs::strerror(e));return;}
+    }else{
+        const char* id=!strncmp(arg,"open ",5)?arg+5:arg;
+        vfs::Inode node;
+        if(!studio::project_path(user,id,path)||!vfs::lookup(path,node)||!node.dir){
+            err("  studio: projekt nenalezen (studio new c JMENO)\n");return;
+        }
+    }
+    // User programs use the existing native ANSI editor, not a second editor
+    // implementation inside the kernel. Keep last project for Jarvis.
+    if(strlen(path)>process::ARGS_MAX){err("  studio: cesta je prilis dlouha\n");return;}
+    memcpy(studio_project,path,strlen(path)+1);
+    char command[vfs::PATH_MAX+8];ksnprintf(command,sizeof(command),"code %s",path);
+    {IrqGuard g;console::show_terminal(true);console::set_terminal_title("Enoa Studio IDE");}
+    kprintf("  Studio: %s\n",path);
+    run_program(command,false);
+    {IrqGuard g;console::set_terminal_title("Enoa Terminal");}
+}
 void cmd_kill(const char* arg) {
     Process* p = process::find((int)parse_u64(arg));
     if (!p || p->exited) { err("  proces nenalezen\n"); return; }
@@ -569,6 +750,22 @@ void cmd_rm(const char* arg) {
     if (path_arg(arg, p, "rm SOUBOR|PRAZDNY_ADRESAR")) report(vfs::unlink(p), "rm", p);
 }
 
+void cmd_trash(const char* arg){
+    char path[vfs::PATH_MAX];const auto* u=users::current();
+    if(!u||!*arg||!resolve(arg,path)){kprintf("  pouziti: trash SOUBOR\n");return;}
+    int e=trash::put(u->home,path);
+    kprintf("  trash: %s\n",vfs::strerror(e));
+}
+void cmd_restore(const char* arg){
+    const auto* u=users::current();
+    int e=u&&*arg?trash::restore(u->home,arg):vfs::E_INVAL;
+    kprintf("  restore: %s\n",vfs::strerror(e));
+}
+void cmd_purge(const char* arg){
+    const auto* u=users::current();
+    int e=u&&*arg?trash::purge(u->home,arg):vfs::E_INVAL;
+    kprintf("  purge: %s\n",vfs::strerror(e));
+}
 void cmd_touch(const char* arg) {
     char p[vfs::PATH_MAX];
     if (!path_arg(arg, p, "touch SOUBOR")) return;
@@ -665,7 +862,7 @@ void cmd_useradd(const char* arg) {
     char pw[64];
     if (!new_password(pw, sizeof(pw))) return;
     int e = users::add(arg, pw, false);
-    if (e) report(e, "useradd", arg); else kprintf("  uzivatel %s vytvoren, domov /home/%s\n", arg, arg);
+    if (e) report(e, "useradd", arg); else kprintf("  uzivatel %s vytvoren, domov /Users/%s\n", arg, arg);
 }
 
 void cmd_users(const char*) {
@@ -834,6 +1031,29 @@ void cmd_wallpaper(const char* arg) {
     else if (e) report(e, "wallpaper", arg);
 }
 
+void cmd_appinstall(const char* arg){
+    const auto* user=users::current();
+    if(!user||!user->admin){err("  jen administrator\n");return;}
+    char id[25];unsigned i=0;
+    while(arg[i]&&arg[i]!=' '&&i<sizeof(id)-1){id[i]=arg[i];++i;}
+    id[i]=0;
+    if(arg[i]!=' '||!app_layout::valid_id(id)){kprintf("  pouziti: appinstall JMENO SOUBOR\n");return;}
+    const char* source=arg+i;while(*source==' ')++source;
+    char path[vfs::PATH_MAX];
+    if(!*source||!resolve(source,path))return;
+    int e=bundles::install_local(id,path);
+    if(e)report(e,"appinstall",id);
+    else kprintf("  appinstall: %s/%s/%s\n",app_layout::NATIVE,id,id);
+}
+void cmd_apps(const char*){
+    kprintf("  Nativni aplikace: %s\n",app_layout::NATIVE);
+    vfs::list(app_layout::NATIVE,[](const vfs::DirEntry& e,void*){
+        if(e.dir&&strcmp(e.name,".")&&strcmp(e.name,".."))kprintf("    %s\n",e.name);
+        return true;
+    },nullptr);
+    kprintf("  Systemove nastroje: /bin (ls /bin)\n");
+    kprintf("  Stare aplikace: /apps | x86: zatim nepodporovano\n");
+}
 void cmd_bundles(const char* arg) {
     bundles::Bundle list[16];
     int n = bundles::list(list, 16);
@@ -844,7 +1064,7 @@ void cmd_bundles(const char* arg) {
         int e = bundles::install(name);
         if (e == vfs::E_PERM) { kset_color(color::ORANGE); kprintf("  balik %s vyzaduje edici EnoaSoft\n", name); kreset_color(); }
         else if (e) report(e, "bundles install", name);
-        else kprintf("  balik %s nainstalovan do /apps/%s\n", name, name);
+        else kprintf("  balik %s nainstalovan do %s/%s\n",name,app_layout::NATIVE,name);
         return;
     }
     if (!n) { kprintf("  zadne baliky v /system/bundles\n"); return; }
@@ -1070,7 +1290,133 @@ void cmd_keymap(const char* arg) {
     if (e) err("  rozlozeni zmeneno, ulozeni selhalo: %s\n", vfs::strerror(e));
     cmd_keymap("");
 }
+void jarvis_repaint(){
+    IrqGuard g;console::show_jarvis(jarvis_input,jarvis_reply);
+}
+void cmd_jarvis(const char* request){
+    bool panel=console::desktop_enabled()&&console::overlay()==console::Overlay::Jarvis;
+    if(!*request){
+        jarvis_confirm=false;jarvis_decoder.reset();jarvis_input[0]=0;
+        ksnprintf(jarvis_reply,sizeof jarvis_reply,"Vítej. Jsem Jarvis, offline asistent EnoaOS. Zkus: verze, paměť, stav sítě, projekt, otevři Studio, koš nebo pomoc.");
+        if(console::desktop_enabled()){jarvis_repaint();return;}
+        kprintf("Jarvis: %s\n",jarvis_reply);return;
+    }
+    using jarvis::Intent;
+    auto intent=jarvis::classify(request);
+    bool confirm=jarvis_confirm;jarvis_confirm=false;
+    int action=0;
+    switch(intent){
+    case Intent::Help:
+        ksnprintf(jarvis_reply,sizeof jarvis_reply,"Umím: verze, paměť, síť, projekt, otevři soubory, nastavení, Studio, koš, Temp, programy a česká klávesnice.");
+        break;
+    case Intent::Version:ksnprintf(jarvis_reply,sizeof jarvis_reply,"Používáš EnoaOS %s.",sys_info::version());break;
+    case Intent::Memory:ksnprintf(jarvis_reply,sizeof jarvis_reply,"Paměť: %lu / %lu MiB, volných %lu MiB.",pmm::used_bytes()>>20,pmm::total_bytes()>>20,pmm::free_bytes()>>20);break;
+    case Intent::Network:network::describe(jarvis_reply,sizeof jarvis_reply);break;
+    case Intent::Project:{
+        if(!studio_project[0]){ksnprintf(jarvis_reply,sizeof jarvis_reply,"V této relaci ještě nebyl otevřen projekt přes Studio.");break;}
+        char path[vfs::PATH_MAX],report[160]{};
+        ksnprintf(path,sizeof path,"%s/.enoa-studio-status",studio_project);
+        auto* f=vfs::open(path);
+        if(f){auto n=vfs::read(f,report,sizeof(report)-1);vfs::close(f);if(n<0)report[0]=0;else report[n]=0;}
+        const char* status="Výsledek buildu zatím není k dispozici.";
+        if(!strncmp(report,"ENOASTUDIO1\n",12)){
+            status=report+12;for(char* p=report+12;*p;p++)if((uint8_t)*p<32||(uint8_t)*p>126)*p=' ';
+        }
+        ksnprintf(jarvis_reply,sizeof jarvis_reply,"Projekt: %s\n%s",studio_project,status);break;
+    }
+    case Intent::Files:ksnprintf(jarvis_reply,sizeof jarvis_reply,"Otevírám Soubory.");action=1;break;
+    case Intent::Settings:ksnprintf(jarvis_reply,sizeof jarvis_reply,"Otevírám Nastavení.");action=2;break;
+    case Intent::Studio:ksnprintf(jarvis_reply,sizeof jarvis_reply,"Otevírám Enoa Studio.");action=3;break;
+    case Intent::Trash:ksnprintf(jarvis_reply,sizeof jarvis_reply,"Otevírám koš.");action=console::DesktopTrash;break;
+    case Intent::Temp:ksnprintf(jarvis_reply,sizeof jarvis_reply,"Otevírám dočasné soubory.");action=console::DesktopTemp;break;
+    case Intent::Apps:ksnprintf(jarvis_reply,sizeof jarvis_reply,"Otevírám instalované programy.");action=console::DesktopPrograms;break;
+    case Intent::CzechKeyboard:
+        if(panel){jarvis_confirm=true;ksnprintf(jarvis_reply,sizeof jarvis_reply,"Přepnout klávesnici na CZ? Napiš ano nebo ne.");}
+        else {ksnprintf(jarvis_reply,sizeof jarvis_reply,"Změnu potvrď v okně Jarvis: spusť jarvis a napiš česká klávesnice.");}
+        break;
+    case Intent::Yes:
+        if(panel&&confirm){
+            keyboard::set_layout(keyboard::Layout::CZ);
+            fs_policy::Grant grant(fs_policy::SETTINGS);
+            int e=vfs::write_all("/etc/keymap","cz",2);
+            ksnprintf(jarvis_reply,sizeof jarvis_reply,e?"Klávesnice CZ nastavena, uložení selhalo.":"Klávesnice přepnuta na CZ.");
+        }else ksnprintf(jarvis_reply,sizeof jarvis_reply,"Žádná akce nečeká na potvrzení.");
+        break;
+    case Intent::No:ksnprintf(jarvis_reply,sizeof jarvis_reply,"Zrušeno.");break;
+    default:ksnprintf(jarvis_reply,sizeof jarvis_reply,"Tomuto dotazu zatím nerozumím. Napiš pomoc. Pracuji offline, bez jazykového modelu.");break;
+    }
+    jarvis_input[0]=0;jarvis_decoder.reset();
+    // In a GUI session keep the response inside Jarvis. On direct CLI calls
+    // print it, so scripts and text-only sessions can inspect the result.
+    if(panel)jarvis_repaint();
+    else kprintf("Jarvis: %s\n",jarvis_reply);
+    if(action&&console::desktop_enabled()){
+        if(action==1)cmd_files("");
+        else if(action==2)settings_window();
+        else if(action==3)cmd_studio("");
+        else desktop_action(action);
+    }
+}
+void jarvis_key(int c){
+    unsigned n=strlen(jarvis_input);
+    if(c==27){jarvis_confirm=false;IrqGuard g;console::minimize_focused();return;}
+    if(c=='\n'){if(n){char request[160];memcpy(request,jarvis_input,n+1);cmd_jarvis(request);}return;}
+    if(c==8){jarvis_input[utf8::previous_start(jarvis_input,n)]=0;jarvis_decoder.reset();jarvis_repaint();return;}
+    if(c<32||c>255)return;
+    uint32_t cp;if(!jarvis_decoder.feed(uint8_t(c),cp)||cp<32||cp==127)return;
+    char bytes[4];unsigned m=utf8::encode(cp,bytes);
+    if(n+m>=sizeof jarvis_input)return;
+    memcpy(jarvis_input+n,bytes,m);jarvis_input[n+m]=0;jarvis_repaint();
+}
+
+// The introductory screen does not read or discard keyboard input.
+void intro_animation(bool welcome){
+    if(!console::desktop_enabled())return;
+    if(welcome&&audio::available()){
+        const auto* u=users::current();char path[vfs::PATH_MAX];vfs::Inode node;
+        if(u&&strcmp(u->home,"/")&&vfs::normalize(u->home,"AppData/intro.wav",path,sizeof(path))&&vfs::lookup(path,node)&&!node.dir)
+            audio::play_async(path);
+        else audio::play_async("/system/audio/welcome.wav");
+    }
+    for(unsigned frame=0;frame<console::STARTUP_FRAMES;frame++){
+        {IrqGuard g;console::show_startup(welcome,frame);}
+        sched::sleep_ms(welcome?80:40);
+    }
+    {IrqGuard g;console::show_terminal(true);}
+}
+bool intro_preference(char* path){
+    const auto* user=users::current();
+    return user&&strcmp(user->home,"/")&&vfs::normalize(user->home,"AppData/intro.conf",path,vfs::PATH_MAX);
+}
+bool welcome_enabled(){
+    char path[vfs::PATH_MAX],value[4]{};
+    if(!intro_preference(path))return false;
+    auto* f=vfs::open(path);
+    if(!f)return true;
+    auto n=vfs::read(f,value,3);vfs::close(f);
+    return n!=3||strcmp(value,"off");
+}
+void cmd_audio(const char* arg){
+    if(!strcmp(arg,"stop")){audio::stop();return;}
+    if(!strcmp(arg,"test")){if(!audio::play_async("/system/audio/welcome.wav"))kprintf("  audio: nedostupne nebo zaneprazdnene\n");return;}
+    kprintf("  Audio AC97: %s (%s)\n",audio::status(),audio::available()?"dostupne":"nedostupne");
+}
+void cmd_intro(const char* arg){
+    if(!strcmp(arg,"preview")){intro_animation(true);return;}
+    if(!*arg){kprintf("  intro: %s (intro on|off|preview)\n",welcome_enabled()?"on":"off");return;}
+    char path[vfs::PATH_MAX];
+    if((strcmp(arg,"on")&&strcmp(arg,"off"))||!intro_preference(path)){
+        kprintf("  pouziti: intro on|off|preview\n");return;
+    }
+    if(!strcmp(arg,"off"))audio::stop();
+    int e=vfs::write_all(path,arg,strlen(arg));
+    if(e)kprintf("  intro: %s\n",vfs::strerror(e));
+    else kprintf("  intro: %s\n",arg);
+}
 const Cmd CMDS[] = {
+    {"audio",    cmd_audio,    "stav zvuku, audio test|stop"},
+    {"intro",    cmd_intro,    "uvitaci animace (on|off|preview)"},
+    {"jarvis",   cmd_jarvis,   "offline asistent EnoaOS (jarvis pomoc)"},
     {"help",     cmd_help,     "tento seznam"},
     {"web",cmd_web,"Enoa Web [http://server/cesta]"},
     {"net",cmd_net,"sitovy adapter, IPv4, brana a DNS"},
@@ -1089,6 +1435,9 @@ const Cmd CMDS[] = {
     {"cat",      cmd_cat,      "vypis textovy soubor"},
     {"mkdir",    cmd_mkdir,    "vytvor adresar"},
     {"rm",       cmd_rm,       "smaz soubor nebo prazdny adresar"},
+    {"trash",    cmd_trash,    "presun vlastni soubor do kose"},
+    {"restore",  cmd_restore,  "obnov soubor z kose podle jmena"},
+    {"purge",    cmd_purge,    "trvale smaz polozku kose podle jmena"},
     {"touch",    cmd_touch,    "vytvor prazdny soubor"},
     {"cp",       cmd_cp,       "zkopiruj soubor"},
     {"date",     cmd_date,     "datum a cas (RTC)"},
@@ -1101,7 +1450,9 @@ const Cmd CMDS[] = {
     {"license",  cmd_license,  "licence EnoaOS (activate, remove, editions)"},
     {"wallpaper",cmd_wallpaper,"tapeta plochy (od edice Osobni)"},
     {"bundles",  cmd_bundles,  "baliky aplikaci (bundles install JMENO)"},
-    {"studio",guides::studio,"vizualni tvorba webove stranky"},
+    {"apps",     cmd_apps,     "seznam nainstalovanych aplikaci"},
+    {"appinstall",cmd_appinstall,"instaluj vlastni ELF64 (JMENO SOUBOR; admin)"},
+    {"studio",cmd_studio,"Enoa Studio IDE (new c|lua|web|empty JMENO; open JMENO; web)"},
     {"install",  cmd_install,  "instalace z ISO na disk (live rezim)"},
     {"update",   cmd_update,   "aktualizace systemu (status, apply, rollback)"},
     {"disks",    cmd_disks,    "disky, oddily, souborovy system"},
@@ -1110,6 +1461,11 @@ const Cmd CMDS[] = {
     {"usb",      cmd_usb, "USB radice a pripojena zarizeni"},
     {"disktest", cmd_disktest, "overi cteni/zapis disku (data obnovi)"},
     {"bg",       [](const char* a) { run_program(a, true); },  "spust program na pozadi"},
+    {"run32",    [](const char* a) {
+        const auto* u=users::current();
+        if(!u||!u->admin){err("  run32: jen administrator\n");return;}
+        run_program(a,false,true);
+    }, "experimentalni nativni ELF32 (admin, omezeny ABI)"},
     {"ps",       cmd_ps,       "bezici thready a procesy"},
     {"kill",     cmd_kill,     "ukonci proces podle PID"},
     {"mem",      cmd_mem,      "vyuziti pameti a heapu"},
@@ -1158,7 +1514,7 @@ void first_boot_setup() {
     int e = users::add(name, pw, true);
     if (e) { report(e, "ucet", name); return; }
     users::set_hostname(host);
-    kset_color(color::GREEN); kprintf("\n  Ucet %s (administrator) vytvoren, domov /home/%s.\n", name, name); kreset_color();
+    kset_color(color::GREEN); kprintf("\n  Ucet %s (administrator) vytvoren, domov /Users/%s.\n", name, name); kreset_color();
 
     // license
     kprintf("\n  Licencni klic EnoaOS (Enter = edice Free, /cesta = soubor .lic):\n  > ");
@@ -1188,7 +1544,7 @@ void first_boot_setup() {
         char yn[8]; read_line(yn, sizeof(yn));
         if (yn[0] != 'n' && yn[0] != 'N') {
             int e = bundles::install("enoasoft");
-            if (e) report(e, "balik", "enoasoft"); else { kset_color(color::GREEN); kprintf("  balik EnoaSoft nainstalovan do /apps/enoasoft\n"); kreset_color(); }
+            if (e) report(e, "balik", "enoasoft"); else { kset_color(color::GREEN); kprintf("  balik EnoaSoft nainstalovan do /Program Files/enoasoft\n"); kreset_color(); }
         }
     }
     kprintf("\n");
@@ -1259,8 +1615,8 @@ bool login_prompt() {
     }
     { IrqGuard g; console::show_terminal(true); console::clear(); }
     users::login(u);
-    vfs::Inode h;
-    if (!vfs::lookup(u.home, h)) vfs::mkdir(u.home);
+    int profile_error = users::ensure_profile(u);
+    if (profile_error) kprintf("\n  Uživatelské složky: %s\n",vfs::strerror(profile_error));
     memcpy(cwd, u.home, strlen(u.home) + 1);
     kset_color(color::GREEN); kprintf("\nAhoj %s!", u.name); kreset_color();
     if (license::current().edition == license::FREE) {
@@ -1274,6 +1630,7 @@ bool login_prompt() {
     } else if (const char* v = update_channel::available()) {
         kset_color(color::CYAN); kprintf("\nK dispozici je EnoaOS %s - update online", v); kreset_color();
     }
+    if(welcome_enabled())intro_animation(true);
     return true;
 }
 
@@ -1311,6 +1668,7 @@ void run(const enoa::BootInfo* bi) {
     }
     prelogin_update();
     slots::confirm_if_trial();               // the system came up: an update that was started is kept
+    intro_animation(false);                  // no personal greeting before authentication
     if (!users::configured()) { { IrqGuard g; console::show_terminal(true); } first_boot_setup(); }
     for (;;) {
         if (!users::configured()) {                  // read-only disk: emergency session
@@ -1321,6 +1679,7 @@ void run(const enoa::BootInfo* bi) {
             while (!login_prompt()) {}
         }
         session();
+        audio::stop();
         users::logout();
         {
             IrqGuard g;
@@ -1335,6 +1694,8 @@ void run(const enoa::BootInfo* bi) {
 void session() {
     web_url[0]=0; back_count=0; browse_clipboard[0]=0;
     logout_requested = false;
+    studio_project[0]=0;jarvis_input[0]=jarvis_reply[0]=0;jarvis_confirm=false;jarvis_decoder.reset();
+    refresh_desktop();
     kprintf("\nEnoa Terminal - vlastni prikazovy radek EnoaOS\n");
     kprintf("\nNapis ");
     kset_color(color::CYAN); kprintf("help"); kreset_color();
@@ -1359,10 +1720,9 @@ void session() {
         bool found = false;
         for (auto& c : CMDS) if (!strcmp(line, c.name)) { c.fn(arg); found = true; break; }
         bool plain = strlen(line) < 40; for (const char* c = line; *c; c++) if (*c == '/') plain = false;
-        if (!found && plain) {        // programs in /bin run by name
-            char bin[64]; vfs::Inode node;
-            ksnprintf(bin, sizeof(bin), "/bin/%s", line);
-            if (vfs::lookup(bin, node) && !node.dir) {
+        if (!found && plain) {        // system tools and installed native applications
+            char bin[vfs::PATH_MAX];
+            if (process::resolve_program(line,cwd,bin,sizeof(bin))) {
                 char cmd[LINE_MAX];
                 ksnprintf(cmd, sizeof(cmd), "%s %s", line, arg);
                 run_program(cmd, false);
@@ -1370,7 +1730,7 @@ void session() {
             }
         }
         if (!found && !plain) {       // ./program, /path/program: run a file by path
-            char path[64]; vfs::Inode node;
+            char path[vfs::PATH_MAX]; vfs::Inode node;
             if (vfs::normalize(cwd, line, path, sizeof(path)) && vfs::lookup(path, node) && !node.dir) {
                 char cmd[LINE_MAX];
                 ksnprintf(cmd, sizeof(cmd), "%s %s", line, arg);
@@ -1380,6 +1740,7 @@ void session() {
         }
         if (!found) err("  neznamy prikaz: %s\n", line);
         if (logout_requested) return;
+        refresh_desktop();
     }
 }
 

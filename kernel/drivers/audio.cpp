@@ -1,0 +1,129 @@
+// SPDX-License-Identifier: LicenseRef-EnoaSoft-Source-Available
+// Copyright (c) 2026 EnoaSoft. All rights reserved.
+#include "audio.h"
+#include "pci.h"
+#include "../arch/x86_64/cpu.h"
+#include "../fs/vfs.h"
+#include "../mm/pmm.h"
+#include "../mm/heap.h"
+#include "../lib/string.h"
+#include "../lib/print.h"
+#include "../sched/sched.h"
+#include "../sched/timer.h"
+#include "../../common/wav_pcm.h"
+
+namespace {
+// Intel ICH AC'97 (8086:2415): native mixer and PCM-out bus master.
+// Polling is confined to a worker thread; all waits have a deadline.
+// Reference: Intel ICH AC'97 programmer's reference, PCM-out register set.
+uint16_t mixer=0,bm=0;
+bool ready=false,running=false,cancelled=false;
+const char* state="AC97 nenalezen";
+char request[vfs::PATH_MAX]{};
+constexpr unsigned PO=0x10, SR=PO+6, CR=PO+11;
+struct Descriptor {uint32_t address;uint16_t samples,flags;};
+static_assert(sizeof(Descriptor)==8);
+bool wait_status(unsigned mask,unsigned wanted,unsigned timeout){
+    auto start=timer::uptime_ms();
+    do{
+        if((cpu::inw(bm+SR)&mask)==wanted)return true;
+        sched::sleep_ms(10);
+    }while(timer::uptime_ms()-start<timeout);
+    return false;
+}
+bool reset_channel(){
+    cpu::outb(bm+CR,0);
+    if(!wait_status(1,1,100))return false;
+    cpu::outb(bm+CR,2);
+    auto start=timer::uptime_ms();
+    do{
+        if(!(cpu::inb(bm+CR)&2)){cpu::outw(bm+SR,0x1c);return true;}
+        sched::sleep_ms(10);
+    }while(timer::uptime_ms()-start<100);
+    return false;
+}
+void worker(void*){
+    vfs::Inode node;uint8_t* file=nullptr;uint64_t size=0;
+    wav::Pcm pcm;
+    if(cancelled){state="zastaveno";running=false;return;}
+    if(!vfs::lookup(request,node)||node.dir||node.size>wav::MAX_FILE||
+       !vfs::read_all(request,&file,&size)||!wav::parse(file,size,pcm)){
+        if(file)kfree(file);
+        state="neplatny WAV";running=false;return;
+    }
+    unsigned bytes=wav::frames(pcm)*4u,pages=(bytes+4095)/4096;
+    auto data=pmm::alloc_pages(pages),list=pmm::alloc_page();
+    if(!data||!list||data+uint64_t(pages)*4096>0x100000000ULL||list>=0x100000000ULL){
+        if(data)pmm::free_pages(data,pages);
+        if(list)pmm::free_page(list);
+        kfree(file);state="DMA pamet nedostupna";running=false;return;
+    }
+    auto* out=(uint8_t*)pmm::phys_to_virt(data);
+    auto* descriptors=(Descriptor*)pmm::phys_to_virt(list);
+    wav::stereo(pcm,out);kfree(file);
+    unsigned count=0;
+    for(unsigned off=0;off<bytes;){
+        unsigned n=bytes-off;if(n>65536)n=65536;
+        descriptors[count++]={uint32_t(data+off),uint16_t(n/2),0};off+=n;
+    }
+    // Eight seconds at 48k stereo needs at most 24 of the 32 descriptors.
+    if(!reset_channel()||cancelled){
+        pmm::free_pages(data,pages);pmm::free_page(list);
+        state="start zvuku odmitnut";running=false;return;
+    }
+    asm volatile("mfence" ::: "memory");
+    cpu::outl(bm+PO,uint32_t(list));cpu::outb(bm+PO+5,count-1);
+    cpu::outb(bm+CR,1);
+    auto start=timer::uptime_ms();
+    unsigned duration=bytes/192+1500;
+    bool complete=false;
+    do{
+        unsigned sr=cpu::inw(bm+SR);
+        if(sr&0x10)break;
+        if((sr&3)==3){complete=true;break;}
+        if(cancelled)break;
+        sched::sleep_ms(10);
+    }while(timer::uptime_ms()-start<duration);
+    bool stopped=reset_channel();
+    if(stopped){
+        pmm::free_pages(data,pages);pmm::free_page(list);
+    }else{
+        // Never free a DMA buffer unless the engine is confirmed stopped.
+        // Disable further playback; retain this bounded allocation until reboot.
+        ready=false;
+    }
+    state=stopped?(cancelled?"zastaveno":complete?"prehrano":"chyba prehravani"):"DMA zastaveni selhalo";
+    running=false;
+    kprintf("\n  Audio AC97: %s\n",state);
+}
+}
+namespace audio {
+void init(){
+    for(int i=0;i<pci::count();i++){
+        auto& d=pci::get(i);
+        if(d.vendor!=0x8086||d.device!=0x2415||d.class_code!=4||d.subclass!=1)continue;
+        uint32_t a=pci::read32(d,0x10),b=pci::read32(d,0x14);
+        if(!(a&1)||!(b&1)||(a&~3u)>0xff00||(b&~3u)>0xff00||!(a&~3u)||!(b&~3u))continue;
+        mixer=a&~3u;bm=b&~3u;
+        pci::write16(d,4,pci::read16(d,4)|5);
+        cpu::outl(bm+0x2c,2); // AC-link cold reset deasserted, IRQs disabled
+        auto start=timer::uptime_ms();
+        while(!(cpu::inl(bm+0x30)&0x100)&&timer::uptime_ms()-start<250)sched::sleep_ms(10);
+        if(!(cpu::inl(bm+0x30)&0x100)){state="AC97 codec nedostupny";return;}
+        cpu::outw(mixer+0x00,0);
+        cpu::outw(mixer+0x26,0);
+        cpu::outw(mixer+0x02,0x0808); // conservative master volume
+        cpu::outw(mixer+0x18,0x0808);
+        ready=reset_channel();state=ready?"pripraveno":"AC97 reset selhal";return;
+    }
+}
+bool available(){return ready;}
+bool busy(){return running;}
+const char* status(){return state;}
+bool play_async(const char* path){
+    if(!ready||running||!path||!*path||strlen(path)>=sizeof(request))return false;
+    memcpy(request,path,strlen(path)+1);cancelled=false;running=true;state="prehravam";
+    sched::spawn_kernel("audio",worker,nullptr);return true;
+}
+void stop(){if(running)cancelled=true;}
+}

@@ -317,7 +317,7 @@ Thread* create_user_thread(Process* p, const char* name, uint64_t entry, uint64_
     sp[3] = arg;                                 // r12 -> rdi in uthread_trampoline
     sp[6]  = (uint64_t)uthread_trampoline;
     sp[7]  = entry;                              // rip
-    sp[8]  = gdt::USER_CODE;                     // cs
+    sp[8]  = p->abi==ProcessAbi::Native32?gdt::USER_CODE32:gdt::USER_CODE;                     // cs
     sp[9]  = 0x202;                              // rflags (IF)
     sp[10] = user_stack;                         // rsp
     sp[11] = gdt::USER_DATA;                     // ss

@@ -58,6 +58,9 @@ static void dispatch(InterruptFrame* f) {
         if (handlers[v])          handlers[v](f);
         else if (f->from_user())  sched::kill_current_on_fault(f);   // does not return
         else                      panic_exception(f);
+    } else if(v==0x80){ // software syscall, never acknowledge as a hardware IRQ
+        if(handlers[v])handlers[v](f);
+        else if(f->from_user())sched::kill_current_on_fault(f);
     } else if (v == vector::SPURIOUS) {
         return;
     } else {
@@ -71,7 +74,7 @@ namespace idt {
 void init() {
     for (int i = 0; i < 256; i++) {
         uint8_t ist = (i == 8) ? gdt::IST_DOUBLE_FAULT : 0;
-        set_gate(i, isr_stub_table[i], ist, 0x8E);     // present, DPL0, interrupt gate
+        set_gate(i, isr_stub_table[i], ist, i==0x80?0xEE:0x8E);     // present, DPL0, interrupt gate
     }
     load();
 }

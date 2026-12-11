@@ -20,6 +20,9 @@ const Zone ZONES[] = {
     {"/bin",                    true,  SYSTEM},
     {"/lib",                    true,  SYSTEM},
     {"/apps",                   true,  SYSTEM},
+    {"/program files",          true,  SYSTEM},
+    {"/program files (x86)",    true,  SYSTEM},
+    {"/programdata",            true,  SYSTEM},
     {"/system",                 true,  SYSTEM},
     {"/system/update",          true,  UPDATE},
     {"/system/backup",          true,  UPDATE},
@@ -39,6 +42,7 @@ const Zone ZONES[] = {
     {"/etc/machine-id",         true,  LICENSE},
     {"/etc/studio.domains",     true,  DOMAINS},
     {"/home",                   false, ACCOUNTS},
+    {"/users",                  false, ACCOUNTS},
     {"/media",                  false, MOUNTS},
     {"/mnt",                    true,  MOUNTS},
 };

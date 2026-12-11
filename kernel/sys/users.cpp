@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-EnoaSoft-Source-Available
 // Copyright (c) 2026 EnoaSoft. All rights reserved.
 #include "users.h"
+#include "../../common/profile.h"
 #include "fs_policy.h"
 #include "../fs/vfs.h"
 #include "../lib/crypto.h"
@@ -113,6 +114,38 @@ bool valid_name(const char* n) {
     return true;
 }
 
+// Existing directories are never overwritten, and a file occupying a required
+// directory is reported as an error rather than silently accepted.
+static int ensure_directory(const char* path) {
+    vfs::Inode node;
+    if (vfs::lookup(path, node)) return node.dir ? vfs::OK : vfs::E_NOTDIR;
+    int e = vfs::mkdir(path);
+    if (e == vfs::E_EXIST && vfs::lookup(path,node) && node.dir) return vfs::OK;
+    return e;
+}
+
+int ensure_profile(const User& user) {
+    if (!valid_name(user.name)) return vfs::E_INVAL;
+    char expected[64];
+    const char* root = profile::ROOT;
+    ksnprintf(expected,sizeof(expected),"%s/%s",root,user.name);
+    if (strcmp(expected,user.home)) {
+        root=profile::LEGACY_ROOT;
+        ksnprintf(expected,sizeof(expected),"%s/%s",root,user.name);
+        if (strcmp(expected,user.home)) return vfs::E_INVAL;
+    }
+    fs_policy::Grant grant(fs_policy::ACCOUNTS);
+    int e=ensure_directory(root);
+    if (!e) e=ensure_directory(user.home);
+    for (const auto& folder: profile::FOLDERS) {
+        if (e) break;
+        char path[vfs::PATH_MAX];
+        ksnprintf(path,sizeof(path),"%s/%s",user.home,folder.name);
+        e=ensure_directory(path);
+    }
+    return e;
+}
+
 bool configured() { load(); return nrecs > 0; }
 
 int add(const char* name, const char* pw, bool admin) {
@@ -128,11 +161,14 @@ int add(const char* name, const char* pw, bool admin) {
     crypto::to_hex(salt, sizeof(salt), r.salt);
     hash_password(r.salt, pw, r.hash);
     r.admin = admin;
-    ksnprintf(r.home, sizeof(r.home), "/home/%s", name);
-    int e = save();
+    ksnprintf(r.home, sizeof(r.home), "%s/%s", profile::ROOT, name);
+    User user{};
+    copy(user.name,r.name,sizeof(user.name));
+    copy(user.home,r.home,sizeof(user.home));
+    user.admin=r.admin;
+    int e=ensure_profile(user);
+    if (!e) e=save();
     if (e) { nrecs--; return e; }
-    vfs::mkdir("/home");
-    vfs::mkdir(r.home);
     return vfs::OK;
 }
 

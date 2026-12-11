@@ -33,6 +33,7 @@ void init_cpu(Cpu* c) {
     c->gdt[5] = (limit & 0xFFFF) | ((base & 0xFFFFFF) << 16) | (0x89ULL << 40) |
                 (((limit >> 16) & 0xF) << 48) | (((base >> 24) & 0xFF) << 56);
     c->gdt[6] = base >> 32;
+    c->gdt[7] = 0x00CFFA000000FFFFULL; // ring 3, 32-bit code (L=0, D=1)
 
     Gdtr gdtr{sizeof(c->gdt) - 1, (uint64_t)c->gdt};
     gdt_load(&gdtr, KERNEL_CODE, KERNEL_DATA);           // also zeroes the GS selector and base

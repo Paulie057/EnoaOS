@@ -10,6 +10,7 @@
 #include "arch/x86_64/gdt.h"
 #include "arch/x86_64/idt.h"
 #include "drivers/ahci.h"
+#include "drivers/audio.h"
 #include "drivers/block.h"
 #include "drivers/console.h"
 #include "drivers/pci.h"
@@ -103,6 +104,14 @@ static void statusd(void*) {
     }
 }
 
+// Render animation frames from a regular kernel thread, never the timer IRQ.
+static void desktopd(void*) {
+    for (;;) {
+        { IrqGuard guard; console::animation_tick(); }
+        sched::sleep_ms(40);
+    }
+}
+
 extern "C" [[noreturn]] void kmain(enoa::BootInfo* bi) {
     serial::init();
     serial::write("\r\n[EnoaOS] kernel start\r\n");
@@ -154,6 +163,7 @@ extern "C" [[noreturn]] void kmain(enoa::BootInfo* bi) {
 
     pci::init();
     ok("PCI: %d zarizeni", pci::count());
+    audio::init();
     int usb = xhci::init();
     ok("USB: %d xHCI radic(u)%s", usb, usb ? ", klavesnice a mysi se pripojuji na pozadi" : "");
     int disks = ahci::init();
@@ -196,6 +206,9 @@ extern "C" [[noreturn]] void kmain(enoa::BootInfo* bi) {
            off ? " (smp=off v boot.cfg)" : online > 1 ? " (programy, planovac a pamet paralelne)" : "");
     }
 
+    if(vfs::root_fs() && bundles::ensure_layout()) {
+        kprintf("  [VAROVANI] aplikacni adresare nelze pripravit\n");
+    }
     license::init();
     appearance::apply_at_boot();
     {
@@ -208,5 +221,6 @@ extern "C" [[noreturn]] void kmain(enoa::BootInfo* bi) {
     network::init();
     if (!sys_info::live()) { activation::start_background(); update_channel::start_background(); }
     sched::spawn_kernel("statusd", statusd, nullptr);
+    sched::spawn_kernel("desktopd", desktopd, nullptr);
     shell::run(bi);
 }

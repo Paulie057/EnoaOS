@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-EnoaSoft-Source-Available
 // Copyright (c) 2026 EnoaSoft. All rights reserved.
 #include "guides.h"
+#include "studio.h"
 #include "installer.h"
 #include "users.h"
 #include "system.h"
@@ -91,6 +92,26 @@ void guides::studio(const char*) {
     vfs::close(file);
     if(!saved){vfs::unlink(path);d.note("Zápis selhal",path);return;}
     d.note("HTML a CSS uloženo",path);
+}
+
+bool guides::studio_project(char* path){
+    if(!console::desktop_enabled())return false;
+    Dialog d{"Enoa Studio IDE","Pokračovat"};
+    const char* actions[]={"Otevřít projekt","Nový projekt C","Nový projekt Lua","Nový web","Prázdný projekt"};
+    int choice=d.choose("Vývojářská pracovní plocha",actions,5);
+    if(choice<0)return false;
+    char id[25];
+    if(!d.field("Název projektu (v adresáři Projects)",id,sizeof(id)))return false;
+    const auto* user=users::current();
+    if(!studio::project_path(user,id,path)){d.note("Neplatný název projektu","a-z, 0-9, - nebo _");return false;}
+    if(choice==0){
+        vfs::Inode node;
+        if(!vfs::lookup(path,node)||!node.dir){d.note("Projekt neexistuje",path);return false;}
+        return true;
+    }
+    int e=studio::create(user,id,static_cast<studio::Kind>(choice-1),path);
+    if(e){d.note("Projekt nelze vytvořit",vfs::strerror(e));return false;}
+    return true;
 }
 
 void guides::install() {

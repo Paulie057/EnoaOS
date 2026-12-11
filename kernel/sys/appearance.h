@@ -19,5 +19,7 @@ void refresh_watermark();           // call after the license changes
 namespace bundles {
 struct Bundle { char name[32]; bool installed; bool allowed; const char* requires_edition; };
 int  list(Bundle* out, int max);
-int  install(const char* name);     // copies /system/bundles/NAME/* to /apps/NAME
+int ensure_layout();                // provision protected application roots
+int install(const char* name);      // install trusted native bundle in /Program Files/NAME
+int install_local(const char* name,const char* source); // local native ELF64, no overwrite
 }

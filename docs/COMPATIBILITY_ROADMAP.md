@@ -1,0 +1,37 @@
+# EnoaOS executable compatibility roadmap
+
+This is an engineering plan, not a claim of binary compatibility. Current user-mode applications are native x86-64 static ELF ET_EXEC binaries, with EnoaOS syscalls. The existing x86-64 UEFI boot and kernel remain unchanged.
+
+## Stage 1 — native ELF32
+
+The kernel's `kernel/proc/elf.cpp` currently recognizes ELFCLASS64 and EM_X86_64. `kernel/arch/x86_64/gdt.cpp` has a 64-bit user-code descriptor, and `kernel/proc/syscall.cpp` configures the 64-bit syscall entry. The current user stack address is above 4 GiB. Consequently, changing the ELF class test alone cannot execute an ELF32 program safely.
+
+1. **Implemented; new CI pending:** extract a bounded executable format/segment validator with independent ELF64 and ELF32 fixtures: class, endian, machine, executable type, header table range, segment bounds, entry point and integer overflow checks. The shared validator is used by the native loader and local installer. ELF32 images can be validated but cannot yet run; the loader explicitly refuses them before mapping. Native ELF64 regressions must pass before moving to compatibility mode.
+2. **Experimental execution path implemented, CI pending:** ABI metadata, per-CPU GDT 32-bit user-code descriptor, IRETQ entry/return and low-address user stack. The loader selects Native32 only for explicit administrator `run32` foreground launches. Normal run/spawn and the app installer still reject ELF32. This is a draft diagnostic path, not production compatibility.
+3. **Minimal native ABI implemented, CI pending:** INT 0x80 uses EAX=number, EBX/ECX/EDX=arguments, EAX=result. Only EXIT, console WRITE (fd 1/2), GETPID, YIELD, SLEEP_MS and BRK are allowed initially. Invalid calls return E_NOSYS, pointers are checked below 3 GiB and against user page permissions. Native64 syscall dispatch rejects Native32 processes; AMD/Hygon compatibility SYSCALL has a reject entry, SYSENTER is disabled. No Linux i386 ABI or TLS support.
+4. **Freestanding NASM fixture added:** `run32 hello32` checks low-address stack, heap query, syscalls and error returns; fault and unsupported syscall modes test isolation. CI runs these and a native ELF64 program on a disposable disk. Next: a native i386 CRT, C syscall wrappers, file operations and broader mixed-ABI/SMP tests. Add negative tests (wrong machine, truncated ELF, invalid pointers, bad segments) and mixed ELF32/ELF64 scheduler regressions.
+5. Route verified native i386 packages into `/Program Files (x86)` only when execution tests pass; keep native x86-64 packages under `/Program Files`.
+
+Native ELF32 support is not the same as supporting arbitrary Linux i386 applications. Linux binaries need a compatible syscall ABI and possibly a dynamic loader and libraries.
+
+## Stage 2 — Windows application compatibility
+
+Start with a small independently implemented compatibility subsystem, not a promise that all Windows programs work.
+
+1. PE32+ and PE32 validation: DOS/PE signatures, COFF machine, optional header, image bounds, sections, entry point, import/relocation tables, integer overflow and permission validation.
+2. Map PE sections at a supported image base, handle relocations and imports, and implement the chosen Windows calling convention, process environment and exception behavior.
+3. Provide a limited native Win32 API shim for console output, process exit, memory allocation, file operations and error reporting. Implement only documented semantics; do not redistribute proprietary Windows DLLs.
+4. First target an independently compiled trivial Windows console program that imports a minimal documented API subset. Add tests for malformed executables, unresolved imports, permissions and native regression.
+5. Expand runtime imports and threading; then window/message APIs, graphics, registry/configuration and networking as separate milestones. Complex installers, drivers, games, DirectX and DRM are separate long-term compatibility problems.
+
+Keep all loader paths unprivileged by default, avoid automatic execution on installation, and retain the existing EnoaOS executable ABI. Do not accept PE/ELF32 in the installer until corresponding runtime validation is working.
+
+## Release gate
+
+Before adding these loaders, verify Studio/Jarvis, native package installation and existing ELF64 CI. Each compatibility stage must pass standalone validation and QEMU execution tests on disposable disk images. No changes to the bootloader's kernel ELF64 contract.
+
+## Experimental i386 milestone validation
+
+The diagnostic is available in draft media via `run32 hello32` (administrator only). It should print `ELF32: Hello from native i386 ring 3!` and return 32. The normal `hello32` invocation must refuse; `run32 hello` must refuse the wrong architecture. `run32 hello32 fault` and `run32 hello32 syscall` exercise error isolation; the subsequent native64 application must still work. QEMU test: `scripts/elf32-test.sh`. Results are pending; no verified runtime success is claimed. Native32 does not yet support general C applications, shared libraries, ordinary spawn/install, or Windows binaries. Keep this PR draft until execution and native regressions pass.
+
+The preceding CI run exposed a TinyCC build/run regression after strict ELF validation and a test-keyboard quoting issue for paths with spaces. The pinned TinyCC configuration now uses its supported `CONFIG_TCC_SWITCHES` default `-static`, and user spawn failures report the loader's diagnostic. The QEMU keyboard mapping now emits quote keys. Both fixes require repeat integration testing. The audio scenario is allowed to run independently of a failed Studio test.

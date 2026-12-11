@@ -79,7 +79,7 @@ USER_CFLAGS   := -std=gnu11 -target x86_64-unknown-none-elf -ffreestanding -nost
 LIBC_OBJ      := $(BUILD)/user/libc/libc.o $(BUILD)/user/libc/stdio.o $(BUILD)/user/libc/math.o $(BUILD)/user/libc/posix.o \
                  $(BUILD)/user/libc/setjmp.o $(BUILD)/user/libc/check.o
 USER_LIB_OBJ  := $(BUILD)/user/lib/enoa.o $(BUILD)/user/lib/malloc.o $(BUILD)/user/lib/format.o $(BUILD)/user/lib/crt0.o
-USER_ELFS     := $(USER_ALL:%=$(BUILD)/user/%.elf)
+USER_ELFS     := $(USER_ALL:%=$(BUILD)/user/%.elf) $(BUILD)/user/hello32.elf
 
 # ---- license verification key (32-byte raw Ed25519 public key) ----
 LICENSE_PUBKEY ?= keys/dev/public.key
@@ -174,7 +174,13 @@ else
 endif
 
 ICON_INC := $(BUILD)/gen/desktop-icons.inc
-$(BUILD)/kernel/drivers/console.o test-desktop test-windows test-dock: $(ICON_INC)
+UI_FONT_INC := $(BUILD)/gen/ui-font.inc
+UI_FONT_TTF ?= /usr/share/fonts/truetype/dejavu/DejaVuSans.ttf
+$(BUILD)/kernel/drivers/console.o test-desktop test-windows test-dock: $(ICON_INC) $(UI_FONT_INC)
+
+$(UI_FONT_INC): tools/mkuifont.py tools/mkfont.py common/utf8.h
+	@mkdir -p $(dir $@)
+	python3 tools/mkuifont.py $(UI_FONT_TTF) $@
 
 $(ICON_INC): tools/mkicons.py
 	@mkdir -p $(dir $@)
@@ -308,9 +314,16 @@ $(KERNEL_ELF): $(KERNEL_OBJ) $(BEARSSL_LIB) kernel/linker.ld
 
 # ---- system tree: everything that ends up on a disk, in the live image and in updates
 STAGE := $(BUILD)/stage
-$(STAGE)/.done: $(BOOT_EFI) $(KERNEL_ELF) $(BOOT_KEY) tools/enoa-boot-sign.py SECURITY_VERSION $(USER_ELFS) $(shell find rootfs -type f) VERSION
+$(BUILD)/user/hello32.elf: user/compat32/hello.asm
+	@mkdir -p $(dir $@)
+	$(NASM) -f elf32 $< -o $(BUILD)/user/hello32.o
+	$(LD) -m elf_i386 -nostdlib -static -z max-page-size=4096 -o $@ $(BUILD)/user/hello32.o
+
+$(STAGE)/.done: tools/mk-welcome.py $(BOOT_EFI) $(KERNEL_ELF) $(BOOT_KEY) tools/enoa-boot-sign.py SECURITY_VERSION $(USER_ELFS) $(shell find rootfs -type f) VERSION
 	rm -rf $(STAGE) && mkdir -p $(STAGE)/EFI/BOOT $(STAGE)/EnoaOS $(STAGE)/bin $(STAGE)/etc
 	cp -r rootfs/. $(STAGE)/
+	python3 tools/mk-welcome.py $(STAGE)/system/audio/welcome.wav
+	mkdir -p "$(STAGE)/Program Files" "$(STAGE)/Program Files (x86)" "$(STAGE)/ProgramData"
 	cp $(LWIP)/COPYING $(STAGE)/system/lwip-license.txt
 	cp $(BEARSSL)/LICENSE.txt $(STAGE)/system/bearssl-license.txt
 	mkdir -p $(STAGE)/lib/tcc && cp -r $(BUILD)/tcc-sysroot/. $(STAGE)/lib/tcc/
@@ -321,6 +334,7 @@ $(STAGE)/.done: $(BOOT_EFI) $(KERNEL_ELF) $(BOOT_KEY) tools/enoa-boot-sign.py SE
 	$(STRIP) --strip-debug -o $(STAGE)/EnoaOS/kernel.elf $(KERNEL_ELF)   # debug info stays in $(KERNEL_ELF) for gdb
 	python3 tools/enoa-boot-sign.py sign --key $(BOOT_KEY) --kind kernel $(STAGE)/EnoaOS/kernel.elf
 	for p in $(USER_PROGS); do $(STRIP) --strip-debug -o $(STAGE)/bin/$$p $(BUILD)/user/$$p.elf; done
+	cp $(BUILD)/user/hello32.elf $(STAGE)/bin/hello32
 	cp $(BUILD)/user/enoa.elf $(STAGE)/system/bundles/enoasoft/enoa
 	printf 'NAME="EnoaOS"\nID=enoaos\nVERSION="%s"\nVERSION_CODENAME=Genesis\nPRETTY_NAME="EnoaOS %s"\nHOME_URL="https://github.com/Paulie057/EnoaOS"\n' $(VERSION) $(VERSION) > $(STAGE)/etc/os-release
 	touch $@
@@ -439,8 +453,38 @@ test-crypto: tests/crypto_test.cpp kernel/lib/ed25519.cpp kernel/lib/ed25519.h
 	clang++ -std=c++20 -O2 -Wall -Wextra -o $(BUILD)/tests/crypto_test tests/crypto_test.cpp kernel/lib/ed25519.cpp
 	$(BUILD)/tests/crypto_test $(BUILD)/tests/vectors.txt
 
+.PHONY: test-window-stack
+test-window-stack:
+	@mkdir -p $(BUILD)/tests
+	$(CXX) -std=c++20 -O2 -Wall -Wextra -Werror tests/window_stack_test.cpp -o $(BUILD)/tests/window_stack_test
+	$(BUILD)/tests/window_stack_test
+
+.PHONY: test-window-geometry
+test-window-geometry:
+	@mkdir -p $(BUILD)/tests
+	$(CXX) -std=c++20 -O2 -Wall -Wextra -Werror tests/window_geometry_test.cpp -o $(BUILD)/tests/window_geometry_test
+	$(BUILD)/tests/window_geometry_test
+
+.PHONY: test-jarvis
+test-jarvis:
+	@mkdir -p $(BUILD)/tests
+	$(CXX) -std=c++20 -O2 -Wall -Wextra -Werror tests/jarvis_test.cpp -o $(BUILD)/tests/jarvis_test
+	$(BUILD)/tests/jarvis_test
+
+.PHONY: test-elf-image
+test-elf-image:
+	@mkdir -p $(BUILD)/tests
+	$(CXX) -std=c++20 -O2 -Wall -Wextra -Werror tests/elf_image_test.cpp -o $(BUILD)/tests/elf_image_test
+	$(BUILD)/tests/elf_image_test
+
+.PHONY: test-wav
+test-wav:
+	@mkdir -p $(BUILD)/tests
+	$(CXX) -std=c++20 -O2 -Wall -Wextra -Werror tests/wav_pcm_test.cpp -o $(BUILD)/tests/wav_pcm_test
+	$(BUILD)/tests/wav_pcm_test
+
 # Host-side desktop rendering tests (no QEMU needed).
-test-desktop: $(FONT_INC)
+test-desktop: $(FONT_INC) test-window-stack test-window-geometry test-jarvis test-elf-image test-wav
 	@mkdir -p $(BUILD)/tests
 	$(CXX) -std=c++20 -O2 -Wall -Wextra -I$(BUILD)/gen tests/desktop_test.cpp kernel/drivers/console.cpp -o $(BUILD)/tests/desktop_test
 	$(BUILD)/tests/desktop_test

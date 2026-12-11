@@ -5,8 +5,8 @@
 #include "../mm/vmm.h"
 
 namespace elf {
-// Loads a static ELF64 executable into a user address space.
+// Loads a validated static native executable. ELF32 requires explicit experimental opt-in.
 // *image_end: first page after the highest segment (the heap starts there).
 bool load(vmm::AddressSpace* as, const uint8_t* data, uint64_t size, uint64_t* entry, const char** error,
-          uint64_t* image_end = nullptr);
+          uint64_t* image_end = nullptr,bool allow32=false);
 }

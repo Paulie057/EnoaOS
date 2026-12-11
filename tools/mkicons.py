@@ -8,7 +8,7 @@ from PIL import Image, ImageDraw
 S = 4
 palettes = [
     ("4d668f", "283654"), ("ecaa46", "965230"), ("9d8bd6", "5a4895"),
-    ("46aeb7", "216971"), ("559fe8", "404896"),
+    ("46aeb7", "216971"), ("559fe8", "404896"), ("4f9a94", "2c526b"), ("758d9f", "34475c"),
 ]
 
 def icon(index):
@@ -45,11 +45,26 @@ def icon(index):
     elif index == 3:
         for y,w in ((15,36),(29,27),(43,36)):
             poly((14,y,14+w,y,10+w,y+7,10,y+7), "#e8fffa" if y!=29 else "#9be9df")
-    else:
+    elif index == 4:
         d.ellipse(points((10,10,54,54)),fill="#223e72",outline="#d1f6ff",width=2*S)
         d.ellipse(points((22,11,42,53)),outline="#89d6ee",width=2*S)
         line((12,32,52,32),2,"#89d6ee"); line((16,21,48,21),1,"#89d6ee")
         poly((44,17,35,36,19,47,28,29),"#fff5ce"); poly((44,17,35,36,28,29),"#ffb25d")
+    elif index == 5:  # Studio: editor window with code brackets and a project sidebar.
+        rect((8,10,56,54),5,"#172a39")
+        rect((10,12,54,21),3,"#b2d8d5")
+        for x in (14,19,24): rect((x,15,x+2,17),1,"#517577")
+        rect((11,23,23,51),2,"#345465")
+        for y in (28,34,40): line((14,y,20,y),2,"#86c7c3")
+        line((35,30,29,36,35,42),3,"#a5f4dd")
+        line((44,30,50,36,44,42),3,"#a5f4dd")
+        line((41,28,38,44),2,"#eaf6ff")
+    else:  # Recycle bin
+        rect((15,18,49,53),5,"#273c50")
+        poly((18,20,46,20,43,50,21,50),"#c9dce6")
+        rect((13,14,51,21),3,"#edf7fa")
+        rect((25,9,39,15),3,"#edf7fa")
+        for x in (25,32,39): line((x,25,x,44),2,"#66879c")
     mask=Image.new("L",im.size)
     ImageDraw.Draw(mask).rounded_rectangle((0,0,im.width-1,im.height-1),15*S,fill=255)
     im.putalpha(mask)
