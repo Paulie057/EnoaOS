@@ -31,10 +31,19 @@ The account-management policy protects the `/Users` and `/home` parent directori
 4. **Developer workspace:** Enoa Studio, project folders, native C compiler, terminal, build output, version control and debugging tools; add project-aware workflows without abandoning the native shell.
 5. **System integration:** configuration, updates, network settings, user permissions, system monitoring and graphical installation.
 
+## Window Manager — first implementation
+
+The desktop now has a fixed-capacity, allocation-free window stack for Terminal, Files, Browser and Settings. Existing application state remains in the legacy desktop adapter; the stack maintains open/minimized state and back-to-front order. A full desktop repaint composes all visible windows, and only the focused terminal writes directly to the framebuffer. A first click on an exposed background window raises it without activating its controls. Title bars share minimize and close buttons; all four windows can be moved by dragging their title bars.
+
+The Files launcher restores the existing window and its navigation state instead of always returning to Home. The launcher overlays the current workspace and returns to the previous focus. Starting a new login clears retained window registrations. Closing or minimizing an app returns focus to the next visible window.
+
+This is a first compositor adapter, not yet an independent graphics server: one instance per built-in app, synchronous full-screen redraw, fixed window sizes, no maximize/resize, no generic user-space window API, and no new OS screenshot yet. Background terminal output is retained but only appears in a repaint or on focus.
+
 ## Validation
 
+- `make test-window-stack` for the standalone window lifetime model. The exact committed header and test passed locally under Clang with AddressSanitizer and UndefinedBehaviorSanitizer; blob hashes verified.
 - `make test-desktop test-windows test-dock` for framebuffer and input regressions.
 - `make test-install` for first-boot profile provisioning and installation/update integration.
 - Boot a newly built ISO in a disposable VM and verify login, quick access, profile folders, old-account compatibility and compact resolutions.
 
-These are validation targets, not a claim that the tests have been executed for this branch.
+The standalone stack test has been executed as described. The integrated framebuffer and VM tests have not been executed for this branch: the local environment cannot resolve github.com to clone the repository.
