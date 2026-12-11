@@ -1484,9 +1484,9 @@ void cmd_assistant(const char* request){
     bool panel=console::desktop_enabled()&&console::overlay()==console::Overlay::Assistant;
     if(!*request){
         assistant_confirm=false;assistant_decoder.reset();assistant_input[0]=0;
-        ksnprintf(assistant_reply,sizeof assistant_reply,"Vítej. Jsem Enoa Assistant, offline asistent EnoaOS. Zkus: verze, paměť, stav sítě, projekt, otevři Studio, koš nebo pomoc.");
+        ksnprintf(assistant_reply,sizeof assistant_reply,"Vítej. Jsem EnoaK, offline asistent EnoaOS. Zkus: verze, paměť, stav sítě, projekt, otevři Studio, koš nebo pomoc.");
         if(console::desktop_enabled()){assistant_repaint();return;}
-        kprintf("Enoa Assistant: %s\n",assistant_reply);return;
+        kprintf("EnoaK: %s\n",assistant_reply);return;
     }
     using assistant::Intent;
     auto intent=assistant::classify(request);
@@ -1519,7 +1519,7 @@ void cmd_assistant(const char* request){
     case Intent::Apps:ksnprintf(assistant_reply,sizeof assistant_reply,"Otevírám instalované programy.");action=console::DesktopPrograms;break;
     case Intent::CzechKeyboard:
         if(panel){assistant_confirm=true;ksnprintf(assistant_reply,sizeof assistant_reply,"Přepnout klávesnici na CZ? Napiš ano nebo ne.");}
-        else {ksnprintf(assistant_reply,sizeof assistant_reply,"Změnu potvrď v okně Enoa Assistant: spusť assistant a napiš česká klávesnice.");}
+        else {ksnprintf(assistant_reply,sizeof assistant_reply,"Změnu potvrď v okně EnoaK: spusť enoak a napiš česká klávesnice.");}
         break;
     case Intent::Yes:
         if(panel&&confirm){
@@ -1536,7 +1536,7 @@ void cmd_assistant(const char* request){
     // In a GUI session keep the response inside Assistant. On direct CLI calls
     // print it, so scripts and text-only sessions can inspect the result.
     if(panel)assistant_repaint();
-    else kprintf("Enoa Assistant: %s\n",assistant_reply);
+    else kprintf("EnoaK: %s\n",assistant_reply);
     if(action&&console::desktop_enabled()){
         if(action==1)cmd_files("");
         else if(action==2)settings_window();
@@ -1609,7 +1609,7 @@ void cmd_intro(const char* arg){
 const Cmd CMDS[] = {
     {"audio",    cmd_audio,    "stav zvuku, audio test|stop|hda"},
     {"intro",    cmd_intro,    "uvitaci animace (on|off|preview)"},
-    {"assistant",   cmd_assistant,   "offline asistent EnoaOS (assistant pomoc)"},
+    {"enoak",   cmd_assistant,   "offline asistent EnoaOS (enoak pomoc)"},
     {"help",     cmd_help,     "tento seznam"},
     {"web",cmd_web,"Enoa Web [http://server/cesta]"},
     {"net",cmd_net,"sitovy adapter, IPv4, brana a DNS"},

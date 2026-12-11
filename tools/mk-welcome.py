@@ -22,7 +22,7 @@ if tts:
     with tempfile.TemporaryDirectory() as tmp:
         p = Path(tmp) / "voice.wav"
         subprocess.run([tts, "-v", "en-gb", "-s", "145", "-p", "38", "-w", str(p),
-                        "Welcome to EnoaOS. Your workspace is ready."], check=True)
+                        "Welcome to EnoaOS. EnoaK is ready."], check=True)
         with wave.open(str(p), "rb") as f:
             if f.getnchannels() != 1 or f.getsampwidth() != 2:
                 raise ValueError("unexpected TTS format")
