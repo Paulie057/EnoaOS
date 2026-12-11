@@ -2,7 +2,8 @@
 # SPDX-License-Identifier: LicenseRef-EnoaSoft-Source-Available
 # Copyright (c) 2026 EnoaSoft. All rights reserved.
 # Run experimental native ELF32 alongside existing ELF64 on a disposable disk.
-set -euo pipefail
+set -Eeuo pipefail
+trap 'rc=$?; echo "ELF32 regression failed at line $LINENO: $BASH_COMMAND ($rc)"; if test -n "${log:-}" && test -f "$log"; then tail -c 16000 "$log"; fi; exit "$rc"' ERR
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 cp --reflink=auto "$1" "$tmp/disk.img"
