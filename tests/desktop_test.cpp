@@ -23,7 +23,7 @@ static void check_mode(uint32_t w, uint32_t h, uint32_t format) {
     console::write("Enoa Terminal\nhello\n");
     const auto visible = pixels;
     console::show_terminal(false);
-    const auto hidden = pixels;
+    auto hidden = pixels;
     console::show_terminal(true);
     assert(pixels == visible); // restore must retain every glyph and colour
     if (desktop) {
@@ -51,9 +51,11 @@ static void check_mode(uint32_t w, uint32_t h, uint32_t format) {
         console::select_item(1); assert(console::selected_item() == 1);
         console::show_settings("US QWERTY", "aurora", "EnoaSoft");
         assert(console::selected_item() == 1); // refresh keeps keyboard focus
-        console::show_terminal(true); assert(pixels == visible);
+        console::close_focused(); assert(console::terminal_visible());
+        assert(pixels == visible);
     }
     console::show_terminal(false);
+    hidden = pixels;
     if (desktop) {
         console::write("output while minimized\n");
         console::draw_cursor(true);
@@ -125,7 +127,7 @@ static void check_interaction(uint32_t w, uint32_t h) {
     unsigned sw=w>=800?640:w-32, sx=(w-sw)/2, sy=h>=320?44:36;
     console::pointer_event(-2000,-2000,0);
     console::pointer_event(sx+sw-22,sy+16,1);
-    assert(console::overlay()==console::Overlay::None && !console::terminal_visible());
+    assert(console::overlay()==console::Overlay::None && console::terminal_visible());
     console::pointer_event(0,0,0);
     console::pointer_event(-2000,-2000,0);
 
@@ -153,6 +155,54 @@ static void check_interaction(uint32_t w, uint32_t h) {
     }
 }
 
+static void check_window_composition() {
+    constexpr unsigned w=1280,h=800,pitch=w+8;
+    constexpr uint32_t guard=0xDEADBEEF;
+    std::vector<uint32_t> p(pitch*h+32,guard);
+    enoa::Framebuffer fb{};
+    fb.virt=(uint64_t)(p.data()+16);fb.width=w;fb.height=h;fb.pitch=pitch*4;fb.bpp=32;fb.format=enoa::FB_BGRX;
+    console::init(fb);console::set_watermark(nullptr,nullptr);console::set_desktop(true);
+    console::write("retained terminal");
+    console::FileRow row{};
+    console::show_files("/Users/test",&row,1,0,"","test");
+    console::show_settings("CZ","default","Free");
+    console::select_item(1);
+    assert(console::overlay()==console::Overlay::Settings);
+    auto before=p;
+    console::write(" background output");
+    console::draw_cursor(true);
+    assert(p==before); // background output never damages the focused app
+    console::pointer_enable();
+    auto click=[](int x,int y){
+        console::pointer_event(-2000,-2000,0);
+        int key=console::pointer_event(x,y,1);
+        console::pointer_event(0,0,0);
+        return key;
+    };
+    assert(click(100,100)==0);
+    assert(console::overlay()==console::Overlay::Files);
+    assert(click(66,100)==0);
+    assert(console::terminal_visible());
+    console::minimize_focused();
+    assert(console::overlay()==console::Overlay::Files);
+    assert(console::activate_window(console::Overlay::Settings));
+    assert(console::selected_item()==1);
+    console::toggle_start();console::toggle_start();
+    assert(console::overlay()==console::Overlay::Settings && console::selected_item()==1);
+    console::close_focused();
+    assert(console::overlay()==console::Overlay::Files);
+    assert(!console::activate_window(console::Overlay::Settings));
+    console::show_terminal(false);
+    assert(!console::terminal_visible());
+    assert(console::activate_window(console::Overlay::Files));
+    console::show_login("new-user",0,false,"");
+    assert(!console::activate_window(console::Overlay::Files));
+    console::show_terminal(true);
+    assert(!console::activate_window(console::Overlay::Files)); // no cross-session restore
+    for(unsigned y=0;y<h;y++)for(unsigned x=w;x<pitch;x++)assert(p[16+y*pitch+x]==guard);
+    for(unsigned i=0;i<16;i++){assert(p[i]==guard);assert(p[16+pitch*h+i]==guard);}
+}
+
 int main() {
     for (auto format : {enoa::FB_BGRX, enoa::FB_RGBX}) {
         check_mode(1280, 800, format);
@@ -163,5 +213,6 @@ int main() {
     }
     check_interaction(400,300);
     check_interaction(1280,800);
+    check_window_composition();
     std::puts("PASS: desktop restore, hidden output, scroll clipping, framebuffer bounds, RGB/BGR, pointer and Unicode previews");
 }
