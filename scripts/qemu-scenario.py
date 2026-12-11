@@ -25,6 +25,7 @@ ap.add_argument("--usb-bare", action="store_true", help="xHCI controller only, d
 ap.add_argument("--secure-boot", action="store_true", help="SMM machine for OVMF_CODE_4M.secboot.fd (pass enrolled vars)")
 ap.add_argument("--vars-persist", help="use this UEFI variable store directly (kept between runs)")
 ap.add_argument("--smp", default=os.environ.get("ENOA_SMP", "1"), help="number of CPUs (default: $ENOA_SMP or 1)")
+ap.add_argument("--cpu-model", help="optional explicit QEMU CPU model (default: QEMU default)")
 ap.add_argument("--mem", default="512"); ap.add_argument("--boot-wait", type=float, default=8)
 ap.add_argument("--end-wait", type=float, default=2); ap.add_argument("script", nargs="*")
 ap.add_argument("--ovmf-code", default="/usr/share/OVMF/OVMF_CODE_4M.fd")
@@ -42,6 +43,7 @@ cmd = ["qemu-system-x86_64", "-machine", "q35" + (",i8042=off" if a.no_ps2 else 
        "-drive", "if=pflash,format=raw,readonly=on,file=" + a.ovmf_code,
        "-drive", "if=pflash,format=raw,file=" + vars_fd, "-serial", "file:" + a.out + ".serial.txt",
        "-monitor", "unix:%s,server,nowait" % sock]
+if a.cpu_model: cmd += ["-cpu", a.cpu_model]
 if a.secure_boot: cmd += ["-global", "driver=cfi.pflash01,property=secure,value=on"]
 if a.e1000: cmd += ["-nic", "user,model=e1000"]
 if a.nic == "none": cmd += ["-nic", "none"]
