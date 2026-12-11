@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-EnoaSoft-Source-Available
 // Copyright (c) 2026 EnoaSoft. All rights reserved.
 #include "block.h"
+#include "../../common/boot_volume.h"
 #include "../lib/print.h"
 #include "../lib/string.h"
 #include "../mm/heap.h"
@@ -12,7 +13,7 @@ BlockDevice* devs[MAX];
 int n;
 
 bool part_read(BlockDevice* d, uint64_t lba, uint32_t cnt, void* buf) {
-    if (lba + cnt > d->sectors) return false;
+    if (lba > d->sectors || cnt > d->sectors-lba) return false;
     return block::read(d->parent, d->offset + lba, cnt, buf);
 }
 bool part_write(BlockDevice* d, uint64_t lba, uint32_t cnt, const void* buf) {
@@ -20,8 +21,8 @@ bool part_write(BlockDevice* d, uint64_t lba, uint32_t cnt, const void* buf) {
     return block::write(d->parent, d->offset + lba, cnt, buf);
 }
 
-void add_partition(BlockDevice* disk, int idx, uint64_t start, uint64_t count, const char* type) {
-    if (n >= MAX || !count) return;
+void add_partition(BlockDevice* disk, int idx, uint64_t start, uint64_t count, const char* type,const uint8_t* guid=nullptr) {
+    if (n >= MAX || !count || start>=disk->sectors || count>disk->sectors-start) return;
     auto* p = new BlockDevice{};
     ksnprintf(p->name, sizeof(p->name), "%sp%d", disk->name, idx);
     memcpy(p->model, disk->model, sizeof(p->model));
@@ -31,6 +32,8 @@ void add_partition(BlockDevice* disk, int idx, uint64_t start, uint64_t count, c
     p->write = part_write;
     p->parent = disk;
     p->offset = start;
+    p->logical_block=disk->logical_block;
+    if(guid)memcpy(p->partition_guid,guid,16);
     devs[n++] = p;
 }
 
@@ -57,13 +60,19 @@ bool is_fat(const uint8_t* s) {
 
 void scan(BlockDevice* disk) {
     auto* sec = (uint8_t*)kmalloc(block::SECTOR * 2);
+    if (!sec)return;
     if (!block::read(disk, 0, 2, sec)) { kfree(sec); return; }
 
     auto* gpt = (GptHeader*)(sec + 512);
     if (!memcmp(gpt->sig, "EFI PART", 8)) {
         uint32_t esize = gpt->entry_size, count = gpt->entry_count > 128 ? 128 : gpt->entry_count;
+        // Current GPT parser supports 512-byte logical sectors only.
+        if(!count||esize<128||esize>4096||(esize%128)||gpt->header_size<92||gpt->header_size>512||
+           gpt->current_lba!=1||gpt->first_usable>gpt->last_usable||gpt->last_usable>=disk->sectors){kfree(sec);return;}
         uint32_t secs = (count * esize + 511) / 512;
+        if(gpt->entries_lba<2||gpt->entries_lba>=disk->sectors||secs>disk->sectors-gpt->entries_lba){kfree(sec);return;}
         auto* ents = (uint8_t*)kmalloc(secs * 512);
+        if (!ents){kfree(sec);return;}
         if (block::read(disk, gpt->entries_lba, secs, ents)) {
             int idx = 1;
             for (uint32_t i = 0; i < count; i++) {
@@ -72,7 +81,9 @@ void scan(BlockDevice* disk) {
                 if (!memcmp(e->type, zero, 16)) continue;
                 const char* t = !memcmp(e->type, ESP_GUID, 16) ? "EFI System" :
                                 !memcmp(e->type, BDP_GUID, 16) ? "Basic data" : "GPT";
-                add_partition(disk, idx++, e->first, e->last - e->first + 1, t);
+                if(!boot_volume::partition_bounds(disk->sectors,e->first,e->last)||
+                   e->first<gpt->first_usable||e->last>gpt->last_usable||!boot_volume::nonzero(e->guid,16))continue;
+                add_partition(disk, idx++, e->first, e->last - e->first + 1, t,e->guid);
             }
         }
         kfree(ents);
