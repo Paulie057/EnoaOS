@@ -1700,7 +1700,7 @@ const Cmd CMDS[] = {
         if(!u||!u->admin){err("  run32: jen administrator\n");return;}
         run_program(a,false,true);
     }, "experimentalni nativni ELF32 (admin, omezeny ABI)"},
-    {"taskmgr",  [](const char*) {IrqGuard g;console::show_tasks();}, "Spravce uloh"},
+    {"taskmgr",  [](const char*) {kprintf("  Task Manager: opening\n");IrqGuard g;console::show_tasks();}, "Spravce uloh"},
     {"ps",       cmd_ps,       "bezici thready a procesy"},
     {"kill",     cmd_kill,     "ukonci proces podle PID"},
     {"mem",      cmd_mem,      "vyuziti pameti a heapu"},
