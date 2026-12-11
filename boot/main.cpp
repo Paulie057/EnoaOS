@@ -13,6 +13,7 @@
 #include "../kernel/lib/ed25519.h"
 #include "../common/bootstate.h"
 #include "../common/bootinfo.h"
+#include "../common/boot_volume.h"
 
 using namespace enoa;
 
@@ -409,6 +410,31 @@ static const CHAR16* kernel_path(uint8_t slot) {
 }
 
 // Optional RAM disk (live / installer boot): read straight into kernel-owned pages.
+static void capture_boot_partition(BootInfo* bi){
+    memset(bi->_pad,0,sizeof bi->_pad);
+    memset(bi->boot_partition_guid,0,sizeof bi->boot_partition_guid);
+    EFI_LOADED_IMAGE_PROTOCOL* li=nullptr;
+    EFI_DEVICE_PATH* dev=nullptr;
+    if(EFI_ERROR(BS->HandleProtocol(IMAGE,&LOADED_IMAGE_GUID,(void**)&li))||!li)return;
+    if(EFI_ERROR(BS->HandleProtocol(li->DeviceHandle,&DEVICE_PATH_GUID,(void**)&dev))||!dev)return;
+    // Firmware owns this protocol. Bound the number and length of nodes.
+    unsigned size=0;
+    for(unsigned nodes=0;nodes<128;nodes++){
+        if(size>4096-4)return;
+        auto* d=(const EFI_DEVICE_PATH*)((const uint8_t*)dev+size);
+        unsigned len=dp_len(d);
+        if(len<4||len>4096-size)return;
+        size+=len;
+        if(dp_end(d)){
+            if(boot_volume::gpt_guid((const uint8_t*)dev,size,bi->boot_partition_guid)){
+                memcpy(bi->_pad,boot_volume::TAG,sizeof bi->_pad);
+                print(L"      GPT boot partition identity captured\r\n");
+            }
+            return;
+        }
+    }
+}
+
 static bool load_initrd(BootInfo* bi) {
     EFI_FILE_PROTOCOL* root = open_root();
     EFI_FILE_PROTOCOL* file;
@@ -614,6 +640,7 @@ extern "C" EFI_STATUS EFIAPI efi_main(EFI_HANDLE image, EFI_SYSTEM_TABLE* st) {
     print(L"      "); print_dec((vmax - vmin) / 1024); print(L" KiB @ "); print_hex(vmin); print(L"\r\n");
 
     phase(4, L"RAM disk a zaznam ve firmwaru");
+    capture_boot_partition(bi);
     if (load_initrd(bi)) {
         step(L"RAM disk nacten (live / instalace)");
         print(L"      "); print_dec(bi->initrd_size / 1024); print(L" KiB\r\n");

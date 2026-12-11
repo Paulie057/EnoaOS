@@ -117,6 +117,14 @@ void init(){
         ready=reset_channel();state=ready?"pripraveno":"AC97 reset selhal";return;
     }
 }
+unsigned hda_count(){
+    unsigned n=0;
+    for(int i=0;i<pci::count();i++){
+        const auto& d=pci::get(i);
+        if(d.class_code==4&&d.subclass==3)++n;
+    }
+    return n;
+}
 bool available(){return ready;}
 bool busy(){return running;}
 const char* status(){return state;}

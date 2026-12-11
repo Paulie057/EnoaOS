@@ -5,6 +5,7 @@ namespace audio {
 // Experimental Intel ICH AC'97 PCM output. Unsupported devices remain silent.
 void init();
 bool available();
+unsigned hda_count(); // detected PCI HD Audio controllers; no playback support
 bool busy();
 const char* status();
 bool play_async(const char* path);

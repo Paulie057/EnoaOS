@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-EnoaSoft-Source-Available
 // Copyright (c) 2026 EnoaSoft. All rights reserved.
 #include "block.h"
+#include "../../common/boot_volume.h"
 #include "../lib/print.h"
 #include "../lib/string.h"
 #include "../mm/heap.h"
@@ -12,16 +13,16 @@ BlockDevice* devs[MAX];
 int n;
 
 bool part_read(BlockDevice* d, uint64_t lba, uint32_t cnt, void* buf) {
-    if (lba + cnt > d->sectors) return false;
+    if (lba > d->sectors || cnt > d->sectors-lba) return false;
     return block::read(d->parent, d->offset + lba, cnt, buf);
 }
 bool part_write(BlockDevice* d, uint64_t lba, uint32_t cnt, const void* buf) {
-    if (lba + cnt > d->sectors) return false;
+    if (lba > d->sectors || cnt > d->sectors-lba) return false;
     return block::write(d->parent, d->offset + lba, cnt, buf);
 }
 
-void add_partition(BlockDevice* disk, int idx, uint64_t start, uint64_t count, const char* type) {
-    if (n >= MAX || !count) return;
+void add_partition(BlockDevice* disk, int idx, uint64_t start, uint64_t count, const char* type,const uint8_t* guid=nullptr) {
+    if (n >= MAX || !count || start>=disk->sectors || count>disk->sectors-start) return;
     auto* p = new BlockDevice{};
     ksnprintf(p->name, sizeof(p->name), "%sp%d", disk->name, idx);
     memcpy(p->model, disk->model, sizeof(p->model));
@@ -31,6 +32,8 @@ void add_partition(BlockDevice* disk, int idx, uint64_t start, uint64_t count, c
     p->write = part_write;
     p->parent = disk;
     p->offset = start;
+    p->logical_block=disk->logical_block;
+    if(guid)memcpy(p->partition_guid,guid,16);
     devs[n++] = p;
 }
 
@@ -57,22 +60,33 @@ bool is_fat(const uint8_t* s) {
 
 void scan(BlockDevice* disk) {
     auto* sec = (uint8_t*)kmalloc(block::SECTOR * 2);
+    if (!sec)return;
     if (!block::read(disk, 0, 2, sec)) { kfree(sec); return; }
 
     auto* gpt = (GptHeader*)(sec + 512);
     if (!memcmp(gpt->sig, "EFI PART", 8)) {
-        uint32_t esize = gpt->entry_size, count = gpt->entry_count > 128 ? 128 : gpt->entry_count;
+        if(disk->logical_block>512){kfree(sec);return;}
+        uint32_t esize = gpt->entry_size, count = gpt->entry_count;
+        // Current GPT parser supports 512-byte logical sectors only.
+        if(!count||count>1024||esize<128||esize>4096||(esize&(esize-1))||gpt->header_size<92||gpt->header_size>512||
+           gpt->current_lba!=1||gpt->first_usable>gpt->last_usable||gpt->last_usable>=disk->sectors||
+           gpt->backup_lba<=gpt->last_usable||gpt->backup_lba>=disk->sectors||
+           boot_volume::crc32(sec+512,gpt->header_size,true)!=gpt->crc){kfree(sec);return;}
         uint32_t secs = (count * esize + 511) / 512;
+        if(gpt->entries_lba<2||gpt->entries_lba>=gpt->first_usable||secs>gpt->first_usable-gpt->entries_lba){kfree(sec);return;}
         auto* ents = (uint8_t*)kmalloc(secs * 512);
-        if (block::read(disk, gpt->entries_lba, secs, ents)) {
-            int idx = 1;
+        if (!ents){kfree(sec);return;}
+        if (block::read(disk, gpt->entries_lba, secs, ents)&&
+            boot_volume::crc32(ents,uint64_t(count)*esize)==gpt->entries_crc) {
             for (uint32_t i = 0; i < count; i++) {
                 auto* e = (GptEntry*)(ents + i * esize);
                 static const uint8_t zero[16] = {};
                 if (!memcmp(e->type, zero, 16)) continue;
                 const char* t = !memcmp(e->type, ESP_GUID, 16) ? "EFI System" :
                                 !memcmp(e->type, BDP_GUID, 16) ? "Basic data" : "GPT";
-                add_partition(disk, idx++, e->first, e->last - e->first + 1, t);
+                if(!boot_volume::partition_bounds(disk->sectors,e->first,e->last)||
+                   e->first<gpt->first_usable||e->last>gpt->last_usable||!boot_volume::nonzero(e->guid,16))continue;
+                add_partition(disk, int(i)+1, e->first, e->last - e->first + 1, t,e->guid);
             }
         }
         kfree(ents);
@@ -123,12 +137,12 @@ BlockDevice* find(const char* name) {
 }
 
 bool read(BlockDevice* d, uint64_t lba, uint32_t cnt, void* buf) {
-    if (!d || !d->read || lba + cnt > d->sectors) return false;
+    if (!d || !d->read || lba > d->sectors || cnt > d->sectors-lba) return false;
     return d->read(d, lba, cnt, buf);
 }
 
 bool write(BlockDevice* d, uint64_t lba, uint32_t cnt, const void* buf) {
-    if (!d || !d->write || lba + cnt > d->sectors) return false;
+    if (!d || !d->write || lba > d->sectors || cnt > d->sectors-lba) return false;
     return d->write(d, lba, cnt, buf);
 }
 

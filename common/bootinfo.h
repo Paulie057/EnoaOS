@@ -58,7 +58,8 @@ struct BootInfo {
     uint64_t    initrd_size;
     uint8_t     slot;          // system started: bootstate::LEGACY, SLOT_A or SLOT_B
     uint8_t     trial;         // 1 = first starts of an update; the kernel confirms a good start
-    uint8_t     _pad[6];
+    uint8_t     _pad[6];        // EIDv1 tag when the following GPT GUID is present
+    uint8_t     boot_partition_guid[16];
 };
 
 } // namespace enoa

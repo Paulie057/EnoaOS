@@ -14,6 +14,7 @@ struct BlockDevice {
     BlockDevice* parent;         // set for partitions
     uint64_t     offset;         // partition start LBA in parent
     char         part_type[24];
+    uint8_t      partition_guid[16]; // nonzero for GPT partition views
     uint32_t     logical_block;  // device sector size in bytes (0 = 512)
 };
 

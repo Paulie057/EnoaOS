@@ -3,6 +3,7 @@
 // EnoaOS kernel entry point.
 #include "sys/slots.h"
 #include "../common/bootinfo.h"
+#include "../common/boot_volume.h"
 #include "arch/x86_64/acpi.h"
 #include "arch/x86_64/apic.h"
 #include "arch/x86_64/cpu.h"
@@ -185,14 +186,23 @@ extern "C" [[noreturn]] void kmain(enoa::BootInfo* bi) {
     }
     // Never fall back to an arbitrary FAT32 volume on a physical PC.
     // Probe only; do not create files or initialize slots on candidate volumes.
-    // A bootloader-to-kernel partition identity is a future improvement.
+    // Prefer firmware-provided GPT identity; old bootloaders fall back to a unique kernel marker.
     if(!vfs::root_fs()&&!bi->initrd_size){
         BlockDevice* candidate=nullptr;
+        bool identified=boot_volume::equal(bi->_pad,boot_volume::TAG,sizeof bi->_pad)&&
+                        boot_volume::nonzero(bi->boot_partition_guid,16);
+        if(identified)ok("VFS: GPT boot partition identity available");
+        unsigned identity_matches=0;
         const char* kernel=bi->slot==enoa::bootstate::SLOT_A?"/EnoaOS/slots/a/kernel.elf":
                            bi->slot==enoa::bootstate::SLOT_B?"/EnoaOS/slots/b/kernel.elf":"/EnoaOS/kernel.elf";
         for(int i=0;i<block::count();i++){
             auto* d=block::get(i);
-            if(!d||!fat32::probe(d))continue;
+            if(!d)continue;
+            if(identified){
+                if(!boot_volume::equal(d->partition_guid,bi->boot_partition_guid,16))continue;
+                if(++identity_matches>1)panic("VFS: multiple EnoaOS root candidates; duplicate GPT identity");
+            }
+            if(!fat32::probe(d))continue;
             auto* fs=fat32::mount(d);
             if(!fs)continue;
             if(!vfs::mount_root(fs,d->name)){delete fs;continue;}
