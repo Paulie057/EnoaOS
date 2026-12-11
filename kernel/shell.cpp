@@ -77,6 +77,27 @@ void settings_window(const char* wallpaper_note = nullptr, bool saved = true) {
                            license::edition_name(license::current().edition));
 }
 
+console::FileRow desktop_rows[console::DESKTOP_ITEMS_MAX];
+unsigned desktop_row_count;
+bool desktop_path(char* path) {
+    const auto* u=users::current();
+    return u && strcmp(u->home,"/") && vfs::normalize(u->home,"Desktop",path,vfs::PATH_MAX);
+}
+void refresh_desktop(){
+    char path[vfs::PATH_MAX];
+    desktop_row_count=0;
+    if(desktop_path(path)){
+        vfs::list(path,[](const vfs::DirEntry& e,void*){
+            if(!strcmp(e.name,".")||!strcmp(e.name,".."))return true;
+            if(desktop_row_count==console::DESKTOP_ITEMS_MAX)return false;
+            auto& row=desktop_rows[desktop_row_count++];
+            memcpy(row.name,e.name,sizeof(row.name));row.name[127]=0;row.dir=e.dir;
+            return true;
+        },nullptr);
+    }
+    // VFS traversal is complete before acquiring the framebuffer IRQ guard.
+    IrqGuard g;console::set_desktop_items(desktop_rows,desktop_row_count);
+}
 console::FileRow browse_rows[128]; unsigned browse_count,browse_selected;
 char browse_path[256]="/",browse_preview[2048],browse_message[96]="Enter otevrit | Backspace nahoru | Ctrl+R obnovit";
 bool browse_editing=false;char browse_entry[64],browse_clipboard[256];
@@ -88,7 +109,7 @@ bool browse_collect(const vfs::DirEntry& e,void*){
 void browse_paint(){IrqGuard g;console::show_files(browse_path,browse_rows,browse_count,browse_selected,browse_preview,browse_message,browse_editing?browse_entry:nullptr);}
 void browse_refresh(){browse_editing=false;ksnprintf(browse_message,sizeof(browse_message),"Ctrl+O slozka | Ctrl+C kopie | Ctrl+V vlozit");browse_count=0;browse_selected=0;browse_preview[0]=0;
  if(!vfs::list(browse_path,browse_collect,nullptr)&&browse_count<128)memcpy(browse_message,"Slozku nelze precist",21);
- browse_paint();}
+ refresh_desktop();browse_paint();}
 void cmd_files(const char*){const auto* u=users::current();const char* path=u?u->home:"/";memcpy(browse_path,path,strlen(path)+1);browse_refresh();}
 bool browse_key(uint8_t c){
  if(browse_editing){unsigned n=strlen(browse_entry);
@@ -134,6 +155,28 @@ bool browse_key(uint8_t c){
  bool binary=false;for(int64_t i=0;i<n;i++)if((uint8_t)browse_preview[i]<32&&browse_preview[i]!='\n'&&browse_preview[i]!='\r'&&browse_preview[i]!='\t')binary=true;
  if(binary){browse_preview[0]=0;memcpy(browse_message,"Binarni soubor: bez textoveho nahledu",38);}else browse_preview[n]=0;browse_paint();return true;}
  return true;
+}
+
+void desktop_action(int action){
+    if(action==console::DesktopRefresh){refresh_desktop();return;}
+    console::FileRow picked{};
+    if(action==console::DesktopOpen){
+        IrqGuard g;if(!console::take_desktop_item(picked))return;
+    }
+    char path[vfs::PATH_MAX];vfs::Inode node;
+    if(!desktop_path(path)||!vfs::lookup(path,node)||!node.dir){refresh_desktop();return;}
+    memcpy(browse_path,path,strlen(path)+1);
+    browse_refresh();
+    if(action==console::DesktopNewFolder){browse_key(15);return;}
+    if(action==console::DesktopOpen){
+        // Resolve against the freshly enumerated directory, not the stale icon.
+        for(unsigned i=0;i<browse_count;i++)
+            if(!strcmp(browse_rows[i].name,picked.name)&&browse_rows[i].dir==picked.dir){
+                browse_selected=i;browse_key('\n');return;
+            }
+        ksnprintf(browse_message,sizeof(browse_message),"Položka již není dostupná.");
+        browse_paint();
+    }
 }
 
 web::Page page;
@@ -208,7 +251,8 @@ void browser_key(uint8_t c) {
 }
 
 // 0 = ordinary shell input, 1 = handled by desktop, 2 = logout requested.
-int desktop_input(uint8_t c) {
+int desktop_input(int c) {
+    if(c>=256){desktop_action(c);return 1;}
     if(c==5){guides::studio("");return 1;}
     if(c==11 && sys_info::live()){guides::install();return 1;}
     if(c==2){cmd_web("");return 1;}
@@ -263,10 +307,12 @@ int read_line(char* buf, int max, bool secret = false, bool desktop_controls = f
     utf8::Decoder input_decoder;
     for (;;) {
         console::draw_cursor(true);
-        uint8_t c = (uint8_t)keyboard::getchar();
+        int event = desktop_controls?keyboard::get_event():(uint8_t)keyboard::getchar();
         console::draw_cursor(false);
+        if(event>=256 && (!desktop_controls || !console::desktop_enabled()))continue;
+        uint8_t c=(uint8_t)event;
         if (desktop_controls && console::desktop_enabled()) {
-            int action = desktop_input(c);
+            int action = desktop_input(event);
             if (action == 2) { buf[0] = 0; return -1; }
             if (action == 1) continue;
             IrqGuard g;
@@ -1345,6 +1391,7 @@ void run(const enoa::BootInfo* bi) {
 void session() {
     web_url[0]=0; back_count=0; browse_clipboard[0]=0;
     logout_requested = false;
+    refresh_desktop();
     kprintf("\nEnoa Terminal - vlastni prikazovy radek EnoaOS\n");
     kprintf("\nNapis ");
     kset_color(color::CYAN); kprintf("help"); kreset_color();
@@ -1390,6 +1437,7 @@ void session() {
         }
         if (!found) err("  neznamy prikaz: %s\n", line);
         if (logout_requested) return;
+        refresh_desktop();
     }
 }
 
