@@ -60,7 +60,7 @@ static bool search_packages(const char* root,const char* program,char* path,unsi
     }
     delete dirs;return found;
 }
-bool resolve_program(const char* program,const char* cwd,char* path,unsigned capacity){
+bool resolve_program(const char* program,const char* cwd,char* path,unsigned capacity,bool allow32){
     if(!program||!*program||!path||!capacity)return false;
     if(!cwd)cwd=current()?current()->cwd:"/";
     vfs::Inode node;
@@ -68,7 +68,8 @@ bool resolve_program(const char* program,const char* cwd,char* path,unsigned cap
     if(!strcmp(program,".")||!strcmp(program,"..")||strchr_(program,'\\')||strlen(program)+6>capacity)return false;
     ksnprintf(path,capacity,"/bin/%s",program);
     if(vfs::lookup(path,node)&&!node.dir)return true;
-    return search_packages(app_layout::NATIVE,program,path,capacity)||
+    return (allow32&&search_packages(app_layout::X86,program,path,capacity))||
+           search_packages(app_layout::NATIVE,program,path,capacity)||
            search_packages(app_layout::LEGACY,program,path,capacity);
 }
 
@@ -76,7 +77,7 @@ Process* spawn(const char* program, const char* args, const char* cwd, bool deta
     if (!cwd) cwd = current() ? current()->cwd : "/";
     char path[vfs::PATH_MAX]{};
     uint8_t* image; uint64_t image_size;
-    if(!resolve_program(program,cwd,path,sizeof(path))||!vfs::read_all(path,&image,&image_size)){
+    if(!resolve_program(program,cwd,path,sizeof(path),allow32)||!vfs::read_all(path,&image,&image_size)){
         if(error)*error="program nenalezen";return nullptr;
     }
     elf_image::Image format;
