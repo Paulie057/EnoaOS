@@ -732,12 +732,14 @@ unsigned files_place_count() {
     if(!files_sidebar_width()) return 0;
     unsigned room=(files_height()-32-PLACE_TOP)/PLACE_H;
     unsigned total=2+profile::QUICK_COUNT;
-    total+=2;
+    total+=4;
     return room<total?room:total;
 }
 int files_place_key(unsigned i) {
     if(i==2+profile::QUICK_COUNT)return console::DesktopTrash;
     if(i==3+profile::QUICK_COUNT)return console::DesktopTemp;
+    if(i==4+profile::QUICK_COUNT)return console::DesktopPrograms;
+    if(i==5+profile::QUICK_COUNT)return console::DesktopProgramData;
     return i==0?23:i==1?24:int(profile::FOLDERS[i-2].key);
 }
 void paint_files(){
@@ -763,7 +765,7 @@ void paint_files(){
     scaled_text(x+20,y+116,"RYCHLÝ PŘÍSTUP",0x8FA6C4,1);
     for(unsigned i=0;i<files_place_count();i++){
         unsigned yy=y+PLACE_TOP+i*PLACE_H;
-        const char* label=i==0?"Domov":i==1?"Počítač":i==2+profile::QUICK_COUNT?"Koš":i==3+profile::QUICK_COUNT?"Dočasné":profile::FOLDERS[i-2].label;
+        const char* label=i==0?"Domov":i==1?"Počítač":i==2+profile::QUICK_COUNT?"Koš":i==3+profile::QUICK_COUNT?"Dočasné":i==4+profile::QUICK_COUNT?"Programy":i==5+profile::QUICK_COUNT?"ProgramData":profile::FOLDERS[i-2].label;
         round_rect(x+18,yy+5,13,13,3,i==3||i==4?0xD6A75F:0x72A8CC);
         if(i==1)console::fill_rect(x+21,yy+8,7,5,0x18263A);
         scaled_text(x+39,yy+5,label,0xDDE9F8,1);
