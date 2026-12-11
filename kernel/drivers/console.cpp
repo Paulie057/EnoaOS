@@ -653,11 +653,11 @@ void paint_tray(){
     text(x+10,y+9,clock_label,0xF0FAFF,bg);
     text(x+10,y+29,date_label,0xBBD8EC,bg);
     // Keep hardware discovery distinct from driver readiness.
-    if(fb_w>=1120){
+    if(fb_w>=1220){
         const unsigned nx=fb_w-292;
         round_rect(nx,y+5,148,50,9,bg);
         text(nx+8,y+9,net_label,0xE2F3FF,bg);
-        text(nx+8,y+29,wireless_detected?"Wi-Fi: bez ovl.":audio_ready?"Zvuk: dostupný":"Zvuk: bez ovl.",0xBBD8EC,bg);
+        text(nx+8,y+29,wireless_detected?"PCI síť: bez ovl.":audio_ready?"Zvuk: dostupný":"Zvuk: bez ovl.",0xBBD8EC,bg);
     }
 }
 void paint_dock() {
