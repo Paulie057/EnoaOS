@@ -15,6 +15,7 @@
 #include "arch/x86_64/cpu.h"
 #include "drivers/block.h"
 #include "drivers/console.h"
+#include "drivers/audio.h"
 #include "drivers/pci.h"
 #include "fs/vfs.h"
 #include "drivers/rtc.h"
@@ -1371,6 +1372,12 @@ void jarvis_key(int c){
 // The introductory screen does not read or discard keyboard input.
 void intro_animation(bool welcome){
     if(!console::desktop_enabled())return;
+    if(welcome&&audio::available()){
+        const auto* u=users::current();char path[vfs::PATH_MAX];vfs::Inode node;
+        if(u&&strcmp(u->home,"/")&&vfs::normalize(u->home,"AppData/intro.wav",path,sizeof(path))&&vfs::lookup(path,node)&&!node.dir)
+            audio::play_async(path);
+        else audio::play_async("/system/audio/welcome.wav");
+    }
     for(unsigned frame=0;frame<console::STARTUP_FRAMES;frame++){
         {IrqGuard g;console::show_startup(welcome,frame);}
         sched::sleep_ms(welcome?80:40);
@@ -1389,6 +1396,11 @@ bool welcome_enabled(){
     auto n=vfs::read(f,value,3);vfs::close(f);
     return n!=3||strcmp(value,"off");
 }
+void cmd_audio(const char* arg){
+    if(!strcmp(arg,"stop")){audio::stop();return;}
+    if(!strcmp(arg,"test")){if(!audio::play_async("/system/audio/welcome.wav"))kprintf("  audio: nedostupne nebo zaneprazdnene\n");return;}
+    kprintf("  Audio AC97: %s (%s)\n",audio::status(),audio::available()?"dostupne":"nedostupne");
+}
 void cmd_intro(const char* arg){
     if(!strcmp(arg,"preview")){intro_animation(true);return;}
     if(!*arg){kprintf("  intro: %s (intro on|off|preview)\n",welcome_enabled()?"on":"off");return;}
@@ -1396,11 +1408,13 @@ void cmd_intro(const char* arg){
     if((strcmp(arg,"on")&&strcmp(arg,"off"))||!intro_preference(path)){
         kprintf("  pouziti: intro on|off|preview\n");return;
     }
+    if(!strcmp(arg,"off"))audio::stop();
     int e=vfs::write_all(path,arg,strlen(arg));
     if(e)kprintf("  intro: %s\n",vfs::strerror(e));
     else kprintf("  intro: %s\n",arg);
 }
 const Cmd CMDS[] = {
+    {"audio",    cmd_audio,    "stav zvuku, audio test|stop"},
     {"intro",    cmd_intro,    "uvitaci animace (on|off|preview)"},
     {"jarvis",   cmd_jarvis,   "offline asistent EnoaOS (jarvis pomoc)"},
     {"help",     cmd_help,     "tento seznam"},
@@ -1660,6 +1674,7 @@ void run(const enoa::BootInfo* bi) {
             while (!login_prompt()) {}
         }
         session();
+        audio::stop();
         users::logout();
         {
             IrqGuard g;
