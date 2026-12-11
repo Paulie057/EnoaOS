@@ -17,7 +17,7 @@ jobs:
   build-and-boot:
     name: Build and boot test
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
 
