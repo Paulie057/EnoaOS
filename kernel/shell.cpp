@@ -106,7 +106,11 @@ bool browse_collect(const vfs::DirEntry& e,void*){
  if(browse_count==128)return false;auto& row=browse_rows[browse_count++];
  memcpy(row.name,e.name,sizeof(row.name));row.name[127]=0;row.dir=e.dir;return true;
 }
-void browse_paint(){IrqGuard g;console::show_files(browse_path,browse_rows,browse_count,browse_selected,browse_preview,browse_message,browse_editing?browse_entry:nullptr);}
+void browse_paint(){
+ const auto* u=users::current();
+ bool profile_home=u&&strcmp(u->home,"/")&&!strcmp(browse_path,u->home);
+ IrqGuard g;console::show_files(browse_path,browse_rows,browse_count,browse_selected,browse_preview,browse_message,browse_editing?browse_entry:nullptr,profile_home);
+}
 void browse_refresh(){browse_editing=false;ksnprintf(browse_message,sizeof(browse_message),"Ctrl+O slozka | Ctrl+C kopie | Ctrl+V vlozit");browse_count=0;browse_selected=0;browse_preview[0]=0;
  if(!vfs::list(browse_path,browse_collect,nullptr)&&browse_count<128)memcpy(browse_message,"Slozku nelze precist",21);
  refresh_desktop();browse_paint();}
