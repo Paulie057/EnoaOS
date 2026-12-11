@@ -314,9 +314,10 @@ $(KERNEL_ELF): $(KERNEL_OBJ) $(BEARSSL_LIB) kernel/linker.ld
 
 # ---- system tree: everything that ends up on a disk, in the live image and in updates
 STAGE := $(BUILD)/stage
-$(STAGE)/.done: $(BOOT_EFI) $(KERNEL_ELF) $(BOOT_KEY) tools/enoa-boot-sign.py SECURITY_VERSION $(USER_ELFS) $(shell find rootfs -type f) VERSION
+$(STAGE)/.done: tools/mk-welcome.py $(BOOT_EFI) $(KERNEL_ELF) $(BOOT_KEY) tools/enoa-boot-sign.py SECURITY_VERSION $(USER_ELFS) $(shell find rootfs -type f) VERSION
 	rm -rf $(STAGE) && mkdir -p $(STAGE)/EFI/BOOT $(STAGE)/EnoaOS $(STAGE)/bin $(STAGE)/etc
 	cp -r rootfs/. $(STAGE)/
+	python3 tools/mk-welcome.py $(STAGE)/system/audio/welcome.wav
 	mkdir -p "$(STAGE)/Program Files" "$(STAGE)/Program Files (x86)" "$(STAGE)/ProgramData"
 	cp $(LWIP)/COPYING $(STAGE)/system/lwip-license.txt
 	cp $(BEARSSL)/LICENSE.txt $(STAGE)/system/bearssl-license.txt
