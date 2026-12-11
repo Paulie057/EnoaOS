@@ -711,6 +711,9 @@ void paint_assistant(){
     for(unsigned i=0;i<3;i++){auto r=assistant_card(b,i);round_rect(r.x,r.y,r.w,r.h,6,0x28485D);text(r.x+8,r.y+6,labels[i],0xD4F5F0,0x28485D);}
 }
 console::SecurityResult security_result=console::SecurityResult::NotScanned;
+char security_path[256]{};
+Surface security_scan_button(Surface b){return {b.x+b.w-112,b.y+b.h-40,96,28};}
+
 void paint_security(){
     const auto b=window_box(Window::Security);
     constexpr unsigned bg=0x142434,header=0x203D4E,card=0x1D3043,muted=0xA6B9CB;
@@ -724,9 +727,10 @@ void paint_security(){
     case console::SecurityResult::TestMatch: verdict="Nalezena testovací signatura";tint=0xFFC878;break;
     case console::SecurityResult::NoKnownMatch: verdict="Bez známé shody (ne záruka)";break;
     case console::SecurityResult::Error: verdict="Kontrola nebyla dokončena";tint=0xFFC878;break;
+    case console::SecurityResult::Scanning: verdict="Probíhá ruční kontrola...";tint=0x8DE8D6;break;
     default:break;
     }
-    const bool roomy=b.h>=284&&b.w>=500;
+    const bool roomy=b.h>=320&&b.w>=500;
     if(roomy){
         scaled_text(b.x+20,b.y+48,"Přehled ochrany",0xE2F3F4,2);
         round_rect(b.x+16,b.y+92,b.w-32,54,8,card);
@@ -739,17 +743,25 @@ void paint_security(){
         text(b.x+28,b.y+185,"1 testovací SHA-512",0xDCEAF5,card);
         text(b.x+36+cw,b.y+163,"Karanténa",muted,card);
         text(b.x+36+cw,b.y+185,"Není dostupná",0xFFC878,card);
-        text(b.x+20,b.y+222,"Poslední ruční kontrola v relaci:",muted,bg);
+        text(b.x+20,b.y+222,"Ruční kontrola souboru:",muted,bg);
         text(b.x+20,b.y+244,verdict,tint,bg);
     }else{
         text(b.x+16,b.y+44,"Ruční kontrola | vývojová verze",muted,bg);
         text(b.x+16,b.y+64,"Ochrana v reálném čase: neaktivní",0xFFC878,bg);
         text(b.x+16,b.y+84,"Signatury: 1 testovací SHA-512",0xDCEAF5,bg);
         text(b.x+16,b.y+104,"Karanténa: není dostupná",0xFFC878,bg);
-        text(b.x+16,b.y+124,"Poslední kontrola:",muted,bg);
-        text(b.x+16,b.y+144,verdict,tint,bg);
+        text(b.x+16,b.y+124,verdict,tint,bg);
     }
-    if(b.h>=196)text(b.x+16,b.y+b.h-23,"Terminál: secscan SOUBOR | Esc",muted,bg);
+    auto button=security_scan_button(b);
+    int input_w=b.w-140;
+    round_rect(b.x+16,button.y,input_w,28,5,0x0F1D2B);
+    const char* p=security_path[0]?security_path:"Cesta k souboru";
+    unsigned len=strlen(p),cap=unsigned(input_w-16)/8;
+    if(len>cap){p+=len-cap;while((uint8_t(*p)&0xc0)==0x80)++p;}
+    assistant_text(b.x+24,button.y+6,input_w-16,1,p,0xE2F3F4,0x0F1D2B);
+    unsigned fill=security_result==console::SecurityResult::Scanning?0x263646:0x28485D;
+    round_rect(button.x,button.y,button.w,button.h,5,fill);
+    text(button.x+12,button.y+6,"Prověřit",0xD4F5F0,fill);
 }
 void paint_start() {
  auto b=launcher_box();unsigned x=b.x,y=b.y,w=b.w;bool large=b.h>200;
@@ -1311,9 +1323,12 @@ void toggle_start() {
     repaint();
 }
 
-void show_security(SecurityResult result){
+void show_security(SecurityResult result,const char* path){
     if(!desktop)return;
     security_result=result;
+    unsigned n=0;
+    for(;path&&path[n]&&n+1<sizeof security_path;n++)security_path[n]=path[n];
+    security_path[n]=0;
     open_window(Window::Security);repaint();
 }
 void show_assistant(const char* question,const char* answer){
@@ -1797,6 +1812,10 @@ int pointer_event(int dx,int dy,uint8_t b){
     else if(mx>=b.x+24+fw&&mx<b.x+24+2*fw){selection=2;key='\n';}
     else if(mx>=b.x+32+2*fw&&mx<b.x+32+3*fw){selection=3;key='\n';}}}
  else {sync_focus();repaint();}}
+ else if(active_overlay==Overlay::Security){
+    if(security_scan_button(window_box(Window::Security)).contains(mx,my)&&security_result!=SecurityResult::Scanning)
+        key=SecurityScan;
+ }
  else if(active_overlay==Overlay::Assistant){
     auto box=window_box(Window::Assistant);
     const int events[]={AssistantVersion,AssistantMemory,AssistantProject};
