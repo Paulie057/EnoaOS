@@ -9,6 +9,7 @@
 #include "../common/app_layout.h"
 #include "../common/elf_image.h"
 #include "../common/pe_image.h"
+#include "../common/pe_layout.h"
 #include "../common/jarvis_intent.h"
 #include "version.h"
 #include "net/network.h"
@@ -1049,6 +1050,45 @@ void cmd_wallpaper(const char* arg) {
     else if (e) report(e, "wallpaper", arg);
 }
 
+void cmd_pecheck(const char* arg){
+    bool move=!strncmp(arg,"move ",5);
+    if(move)arg+=5;
+    char path[vfs::PATH_MAX];vfs::Inode node;
+    if(!*arg||!resolve(arg,path)||!vfs::lookup(path,node)||node.dir||node.size>16*1024*1024){
+        err("  pecheck: soubor nenalezen nebo vetsi nez 16 MiB\n");return;
+    }
+    uint8_t* bytes;uint64_t size;
+    if(!vfs::read_all(path,&bytes,&size)){err("  pecheck: nelze cist\n");return;}
+    uint64_t before=pmm::used_bytes();
+    auto* as=vmm::create_user_space();
+    if(!as){kfree(bytes);err("  pecheck: nedostatek pameti\n");return;}
+    pe_layout::Result result;const char* reason=nullptr;
+    // Never activate this address space or schedule a thread. All pages are
+    // NX during diagnostics, even if a future runtime would mark code RX.
+    bool ok=pe_layout::build(bytes,size,move,[&](uint64_t va,uint32_t flags,const uint8_t* src,unsigned n){
+        if(vmm::translate(as,va))return false;
+        uint64_t page=pmm::alloc_page();
+        if(!page)return false;
+        if(n)memcpy(pmm::phys_to_virt(page),src,n);
+        if(!vmm::map(as,va,page,vmm::USER|vmm::NX|((flags&pe_layout::W)?vmm::WRITE:0))){
+            pmm::free_page(page);return false;
+        }
+        return true;
+    },[&](uint64_t va,unsigned word,uint64_t value){
+        uint64_t phys=vmm::translate(as,va);
+        if(!phys)return false;
+        auto* p=(uint8_t*)pmm::phys_to_virt(phys);
+        for(unsigned i=0;i<word;i++)p[i]=uint8_t(value>>(8*i));
+        return true;
+    },result,&reason);
+    vmm::destroy_user_space(as);
+    uint64_t after=pmm::used_bytes();
+    kfree(bytes);
+    if(ok)kprintf("  EWCL map OK: base=0x%lx entry=0x%lx pages=%u relocations=%u (not executed)\n",
+        result.base,result.entry,result.pages,result.patches);
+    else kprintf("  pecheck: %s\n",reason?reason:"chyba mapovani");
+    kprintf("  EWCL diagnostic PMM before=%lu after=%lu\n",before,after);
+}
 void cmd_exeinfo(const char* arg){
     char path[vfs::PATH_MAX];vfs::Inode node;
     if(!*arg||!resolve(arg,path)){kprintf("  pouziti: exeinfo SOUBOR\n");return;}
@@ -1510,6 +1550,7 @@ const Cmd CMDS[] = {
     {"wallpaper",cmd_wallpaper,"tapeta plochy (od edice Osobni)"},
     {"bundles",  cmd_bundles,  "baliky aplikaci (bundles install JMENO)"},
     {"apps",     cmd_apps,     "seznam nainstalovanych aplikaci"},
+    {"pecheck",  cmd_pecheck,  "EWCL izolovane mapovani (move SOUBOR; bez spusteni)"},
     {"exeinfo",  cmd_exeinfo,  "inspekce ELF a Windows PE bez spusteni"},
     {"appinstall",cmd_appinstall,"instaluj vlastni ELF64/ELF32 (JMENO SOUBOR; admin)"},
     {"studio",cmd_studio,"Enoa Studio IDE (new c|lua|web|empty JMENO; open JMENO; web)"},

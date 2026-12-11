@@ -45,6 +45,18 @@ jobs:
           if-no-files-found: warn
           retention-days: 30
 
+      - name: Isolated EWCL PE mapping and relocation
+        if: ${{ !cancelled() && hashFiles('build/enoaos.img') != '' }}
+        run: bash scripts/pe-map-test.sh build/enoaos.img /usr/share/OVMF/OVMF_CODE_4M.fd /usr/share/OVMF/OVMF_VARS_4M.fd build/ewcl-pe
+      - name: Upload EWCL mapping diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: enoaos-ewcl-pe
+          path: build/ewcl-pe.serial.txt
+          if-no-files-found: warn
+          retention-days: 30
+
       - name: Steam installer compatibility probe and idle resource baseline
         if: ${{ !cancelled() && hashFiles('build/enoaos.img') != '' }}
         continue-on-error: true
