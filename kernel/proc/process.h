@@ -8,8 +8,11 @@
 
 namespace net { struct Socket; }
 
+enum class ProcessAbi : uint8_t { Native64, Native32 };
+
 struct Process {
     bool              used;
+    ProcessAbi        abi=ProcessAbi::Native64;
     int               pid;
     char              name[24];
     vmm::AddressSpace* as;
@@ -33,6 +36,8 @@ namespace process {
 
 constexpr int MAX = 64;
 constexpr uint64_t USER_STACK_TOP  = 0x00007FFFFFFFF000ULL;
+constexpr uint64_t USER_STACK_TOP32 = 0xBFFFF000ULL;
+constexpr uint64_t stack_top(ProcessAbi abi){return abi==ProcessAbi::Native32?USER_STACK_TOP32:USER_STACK_TOP;}
 constexpr uint64_t USER_STACK_SIZE = 1024 * 1024;     // interpreters recurse deeply
 constexpr uint64_t HEAP_MAX        = 1ULL << 30;       // per process
 
