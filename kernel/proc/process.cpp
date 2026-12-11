@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-EnoaSoft-Source-Available
 // Copyright (c) 2026 EnoaSoft. All rights reserved.
 #include "process.h"
+#include "../../common/app_layout.h"
 #include "../net/socket.h"
 #include "elf.h"
 #include "../lib/print.h"
@@ -31,29 +32,51 @@ bool map_user_stack(vmm::AddressSpace* as) {
 
 namespace process {
 
+// Collect directory names before lookup: VFS list callbacks must not reenter VFS.
+static bool search_packages(const char* root,const char* program,char* path,unsigned cap){
+    struct Dirs {char name[64][32];unsigned count;};
+    auto* dirs=new Dirs{};
+    if(!dirs)return false;
+    vfs::list(root,[](const vfs::DirEntry& e,void* context){
+        auto* d=static_cast<Dirs*>(context);
+        unsigned len=strlen(e.name);
+        if(!e.dir||!len||len>=32||!strcmp(e.name,".")||!strcmp(e.name,".."))return true;
+        if(d->count>=64)return false;
+        memcpy(d->name[d->count++],e.name,len+1);return true;
+    },dirs);
+    // Stable ordering, independent of FAT directory insertion order.
+    for(unsigned i=1;i<dirs->count;i++)for(unsigned j=i;j>0&&strcmp(dirs->name[j-1],dirs->name[j])>0;j--){
+        char tmp[32];memcpy(tmp,dirs->name[j-1],32);
+        memcpy(dirs->name[j-1],dirs->name[j],32);memcpy(dirs->name[j],tmp,32);
+    }
+    bool found=false;vfs::Inode node;
+    for(unsigned i=0;i<dirs->count&&!found;i++){
+        unsigned len=strlen(root)+strlen(dirs->name[i])+strlen(program)+3;
+        if(len>cap)continue;
+        ksnprintf(path,cap,"%s/%s/%s",root,dirs->name[i],program);
+        found=vfs::lookup(path,node)&&!node.dir;
+    }
+    delete dirs;return found;
+}
+bool resolve_program(const char* program,const char* cwd,char* path,unsigned capacity){
+    if(!program||!*program||!path||!capacity)return false;
+    if(!cwd)cwd=current()?current()->cwd:"/";
+    vfs::Inode node;
+    if(strchr_(program,'/'))return vfs::normalize(cwd,program,path,capacity)&&vfs::lookup(path,node)&&!node.dir;
+    if(!strcmp(program,".")||!strcmp(program,"..")||strchr_(program,'\\')||strlen(program)+6>capacity)return false;
+    ksnprintf(path,capacity,"/bin/%s",program);
+    if(vfs::lookup(path,node)&&!node.dir)return true;
+    return search_packages(app_layout::NATIVE,program,path,capacity)||
+           search_packages(app_layout::LEGACY,program,path,capacity);
+}
+
 Process* spawn(const char* program, const char* args, const char* cwd, bool detached, const char** error) {
     if (!cwd) cwd = current() ? current()->cwd : "/";
-    char path[64];
-    if (strchr_(program, '/')) { if (!vfs::normalize(cwd, program, path, sizeof(path))) { *error = "neplatna cesta"; return nullptr; } }
-    else ksnprintf(path, sizeof(path), "/bin/%s", program);
+    char path[vfs::PATH_MAX]{};
     uint8_t* image; uint64_t image_size;
-    bool found = vfs::read_all(path, &image, &image_size);
-    if (!found && !strchr_(program, '/')) {
-        // installed bundles: /apps/<bundle>/<program>
-        struct Dirs { char name[16][32]; int n; } dirs{};
-        vfs::list("/apps", [](const vfs::DirEntry& e, void* p) {
-            auto* d = (Dirs*)p;
-            if (!e.dir || d->n >= 16) return true;
-            size_t k = strlen(e.name); if (k > 31) k = 31;
-            memcpy(d->name[d->n], e.name, k); d->name[d->n][k] = 0; d->n++;
-            return true;
-        }, &dirs);
-        for (int i = 0; i < dirs.n && !found; i++) {
-            ksnprintf(path, sizeof(path), "/apps/%s/%s", dirs.name[i], program);
-            found = vfs::read_all(path, &image, &image_size);
-        }
+    if(!resolve_program(program,cwd,path,sizeof(path))||!vfs::read_all(path,&image,&image_size)){
+        if(error)*error="program nenalezen";return nullptr;
     }
-    if (!found) { if (error) *error = "program nenalezen"; return nullptr; }
     const char* name = path;
     for (const char* c = path; *c; c++) if (*c == '/') name = c + 1;
 
