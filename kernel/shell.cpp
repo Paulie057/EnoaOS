@@ -4,6 +4,7 @@
 #include "sys/fs_policy.h"
 #include "shell.h"
 #include "../common/utf8.h"
+#include "../common/profile.h"
 #include "version.h"
 #include "net/network.h"
 #include "arch/x86_64/acpi.h"
@@ -99,6 +100,15 @@ bool browse_key(uint8_t c){
  }
  if(c==23){cmd_files("");return true;}
  if(c==24){memcpy(browse_path,"/",2);browse_refresh();return true;}
+ for(const auto& folder: profile::FOLDERS) {
+    if(!folder.key || c!=folder.key) continue;
+    const auto* u=users::current();
+    char path[vfs::PATH_MAX]; vfs::Inode node;
+    if(!u || !strcmp(u->home,"/") || !vfs::normalize(u->home,folder.name,path,sizeof(path)) || !vfs::lookup(path,node) || !node.dir) {
+        ksnprintf(browse_message,sizeof(browse_message),"Složka není dostupná: %s",folder.label);browse_paint();return true;
+    }
+    memcpy(browse_path,path,strlen(path)+1);browse_refresh();return true;
+ }
  if(c==15){browse_editing=true;browse_entry[0]=0;browse_paint();return true;}
  if(c==3){if(browse_selected<browse_count&&!browse_rows[browse_selected].dir&&vfs::normalize(browse_path,browse_rows[browse_selected].name,browse_clipboard,sizeof(browse_clipboard)))ksnprintf(browse_message,sizeof(browse_message),"Soubor pripraven ke kopirovani.");else browse_clipboard[0]=0;browse_paint();return true;}
  if(c==22){
@@ -665,7 +675,7 @@ void cmd_useradd(const char* arg) {
     char pw[64];
     if (!new_password(pw, sizeof(pw))) return;
     int e = users::add(arg, pw, false);
-    if (e) report(e, "useradd", arg); else kprintf("  uzivatel %s vytvoren, domov /home/%s\n", arg, arg);
+    if (e) report(e, "useradd", arg); else kprintf("  uzivatel %s vytvoren, domov /Users/%s\n", arg, arg);
 }
 
 void cmd_users(const char*) {
@@ -1158,7 +1168,7 @@ void first_boot_setup() {
     int e = users::add(name, pw, true);
     if (e) { report(e, "ucet", name); return; }
     users::set_hostname(host);
-    kset_color(color::GREEN); kprintf("\n  Ucet %s (administrator) vytvoren, domov /home/%s.\n", name, name); kreset_color();
+    kset_color(color::GREEN); kprintf("\n  Ucet %s (administrator) vytvoren, domov /Users/%s.\n", name, name); kreset_color();
 
     // license
     kprintf("\n  Licencni klic EnoaOS (Enter = edice Free, /cesta = soubor .lic):\n  > ");
@@ -1259,8 +1269,8 @@ bool login_prompt() {
     }
     { IrqGuard g; console::show_terminal(true); console::clear(); }
     users::login(u);
-    vfs::Inode h;
-    if (!vfs::lookup(u.home, h)) vfs::mkdir(u.home);
+    int profile_error = users::ensure_profile(u);
+    if (profile_error) kprintf("\n  Uživatelské složky: %s\n",vfs::strerror(profile_error));
     memcpy(cwd, u.home, strlen(u.home) + 1);
     kset_color(color::GREEN); kprintf("\nAhoj %s!", u.name); kreset_color();
     if (license::current().edition == license::FREE) {
