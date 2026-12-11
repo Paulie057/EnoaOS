@@ -1068,6 +1068,11 @@ void cmd_exeinfo(const char* arg){
                 unsigned(image.count),unsigned(image.subsystem));
             kprintf("  Image base: 0x%lx | entry RVA: 0x%x | velikost obrazu: %u B\n",
                 image.base,image.entry,image.image_size);
+            unsigned count=0;
+            bool complete=pe_image::import_names(bytes,size,image,[&](const char* dll){
+                kprintf("  Import DLL: %s\n",dll);++count;
+            });
+            kprintf("  PE imports: %u DLL (%s)\n",count,complete?"static inventory":"incomplete or unsupported");
             kprintf("  Pouze inspekce, Windows runtime zatim neni podporovan.\n");
         }else kprintf("  exeinfo: %s\n",reason);
     }else{
