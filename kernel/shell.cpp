@@ -6,6 +6,7 @@
 #include "shell.h"
 #include "../common/utf8.h"
 #include "../common/profile.h"
+#include "../common/app_layout.h"
 #include "version.h"
 #include "net/network.h"
 #include "arch/x86_64/acpi.h"
@@ -640,10 +641,16 @@ void cmd_disks(const char*) {
 void run_program(const char* line, bool background) {
     if (!*line) { kprintf("  pouziti: %s PROGRAM [argumenty]   (programy: ls /bin)\n", background ? "bg" : "run"); return; }
     char name[vfs::PATH_MAX];
-    int i = 0;
-    while (line[i] && line[i] != ' ' && i < vfs::PATH_MAX - 1) { name[i] = line[i]; i++; }
-    name[i] = 0;
-    const char* args = line + i;
+    bool quoted=*line=='"';
+    const char* first=line+(quoted?1:0);
+    unsigned i=0;
+    while(first[i]&&first[i]!=(quoted?'"':' ')&&i<sizeof(name)-1){name[i]=first[i];++i;}
+    if(!i||(quoted&&first[i]!='"')||(!quoted&&first[i]&&first[i]!=' ')){
+        err("  neplatny nazev programu\n");return;
+    }
+    name[i]=0;
+    const char* args=first+i+(quoted?1:0);
+    if(*args&&*args!=' '){err("  neplatny nazev programu\n");return;}
     while (*args == ' ') args++;
     char path[vfs::PATH_MAX];
     const char* prog = name;
@@ -968,6 +975,29 @@ void cmd_wallpaper(const char* arg) {
     else if (e) report(e, "wallpaper", arg);
 }
 
+void cmd_appinstall(const char* arg){
+    const auto* user=users::current();
+    if(!user||!user->admin){err("  jen administrator\n");return;}
+    char id[25];unsigned i=0;
+    while(arg[i]&&arg[i]!=' '&&i<sizeof(id)-1){id[i]=arg[i];++i;}
+    id[i]=0;
+    if(arg[i]!=' '||!app_layout::valid_id(id)){kprintf("  pouziti: appinstall JMENO SOUBOR\n");return;}
+    const char* source=arg+i;while(*source==' ')++source;
+    char path[vfs::PATH_MAX];
+    if(!*source||!resolve(source,path))return;
+    int e=bundles::install_local(id,path);
+    if(e)report(e,"appinstall",id);
+    else kprintf("  appinstall: %s/%s/%s\n",app_layout::NATIVE,id,id);
+}
+void cmd_apps(const char*){
+    kprintf("  Nativni aplikace: %s\n",app_layout::NATIVE);
+    vfs::list(app_layout::NATIVE,[](const vfs::DirEntry& e,void*){
+        if(e.dir&&strcmp(e.name,".")&&strcmp(e.name,".."))kprintf("    %s\n",e.name);
+        return true;
+    },nullptr);
+    kprintf("  Systemove nastroje: /bin (ls /bin)\n");
+    kprintf("  Stare aplikace: /apps | x86: zatim nepodporovano\n");
+}
 void cmd_bundles(const char* arg) {
     bundles::Bundle list[16];
     int n = bundles::list(list, 16);
@@ -978,7 +1008,7 @@ void cmd_bundles(const char* arg) {
         int e = bundles::install(name);
         if (e == vfs::E_PERM) { kset_color(color::ORANGE); kprintf("  balik %s vyzaduje edici EnoaSoft\n", name); kreset_color(); }
         else if (e) report(e, "bundles install", name);
-        else kprintf("  balik %s nainstalovan do /apps/%s\n", name, name);
+        else kprintf("  balik %s nainstalovan do %s/%s\n",name,app_layout::NATIVE,name);
         return;
     }
     if (!n) { kprintf("  zadne baliky v /system/bundles\n"); return; }
@@ -1238,6 +1268,8 @@ const Cmd CMDS[] = {
     {"license",  cmd_license,  "licence EnoaOS (activate, remove, editions)"},
     {"wallpaper",cmd_wallpaper,"tapeta plochy (od edice Osobni)"},
     {"bundles",  cmd_bundles,  "baliky aplikaci (bundles install JMENO)"},
+    {"apps",     cmd_apps,     "seznam nainstalovanych aplikaci"},
+    {"appinstall",cmd_appinstall,"instaluj vlastni ELF64 (JMENO SOUBOR; admin)"},
     {"studio",guides::studio,"vizualni tvorba webove stranky"},
     {"install",  cmd_install,  "instalace z ISO na disk (live rezim)"},
     {"update",   cmd_update,   "aktualizace systemu (status, apply, rollback)"},
@@ -1325,7 +1357,7 @@ void first_boot_setup() {
         char yn[8]; read_line(yn, sizeof(yn));
         if (yn[0] != 'n' && yn[0] != 'N') {
             int e = bundles::install("enoasoft");
-            if (e) report(e, "balik", "enoasoft"); else { kset_color(color::GREEN); kprintf("  balik EnoaSoft nainstalovan do /apps/enoasoft\n"); kreset_color(); }
+            if (e) report(e, "balik", "enoasoft"); else { kset_color(color::GREEN); kprintf("  balik EnoaSoft nainstalovan do /Program Files/enoasoft\n"); kreset_color(); }
         }
     }
     kprintf("\n");
@@ -1497,10 +1529,9 @@ void session() {
         bool found = false;
         for (auto& c : CMDS) if (!strcmp(line, c.name)) { c.fn(arg); found = true; break; }
         bool plain = strlen(line) < 40; for (const char* c = line; *c; c++) if (*c == '/') plain = false;
-        if (!found && plain) {        // programs in /bin run by name
-            char bin[64]; vfs::Inode node;
-            ksnprintf(bin, sizeof(bin), "/bin/%s", line);
-            if (vfs::lookup(bin, node) && !node.dir) {
+        if (!found && plain) {        // system tools and installed native applications
+            char bin[vfs::PATH_MAX];
+            if (process::resolve_program(line,cwd,bin,sizeof(bin))) {
                 char cmd[LINE_MAX];
                 ksnprintf(cmd, sizeof(cmd), "%s %s", line, arg);
                 run_program(cmd, false);
@@ -1508,7 +1539,7 @@ void session() {
             }
         }
         if (!found && !plain) {       // ./program, /path/program: run a file by path
-            char path[64]; vfs::Inode node;
+            char path[vfs::PATH_MAX]; vfs::Inode node;
             if (vfs::normalize(cwd, line, path, sizeof(path)) && vfs::lookup(path, node) && !node.dir) {
                 char cmd[LINE_MAX];
                 ksnprintf(cmd, sizeof(cmd), "%s %s", line, arg);
