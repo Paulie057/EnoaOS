@@ -122,6 +122,7 @@ void apply_at_boot(){
         char name[32]{};uint64_t n=f->node.size;
         bool ok=n>0&&n<sizeof name&&vfs::read(f,name,n)==int64_t(n);
         vfs::close(f);if(!ok)continue;
+        for(unsigned i=0;i<n;i++)if(name[i]<=' '){name[i]=0;break;}
         if(!strcmp(name,"custom")){
             uint8_t* data=nullptr;uint64_t size=0;wallpaper_bmp::Image im;
             if(!load_bmp(image_path(login),data,size,im))apply_image(login,data,im);

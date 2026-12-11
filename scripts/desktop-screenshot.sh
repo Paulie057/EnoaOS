@@ -20,7 +20,9 @@ scenario+=$'{!sendkey f1}{w:2}'
 scenario+="{!screendump $tmp/start.ppm}{w:1}"
 scenario+=$'{!sendkey esc}{w:1}{!sendkey f2}{w:2}'
 scenario+="{!screendump $tmp/settings.ppm}{w:1}"
-scenario+=$'{!sendkey esc}{w:1}{!sendkey ctrl-t}{w:1}taskmgr\n{w:2}'
+scenario+=$'{!sendkey tab}{w:1}\n{w:2}'
+scenario+="{!screendump $tmp/personalization.ppm}{w:1}"
+scenario+=$'{!sendkey esc}{w:1}{!sendkey esc}{w:1}{!sendkey ctrl-t}{w:1}taskmgr\n{w:2}'
 scenario+="{!screendump $tmp/tasks.ppm}{w:1}"
 scenario+=$'{!sendkey esc}{w:1}'
 scenario+=$'{!sendkey ctrl-t}{w:1}intro off\n{w:1}intro\n{w:1}intro preview\n{w:0.20}'
@@ -46,7 +48,7 @@ import sys
 with Image.open(f"{sys.argv[1]}/plain.ppm") as im:
     plain = im.convert("RGB")
 previous = plain
-for name in ("login", "start", "settings", "tasks"):
+for name in ("login", "start", "settings", "personalization", "tasks"):
     with Image.open(f"{sys.argv[1]}/{name}.ppm") as im:
         frame = im.convert("RGB")
         frame.save(f"{sys.argv[2]}-{name}.png")
@@ -73,5 +75,6 @@ test -s "$tmp/current.png"
 test -s "$tmp/plain.ppm"
 grep -Fq "intro: off" "$out.serial.txt"
 grep -Fq "Task Manager: opening" "$out.serial.txt"
+grep -Fq "Personalization: opening" "$out.serial.txt"
 mtype -i "$tmp/desktop.img@@1M" ::/Users/demo/AppData/intro.conf | grep -Fx off
 echo "PASS: QEMU developer desktop screenshots: $out.png and $out-plain.png"

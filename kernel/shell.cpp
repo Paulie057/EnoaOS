@@ -436,7 +436,7 @@ int desktop_input(int c) {
         fs_policy::Grant grant(fs_policy::SETTINGS);          // the settings window may store the layout
         int e = vfs::write_all("/etc/keymap", cz ? "cz" : "us", 2);
         settings_window(nullptr, !e);
-    } else personalization_window();
+    } else {kprintf("  Personalization: opening\n");personalization_window();}
     return 1;
 }
 

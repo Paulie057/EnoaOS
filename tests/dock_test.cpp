@@ -32,6 +32,12 @@ int main(){for(unsigned w:{400u,800u,1280u})for(unsigned h:{300u,600u,800u}){
  right(w/2,h-30);
  assert(console::dismiss_context_menu());
  assert(!console::dismiss_context_menu());
+ console::show_personalization("default","ocean","");
+ assert(console::personalization_open());
+ console::select_item(3);assert(console::selected_item()==3);
+ console::show_personalization("default","ocean","","/image.bmp");
+ console::show_settings("CZ","default","Free");
+ assert(!console::personalization_open()&&console::selected_item()==1);
  console::show_login("paulie",0,false,"");
  assert(click(w-200,14)==0 && click(56,70)==0);
  for(int i=0;i<16;i++){assert(p[i]==0);assert(p[w*h+16+i]==0);}
