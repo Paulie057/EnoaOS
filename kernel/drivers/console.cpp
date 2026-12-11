@@ -1281,6 +1281,13 @@ void select_item(unsigned index) {
     repaint();
 }
 
+bool animation_pending(){
+    if(!ready||!desktop||modal())return false;
+    int hover=pointer_on?dock_hit(mx,my):-1;
+    for(int i=0;i<DOCK_COUNT;i++)
+        if(dock_motion[i]!=(i==hover?MOTION_STEPS:0))return true;
+    return active_overlay==Overlay::Start&&launcher_phase<MOTION_STEPS;
+}
 void animation_tick(){
     if(!ready||!desktop||modal())return;
     bool changed=false;
