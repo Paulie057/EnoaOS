@@ -21,10 +21,14 @@ check a "Hotovo za"
 
 mcopy -o -i "$W/disk.img@@1M" "$ENU" ::/update.enu
 $RUN "$W/b" --disk "$W/disk.img" --boot-wait 15 --end-wait 6 -- \
-     $'ci\nheslo1\nheslo1\nci-vm\n\n{w:3}ci\nheslo1\n{w:3}update apply --force /update.enu\n{w:5}update rollback\n'
+     $'ci\nheslo1\nheslo1\nci-vm\n\n{w:3}ci\nheslo1\n{w:3}pwd\nls\n{w:2}update apply --force /update.enu\n{w:5}update rollback\n'
 check b "VFS: / = sata0p1"
 check b "prvni spusteni"
 check b "Ahoj ci!"
+check b "/Users/ci"
+for folder in Desktop Documents Downloads Projects Pictures Music Videos AppData; do
+    check b "$folder"
+done
 check b "podpis EnoaSoft OK"
 check b "Aktualizovano na"
 check b "Obnovena verze"
