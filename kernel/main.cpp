@@ -103,6 +103,14 @@ static void statusd(void*) {
     }
 }
 
+// Render animation frames from a regular kernel thread, never the timer IRQ.
+static void desktopd(void*) {
+    for (;;) {
+        { IrqGuard guard; console::animation_tick(); }
+        sched::sleep_ms(40);
+    }
+}
+
 extern "C" [[noreturn]] void kmain(enoa::BootInfo* bi) {
     serial::init();
     serial::write("\r\n[EnoaOS] kernel start\r\n");
@@ -208,5 +216,6 @@ extern "C" [[noreturn]] void kmain(enoa::BootInfo* bi) {
     network::init();
     if (!sys_info::live()) { activation::start_background(); update_channel::start_background(); }
     sched::spawn_kernel("statusd", statusd, nullptr);
+    sched::spawn_kernel("desktopd", desktopd, nullptr);
     shell::run(bi);
 }
