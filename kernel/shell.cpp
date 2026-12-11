@@ -210,7 +210,7 @@ bool browse_key(uint8_t c){
  if(c>=32&&c<127&&c!='/'&&c!='\\'&&c!=':'&&c!='*'&&c!='?'&&c!='"'&&c!='<'&&c!='>'&&c!='|'&&n+1<sizeof(browse_entry)){browse_entry[n]=c;browse_entry[n+1]=0;browse_paint();}return true;
  }
  if(console::files_home_visible()){
-    bool allowed=c==23||c==24||c==27||c=='\\b'||c==18;
+    bool allowed=c==23||c==24||c==27||c=='\b'||c==18;
     for(const auto& folder:profile::FOLDERS)if(folder.key&&c==folder.key)allowed=true;
     if(!allowed)return true;
  }
