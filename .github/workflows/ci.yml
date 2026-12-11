@@ -154,6 +154,19 @@ jobs:
           sudo apt-get install -y --no-install-recommends clang lld nasm python3-pil fonts-dejavu-core mtools dosfstools gdisk qemu-system-x86 qemu-utils ovmf xorriso python3-cryptography
       - name: Build boot media
         run: make -j"$(nproc)" all iso
+      - name: Studio native project build and Jarvis context
+        run: bash scripts/studio-jarvis-test.sh build/enoaos.img /usr/share/OVMF/OVMF_CODE_4M.fd /usr/share/OVMF/OVMF_VARS_4M.fd build/studio-jarvis
+      - name: Upload native Studio and Jarvis screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: enoaos-studio-jarvis
+          path: |
+            build/studio-jarvis-studio.png
+            build/studio-jarvis-jarvis.png
+            build/studio-jarvis.serial.txt
+          if-no-files-found: warn
+          retention-days: 30
       - name: Test offline project server
         run: make test-preview
       - name: Compile C with TinyCC on EnoaOS
