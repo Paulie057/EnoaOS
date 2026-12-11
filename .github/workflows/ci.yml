@@ -198,7 +198,7 @@ jobs:
         run: |
           python3 - <<'PY'
           from PIL import Image
-          for path in ("build/desktop-current.png", "build/desktop-current-plain.png", "build/desktop-current-start.png", "build/desktop-current-settings.png"):
+          for path in ("build/desktop-current.png", "build/desktop-current-plain.png", "build/desktop-current-start.png", "build/desktop-current-settings.png", "build/desktop-current-login.png"):
               with Image.open(path) as im:
                   assert im.format == "PNG", path
                   im.verify()
@@ -213,6 +213,7 @@ jobs:
             build/desktop-current-plain.png
             build/desktop-current-start.png
             build/desktop-current-settings.png
+            build/desktop-current-login.png
             build/desktop-current-welcome.png
             build/desktop-current.serial.txt
           if-no-files-found: error

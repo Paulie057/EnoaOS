@@ -14,7 +14,7 @@
 namespace {
 
 const appearance::Theme THEMES[] = {
-    {"default",  "EnoaOS - tmava modrosediva",     0x10131A, 0x10131A},
+    {"default",  "EnoaOS - modra Aurora",          0x0B3059, 0x07192F},
     {"midnight", "noc - tmave modra do cerne",     0x14213D, 0x05070D},
     {"aurora",   "polarni zare - fialova do zelene", 0x24123A, 0x0B2A26},
     {"forest",   "les - zelene sero",               0x0E2418, 0x07100B},
