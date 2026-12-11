@@ -6,8 +6,8 @@
 // Fixed-capacity, allocation-free window stack. Geometry and painting belong
 // to the desktop adapter; this model owns lifetime, visibility and focus.
 namespace wm {
-enum class Window : uint8_t { Terminal, Files, Browser, Settings, None };
-constexpr unsigned CAPACITY = 4;
+enum class Window : uint8_t { Terminal, Files, Browser, Settings, Jarvis, None };
+constexpr unsigned CAPACITY = 5;
 class Stack {
     Window order_[CAPACITY]{};
     unsigned count_=0;
