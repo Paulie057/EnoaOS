@@ -34,6 +34,20 @@ jobs:
           make -j"$(nproc)"
           make iso update
 
+      - name: Capture current developer desktop (QEMU)
+        run: bash scripts/desktop-screenshot.sh build/enoaos.img /usr/share/OVMF/OVMF_CODE_4M.fd /usr/share/OVMF/OVMF_VARS_4M.fd build/desktop-current
+
+      - name: Upload current desktop screenshot
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: enoaos-desktop-current
+          path: |
+            build/desktop-current.png
+            build/desktop-current.serial.txt
+          if-no-files-found: warn
+          retention-days: 30
+
       - name: Boot smoke test (QEMU + OVMF)
         run: make test
 
