@@ -32,7 +32,7 @@ def expect(cond, what):
     print(f"  ok    {what}")
 expect("PS/2 mys: nenalezena" in log, "machine has no PS/2 controller")
 expect("[usb] xHCI" in log, "xHCI controller started (BIOS handoff, reset, rings)")
-expect("ci@usb-pc /home/ci >" in log, "first-boot setup and login typed on the USB keyboard")
+expect("ci@usb-pc /Users/ci >" in log, "first-boot setup and login typed on the USB keyboard")
 expect("Klavesnice_USB:/?" in log.split("echo Klavesnice_USB:/?", 1)[-1], "shifted characters over USB")
 blocks = log.split("radic(u) xHCI,")[1:]          # one block per "usb" command
 first = blocks[0] if blocks else ""
@@ -68,7 +68,7 @@ subprocess.run([sys.executable, "scripts/qemu-scenario.py", str(work / "h"), "--
                 "--ovmf-code", CODE, "--ovmf-vars", VARS, "--boot-wait", "20", "--end-wait", "2", "--", script],
                check=True, timeout=300)
 log = (work / "h.serial.txt").read_text(errors="replace")
-expect("ci@hub-pc /home/ci >" in log, "setup and login typed on a USB keyboard behind a hub")
+expect("ci@hub-pc /Users/ci >" in log, "setup and login typed on a USB keyboard behind a hub")
 expect("port 5.3: USB 2 hub" in log or ".3: USB 2 hub" in log, "nested hub enumerated")
 expect(" mys " in log.split("radic(u) xHCI,")[1], "mouse behind a hub")
 expect("port 5.3.2: disk usb1" in log, "flash drive behind two hubs")
