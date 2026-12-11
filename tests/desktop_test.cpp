@@ -263,8 +263,8 @@ static void check_desktop_items() {
     auto click=[](int x,int y,int button=1){
         console::pointer_event(-2000,-2000,0);
         int event=console::pointer_event(x,y,button);
-        console::pointer_event(0,0,0);
-        return event;
+        int released=console::pointer_event(0,0,0);
+        return event?event:released;
     };
     console::FileRow picked{};
     assert(click(56,510)==0);
@@ -272,6 +272,16 @@ static void check_desktop_items() {
     assert(click(56,510)==console::DesktopOpen);
     assert(console::take_desktop_item(picked) && picked.dir);
     assert(!console::take_desktop_item(picked));
+    // Move the first icon from slot 5 to the next column, without opening.
+    console::pointer_event(-2000,-2000,0);
+    console::pointer_event(56,510,1);
+    console::pointer_event(92,-440,1);
+    assert(console::pointer_event(0,0,0)==0);
+    assert(!console::take_desktop_item(picked));
+    assert(click(56,510)==0);
+    assert(click(148,70)==0);
+    assert(click(148,70)==console::DesktopOpen);
+    assert(console::take_desktop_item(picked)&&picked.dir);
     assert(click(56,598)==0);
     assert(click(56,598)==console::DesktopOpen);
     assert(console::take_desktop_item(picked) && !picked.dir);
@@ -282,11 +292,60 @@ static void check_desktop_items() {
     assert(click(500,400,2)==0);
     assert(click(520,480)==console::DesktopRefresh);
     assert(click(500,400,2)==0);
+    assert(click(520,510)==console::DesktopTrash);
+    assert(click(500,400,2)==0);
+    assert(click(520,540)==console::DesktopTemp);
+    assert(click(500,400,2)==0);
     assert(click(300,300)==0);
     console::show_login("test",0,false,"");
     assert(click(56,510)==0 && !console::take_desktop_item(picked));
     console::show_terminal(true);console::show_terminal(false);
     assert(click(56,510)==0 && !console::take_desktop_item(picked));
+    for(unsigned y=0;y<h;y++)for(unsigned x=w;x<pitch;x++)assert(p[16+y*pitch+x]==guard);
+    for(unsigned i=0;i<16;i++){assert(p[i]==guard);assert(p[16+pitch*h+i]==guard);}
+}
+
+static void check_files_grid_and_animation(){
+    constexpr unsigned w=1280,h=800,pitch=w+8;
+    constexpr uint32_t guard=0xDEADBEEF;
+    std::vector<uint32_t> p(pitch*h+32,guard);
+    enoa::Framebuffer fb{};
+    fb.virt=(uint64_t)(p.data()+16);fb.width=w;fb.height=h;fb.pitch=pitch*4;fb.bpp=32;fb.format=enoa::FB_BGRX;
+    console::init(fb);console::set_watermark(nullptr,nullptr);console::set_desktop(true);
+    console::show_terminal(false);
+    console::pointer_enable();
+    auto click=[](int x,int y){
+        console::pointer_event(-2000,-2000,0);
+        int e=console::pointer_event(x,y,1);
+        console::pointer_event(0,0,0);return e;
+    };
+    console::FileRow entries[]={{"Desktop",true},{"Documents",true},{"test.txt",false}};
+    console::show_files("/Users/demo",entries,3,0,"","test",nullptr,true);
+    auto list=p;
+    assert(click(1160,132)==0); // icon-grid toggle
+    assert(p!=list);
+    assert(click(436,180)==25); // second grid cell
+    assert(console::picked_file()==1);
+    assert(click(630,100)==console::FileTrash);
+    console::show_files("/Users/demo/Trash",entries,3,0,"","test",nullptr,false,true);
+    assert(click(330,100)==console::FileRestore);
+    assert(click(400,100)==console::FileDelete);
+    console::show_files("/Users/demo/Temp",entries,3,0,"","test",nullptr,false,false,true);
+    assert(click(330,100)==console::FileDelete);
+    console::show_terminal(false);
+    console::pointer_event(-2000,-2000,0);
+    console::pointer_event(439,760,0);
+    const auto dock=p;
+    console::animation_tick();
+    assert(p!=dock);
+    for(int i=0;i<4;i++)console::animation_tick();
+    const auto steady=p;
+    console::animation_tick();assert(p==steady);
+    console::toggle_start();
+    const auto first=p;
+    console::animation_tick();assert(p!=first);
+    for(int i=0;i<4;i++)console::animation_tick();
+    const auto settled=p;console::animation_tick();assert(p==settled);
     for(unsigned y=0;y<h;y++)for(unsigned x=w;x<pitch;x++)assert(p[16+y*pitch+x]==guard);
     for(unsigned i=0;i<16;i++){assert(p[i]==guard);assert(p[16+pitch*h+i]==guard);}
 }
@@ -412,5 +471,6 @@ int main() {
     check_resize();
     check_snap();
     check_desktop_items();
+    check_files_grid_and_animation();
     std::puts("PASS: desktop restore, hidden output, scroll clipping, framebuffer bounds, RGB/BGR, pointer and Unicode previews");
 }
