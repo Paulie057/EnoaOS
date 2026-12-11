@@ -71,7 +71,8 @@ void open_window(Window w) {
     sync_focus();
 }
 
-int files_x=16,files_y=48;unsigned drag=0;int grab_x,grab_y;
+int files_x=16,files_y=48,browser_x,browser_y,settings_x,settings_y;
+Window drag=Window::None;int grab_x,grab_y;
 unsigned files_width(){return fb_w>=800?fb_w-160:fb_w-32;}
 unsigned files_height(){return fb_h>=500?fb_h-180:fb_h-128;}
 char file_input[64];bool file_editing;
@@ -371,15 +372,26 @@ void paint_status() {
          status_right, 0xC8CCD4, 0x2A2F3A);
 }
 
+// Uniform title-bar controls: minimize preserves the app, close removes it
+// from the window stack. Their hit areas match the painted button rectangles.
+void title_controls(unsigned x,unsigned y,unsigned w,Window id) {
+    bool focused=windows.focused()==id && active_overlay!=Overlay::Start;
+    const unsigned button=focused?0x35475F:0x263646;
+    round_rect(x+w-70,y+4,28,24,5,button);
+    round_rect(x+w-36,y+4,28,24,5,button);
+    console::fill_rect(x+w-61,y+17,10,1,0xC6D9E7);
+    scaled_text(x+w-26,y+8,"x",0xE6EDF7,1);
+}
+
 void paint_terminal() {
     if (!visible) return;
     shadow(win_x, win_y, win_w, win_h);
     round_rect(win_x, win_y, win_w, win_h, 10, 0x35475F);
     round_rect(win_x + 1, win_y + 1, win_w - 2, win_h - 2, 9, TERM_BG);
-    console::fill_rect(win_x + 1, win_y + 1, win_w - 2, TITLE_H - 1, 0x20324A);
-    text(win_x + 12, win_y + 8, "Enoa Terminal", 0xE6EDF7, 0x20324A);
-    if (win_w >= 240)
-        text(win_x + win_w - 68, win_y + 8, "_    x", 0x9EB3CF, 0x20324A);
+    unsigned title=windows.focused()==Window::Terminal?0x20324A:0x1B2939;
+    console::fill_rect(win_x+1,win_y+1,win_w-2,TITLE_H-1,title);
+    text(win_x+12,win_y+8,"Enoa Terminal",0xE6EDF7,title);
+    title_controls(win_x,win_y,win_w,Window::Terminal);
     composing_terminal=true;
     redraw_rows(1, nrows);
     composing_terminal=false;
@@ -434,7 +446,7 @@ Surface window_box(Window id) {
     case Window::Browser: return browser_box();
     case Window::Settings: {
         int w=fb_w>=800?640:fb_w-32;
-        return {(int(fb_w)-w)/2,fb_h>=320?44:36,w,fb_h>=320?232:224};
+        return {settings_x,settings_y,w,fb_h>=320?232:224};
     }
     default: return {};
     }
@@ -505,14 +517,14 @@ void paint_start() {
 
 Surface browser_box() {
     int w=fb_w>=920?840:fb_w-32;
-    return {(int(fb_w)-w)/2,42,w,int(fb_h)-42-int(PANEL_H)-12};
+    return {browser_x,browser_y,w,int(fb_h)-42-int(PANEL_H)-12};
 }
 void paint_browser() {
     auto b=browser_box(); unsigned x=b.x,y=b.y,w=b.w,h=b.h;
     constexpr uint32_t bg=0x152334,bar=0x223447,field=0x101D2D;
     shadow(x,y,w,h);round_rect(x,y,w,h,12,bg);
     app_icon(x+12,y+5,4,23);text(x+44,y+8,"Enoa Web",0xECF6FA,bg);
-    text(x+w-30,y+8,"x",0xBDCAD8,bg);
+    title_controls(x,y,w,Window::Browser);
     round_rect(x+10,y+36,40,33,7,bar);text(x+20,y+44,"<-",0xC5DBED,bar);
     round_rect(x+56,y+36,w-122,33,7,browser_edit?0x72BBDA:bar);
     round_rect(x+57,y+37,w-124,31,6,field);
@@ -542,12 +554,11 @@ void paint_browser() {
 void paint_settings() {
     uint32_t w = fb_w >= 800 ? 640 : fb_w - 32;
     uint32_t h = fb_h >= 320 ? 232 : 224;
-    uint32_t x = (fb_w - w) / 2, y = fb_h >= 320 ? 44 : 36;
+    uint32_t x = settings_x, y = settings_y;
     shadow(x, y, w, h);
     round_rect(x, y, w, h, 12, 0x20324A);
     text(x + 16, y + 8, "Nastavení EnoaOS", 0xFFFFFF, 0x20324A);
-    round_rect(x+w-36,y+4,28,24,5,0x35475F);
-    text(x+w-26,y+8,"x",0xE6EDF7,0x35475F);
+    title_controls(x,y,w,Window::Settings);
     console::fill_rect(x + 1, y + TITLE_H, w - 2, h - TITLE_H - 1, TERM_BG);
     text(x + 16, y + 44, "Systém: EnoaOS | Edice:", 0x8FA6C4, TERM_BG);
     text(x + 200, y + 44, settings_edition, 0xE6EDF7, TERM_BG);
@@ -576,8 +587,9 @@ void paint_files(){
  unsigned x=files_x,y=files_y,w=files_width(),h=files_height();
  unsigned side=files_sidebar_width();
  shadow(x,y,w,h);round_rect(x,y,w,h,12,TERM_BG);
- console::fill_rect(x,y,w,32,0x20324A);text(x+16,y+8,"Enoa Soubory",0xFFFFFF,0x20324A);
- text(x+w-64,y+8,"_    x",0xFFFFFF,0x20324A);
+ unsigned title=windows.focused()==Window::Files?0x20324A:0x1B2939;
+ console::fill_rect(x,y,w,32,title);text(x+16,y+8,"Enoa Soubory",0xFFFFFF,title);
+ title_controls(x,y,w,Window::Files);
  text(x+16,y+46,"< Nahoru",0x8ABFFF,TERM_BG);text(x+120,y+46,"Obnovit",0x8ABFFF,TERM_BG);
  if(w>=600){text(x+224,y+46,"+ Slozka",0x8ABFFF,TERM_BG);text(x+328,y+46,"Kopirovat",0x8ABFFF,TERM_BG);text(x+440,y+46,"Vlozit",0x8ABFFF,TERM_BG);}
  console::fill_rect(x+12,y+72,w-24,28,0x19263B);
@@ -785,7 +797,10 @@ void init(const enoa::Framebuffer& f) {
     rgbx = f.format == enoa::FB_RGBX;
     backdrop_scale_x = (1024u << 10) / (fb_w ? fb_w : 1);
     backdrop_scale_y = (768u << 10) / (fb_h ? fb_h : 1);
-    files_x=fb_w>=800?80:16;files_y=48;drag=0;pointer_drawn=false;pointer_on=false;
+    files_x=fb_w>=800?80:16;files_y=48;
+    browser_x=(int(fb_w)-(fb_w>=920?840:int(fb_w)-32))/2;browser_y=42;
+    settings_x=(int(fb_w)-(fb_w>=800?640:int(fb_w)-32))/2;settings_y=fb_h>=320?44:36;
+    drag=Window::None;pointer_drawn=false;pointer_on=false;
     desktop = false; visible = true;
     buttons=0; selection=settings_selection=0; windows.reset(); composing_terminal=false;
     wrap_pending=false; cursor_hidden=false;
@@ -875,7 +890,7 @@ unsigned selected_item() { return selection; }
 void show_login(const char* username, unsigned chars, bool secret, const char* message) {
     bool existing = desktop && active_overlay == Overlay::Login;
     // Never expose the previous account's retained windows after login.
-    if(!existing) { windows.reset(); sync_focus(); settings_selection=0; drag=0; }
+    if(!existing) { windows.reset(); sync_focus(); settings_selection=0; drag=Window::None; }
     unsigned i = 0; for (; username[i] && i < sizeof(login_name) - 1; i++) login_name[i] = username[i]; login_name[i] = 0;
     i = 0; for (; message[i] && i < sizeof(auth_message) - 1; i++) auth_message[i] = message[i]; auth_message[i] = 0;
     password_chars = chars; password_field = secret;
@@ -1144,10 +1159,23 @@ int pointer_event(int dx,int dy,uint8_t b){
  int old_hover = dock_hit(mx,my);
  hide_pointer();mx+=dx;my+=dy;if(mx<0)mx=0;if(my<0)my=0;if(mx>=int(fb_w))mx=fb_w-1;if(my>=int(fb_h))my=fb_h-1;
  bool click=(b&1)&&!(buttons&1);buttons=b;int key=0;
- if(!(b&1))drag=0;
- if(drag){int w=drag==1?win_w:files_width(),h=drag==1?win_h:files_height();int x=mx-grab_x,y=my-grab_y;
- if(x<0)x=0;if(y<32)y=32;if(x+w>int(fb_w))x=fb_w-w;if(y+h>int(fb_h)-int(PANEL_H))y=fb_h-PANEL_H-h;
- if(drag==1){win_x=x;win_y=y;view_x=win_x+8;view_y=win_y+TITLE_H+8-CH;}else{files_x=x;files_y=y;}repaint();return 0;}
+ if(!(b&1)||modal()||active_overlay==Overlay::Start)drag=Window::None;
+ if(drag!=Window::None){
+    auto box=window_box(drag);
+    int x=mx-grab_x,y=my-grab_y,max_x=int(fb_w)-box.w,max_y=int(fb_h)-int(PANEL_H)-box.h;
+    if(max_x<0)max_x=0;
+    if(max_y<32)max_y=32;
+    if(x<0)x=0;if(y<32)y=32;
+    if(x>max_x)x=max_x;if(y>max_y)y=max_y;
+    switch(drag){
+    case Window::Terminal:win_x=x;win_y=y;view_x=win_x+8;view_y=win_y+TITLE_H+8-CH;break;
+    case Window::Files:files_x=x;files_y=y;break;
+    case Window::Browser:browser_x=x;browser_y=y;break;
+    case Window::Settings:settings_x=x;settings_y=y;break;
+    default:break;
+    }
+    repaint();return 0;
+ }
 
  if(active_overlay==Overlay::Wizard) {
     auto box=wizard_box(); int x=mx-box.x,y=my-box.y;
@@ -1176,11 +1204,18 @@ int pointer_event(int dx,int dy,uint8_t b){
     open_window(window_at(mx,my)); repaint(); return 0; // first click raises the background window
  }
  else if((key=exposed_shortcut(mx,my))!=0) { /* launch on uncovered desktop */ }
+ else if(active_overlay!=Overlay::Start && window_at(mx,my)!=Window::None &&
+         my<window_box(windows.focused()).y+int(TITLE_H)) {
+    auto id=windows.focused(); auto box=window_box(id);
+    int xx=mx-box.x, yy=my-box.y;
+    if(yy>=4 && yy<28 && xx>=box.w-36 && xx<box.w-8) close_focused();
+    else if(yy>=4 && yy<28 && xx>=box.w-70 && xx<box.w-42) minimize_focused();
+    else {drag=id;grab_x=xx;grab_y=yy;}
+ }
  else if(active_overlay==Overlay::Files){
  int x=files_x,y=files_y,w=files_width(),h=files_height();
  if(mx>=x&&mx<x+w&&my>=y&&my<y+h){
- if(my<y+32){if(mx>=x+w-32)close_focused();else if(mx>=x+w-80)minimize_focused();else{drag=2;grab_x=mx-x;grab_y=my-y;}}
- else if(my>=y+36&&my<y+68){int xx=mx-x;if(xx<112)key='\b';else if(xx<216)key=18;else if(w>=600){if(xx<320)key=15;else if(xx<432)key=3;else if(xx<528)key=22;}}
+ if(my>=y+36&&my<y+68){int xx=mx-x;if(xx<112)key='\b';else if(xx<216)key=18;else if(w>=600){if(xx<320)key=15;else if(xx<432)key=3;else if(xx<528)key=22;}}
  else if(files_sidebar_width()&&mx<x+int(files_sidebar_width())&&my>=y+108){
     if(my>=y+int(PLACE_TOP)){
         unsigned place=(my-y-PLACE_TOP)/PLACE_H;
@@ -1194,20 +1229,17 @@ int pointer_event(int dx,int dy,uint8_t b){
  else if(my>=b.y+b.h-44&&my<b.y+b.h-16){selection=mx<b.x+b.w/2?2:3;key='\n';}}
  else {sync_focus();repaint();}}
  else if(active_overlay==Overlay::Settings){
-    unsigned w=fb_w>=800?640:fb_w-32,x=(fb_w-w)/2,y=fb_h>=320?44:36;
-    if(mx>=int(x)&&mx<int(x+w)){
-        if(mx>=int(x+w-36)&&mx<int(x+w-8)&&my>=int(y+4)&&my<int(y+28)) close_focused();
-        else if(my>=int(y+72)&&my<int(y+100)){selection=settings_selection=0;key='\n';}
-        else if(my>=int(y+136)&&my<int(y+164)){selection=settings_selection=1;key='\n';}
+    auto box=window_box(Window::Settings);
+    if(box.contains(mx,my)){
+        int yy=my-box.y;
+        if(yy>=72&&yy<100){selection=settings_selection=0;key='\n';}
+        else if(yy>=136&&yy<164){selection=settings_selection=1;key='\n';}
     }
  }
- else if(active_overlay==Overlay::None&&visible&&my>=int(win_y)&&my<int(win_y+32)&&mx>=int(win_x)&&mx<int(win_x+win_w)){
- if(mx>=int(win_x+win_w)-32)close_focused();else if(mx>=int(win_x+win_w)-80)minimize_focused();else{drag=1;grab_x=mx-win_x;grab_y=my-win_y;}}
  else if(active_overlay==Overlay::Browser) {
     auto w=browser_box();
     if(w.contains(mx,my)) {
-        if(my<w.y+30 && mx>w.x+w.w-44) close_focused();
-        else if(my>=w.y+36 && my<w.y+72) key=mx<w.x+56?6:mx>=w.x+w.w-62?7:12;
+        if(my>=w.y+36 && my<w.y+72) key=mx<w.x+56?6:mx>=w.x+w.w-62?7:12;
         else if(my>=w.y+w.h-34) key=mx<w.x+w.w/2?'\t':'\n';
     }
  }
