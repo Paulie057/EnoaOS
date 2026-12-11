@@ -396,9 +396,14 @@ void layout() {
     if(nrows<2)nrows=2;
     layout_watermark();
 }
+unsigned files_sidebar_width();
+unsigned files_grid_columns(){unsigned w=files_width()-files_sidebar_width();return w>=128?w/128:1;}
+unsigned files_page(){
+    unsigned page=file_icon_view?files_grid_columns()*((files_height()-150)/92):(files_height()-150)/28;
+    return page?page:1;
+}
 void update_file_page(){
-    unsigned page=(files_height()-150)/28;
-    if(!page)page=1;
+    unsigned page=files_page();
     file_offset=(file_selected/page)*page;
 }
 
@@ -755,7 +760,8 @@ void paint_files(){
     }
     console::fill_rect(x+side,y+110,1,h-150,0x243650);
  }
- unsigned page=(h-150)/28;if(!page)page=1;
+ unsigned page=files_page();
+ if(!file_editing&&!file_preview[0]&&w>=600)text(x+w-56,y+80,file_icon_view?"Seznam":"Ikony",0x8ABFFF,0x19263B);
  if(file_editing){text(x+24,y+116,"Nazev slozky / Enter ulozit / Esc zrusit",0x8FA6C4,TERM_BG);round_rect(x+20,y+148,w-40,36,6,0x263751);text(x+32,y+158,file_input,0xFFFFFF,0x263751);}
  else if(file_preview[0]){
     unsigned row=0,col=0,columns=(w-48)/CW,lines=(h-148)/18;
@@ -770,6 +776,31 @@ void paint_files(){
         char encoded[5]{};utf8::encode(cp,encoded);
         text(x+24+col*CW,y+112+row*18,encoded,0xD6E4FA,TERM_BG);
         col++;
+    }
+ }
+ else if(file_icon_view){
+    unsigned columns=files_grid_columns(),cell=(w-side)/columns;
+    for(unsigned i=0;i<page&&file_offset+i<file_count;i++){
+        unsigned n=file_offset+i,xx=x+side+(i%columns)*cell,yy=y+108+(i/columns)*92;
+        if(n==file_selected)round_rect(xx+4,yy+3,cell-8,86,8,0x294D70);
+        if(file_rows[n].dir&&!file_trash_view)app_icon(xx+(cell-48)/2,yy+8,1,48);
+        else{
+            unsigned fx=xx+(cell-32)/2;
+            round_rect(fx,yy+8,32,44,4,0xC8DDEC);
+            for(unsigned k=0;k<4;k++)console::fill_rect(fx+7,yy+18+k*7,18,2,0x53758E);
+        }
+        const char* label=file_rows[n].name;
+        if(file_profile_home&&file_rows[n].dir)
+            for(const auto& folder:profile::FOLDERS)if(!strcmp(label,folder.name)){label=folder.label;break;}
+        char clipped[64]{};unsigned len=0,nchars=0,cap=(cell-16)/8;utf8::Decoder dec;
+        for(const char* p=label;*p&&nchars<cap;p++){
+            uint32_t cp;if(!dec.feed(uint8_t(*p),cp))continue;
+            if(nchars+1==cap&&p[1]){clipped[len++]='.';++nchars;break;}
+            char enc[5]{};unsigned bytes=utf8::encode(cp,enc);
+            if(len+bytes>=sizeof(clipped))break;
+            for(unsigned j=0;j<bytes;j++)clipped[len++]=enc[j];++nchars;
+        }
+        scaled_text(xx+(cell-nchars*8)/2,yy+62,clipped,0xE2ECFA,1);
     }
  }
  else for(unsigned i=0;i<page&&file_offset+i<file_count;i++){
@@ -970,7 +1001,7 @@ void init(const enoa::Framebuffer& f) {
     backdrop_scale_y = (768u << 10) / (fb_h ? fb_h : 1);
     cancel_drag();cancel_resize();reset_desktop_items();pointer_drawn=false;pointer_on=false;
     desktop = false; visible = true;
-    buttons=0; selection=settings_selection=0; windows.reset(); composing_terminal=false;
+    buttons=0; selection=settings_selection=0; windows.reset(); composing_terminal=false;file_icon_view=false;
     wrap_pending=false; cursor_hidden=false;
     active_overlay = Overlay::None;
     layout();
@@ -1069,7 +1100,7 @@ unsigned selected_item() { return selection; }
 void show_login(const char* username, unsigned chars, bool secret, const char* message) {
     bool existing = desktop && active_overlay == Overlay::Login;
     // Never expose the previous account's retained windows after login.
-    if(!existing) { windows.reset(); sync_focus(); settings_selection=0; cancel_drag();cancel_resize();reset_desktop_items();
+    if(!existing) { windows.reset(); sync_focus(); settings_selection=0; file_icon_view=false;cancel_drag();cancel_resize();reset_desktop_items();
         if(desktop){reset_placements();terminal_geometry(true);}
     }
     unsigned i = 0; for (; username[i] && i < sizeof(login_name) - 1; i++) login_name[i] = username[i]; login_name[i] = 0;
@@ -1488,13 +1519,16 @@ int pointer_event(int dx,int dy,uint8_t b){
  auto box=window_box(Window::Files);int x=box.x,y=box.y,w=box.w,h=box.h;
  if(mx>=x&&mx<x+w&&my>=y&&my<y+h){
  if(my>=y+36&&my<y+68){int xx=mx-x;if(xx<112)key='\b';else if(xx<216)key=18;else if(file_trash_view||file_temp_view){if(file_trash_view&&xx<300)key=FileRestore;else if(xx<(file_trash_view?368:300))key=FileDelete;}else if(w>=600){if(xx<320)key=15;else if(xx<432)key=3;else if(xx<512)key=22;else if(xx<600)key=FileTrash;}else if(xx<304)key=FileTrash;}
+ else if(!file_editing&&!file_preview[0]&&w>=600&&my>=y+72&&my<y+100&&mx>=x+w-64){file_icon_view=!file_icon_view;update_file_page();repaint();return 0;}
  else if(files_sidebar_width()&&mx<x+int(files_sidebar_width())&&my>=y+108){
     if(my>=y+int(PLACE_TOP)){
         unsigned place=(my-y-PLACE_TOP)/PLACE_H;
         if(place<files_place_count())key=files_place_key(place);
     }
  }
- else if(my>=y+108&&my<y+h-42&&!file_preview[0]&&!file_editing){unsigned row=(my-y-108)/28+file_offset;if(row<file_count){if(row==file_selected)key='\n';else{file_selected=row;key=25;}}}
+ else if(my>=y+108&&my<y+h-42&&!file_preview[0]&&!file_editing){unsigned row=(my-y-108)/28+file_offset;
+ if(file_icon_view){unsigned columns=files_grid_columns(),cell=(w-files_sidebar_width())/columns;unsigned col=(mx-x-files_sidebar_width())/cell;if(col>=columns)col=columns-1;row=file_offset+((my-y-108)/92)*columns+col;}
+ if(row<file_count&&row<file_offset+files_page()){if(row==file_selected)key='\n';else{file_selected=row;key=25;}}}
  }
  }else if(active_overlay==Overlay::Start){auto b=launcher_box();int cy=b.y+(b.h>200?84:48),cw=(b.w-56)/4,ch=b.h>200?92:66;
  if(b.contains(mx,my)){if(my>=cy&&my<cy+ch){for(unsigned i=0;i<4;i++)if(mx>=b.x+16+int(i)*(cw+8)&&mx<b.x+16+int(i)*(cw+8)+cw){unsigned order[]={0,4,5,1};selection=order[i];key='\n';}}
