@@ -2,6 +2,7 @@
 // Copyright (c) 2026 EnoaSoft. All rights reserved.
 #include "../common/pe_image.h"
 #include "../common/pe_layout.h"
+#include "../common/pe_imports.h"
 #include <cassert>
 #include <cstdio>
 #include <cstring>
@@ -106,5 +107,35 @@ int main(){
         fixture(b,wide);
         assert(!pe_layout::build(b,sizeof b,true,map,patch,result,&error)&&!calls);
     }
-    std::puts("PASS: PE32/PE32+ structure, sparse page mapping, zero-fill and relocation validation");
+    for(unsigned mode=0;mode<2;mode++){
+        bool wide=mode!=0;uint8_t b[1024];fixture(b,wide);
+        auto* d=b+88+(wide?112:96);
+        put(d+8,0x1080,4);put(d+12,40,4);
+        auto* desc=b+640;
+        put(desc,0x1100,4);put(desc+12,0x1140,4);put(desc+16,0x1120,4);
+        memcpy(b+832,"KERNEL32.dll",13);
+        unsigned word=wide?8:4;
+        uint64_t ordinal=(uint64_t(1)<<(word*8-1))|17;
+        put(b+768,0x1160,word);put(b+768+word,ordinal,word);
+        put(b+800,0x1160,word);put(b+800+word,ordinal,word);
+        put(b+864,9,2);memcpy(b+866,"ExitProcess",12);
+        unsigned count=0,seen=0;const char* error=nullptr;
+        auto visitor=[&](const pe_imports::Symbol& s){
+            assert(!strcmp(s.dll,"KERNEL32.dll"));
+            assert(s.iat_rva==0x1120+seen*word);
+            if(!seen)assert(!s.by_ordinal&&s.hint==9&&!strcmp(s.name,"ExitProcess"));
+            else assert(s.by_ordinal&&s.ordinal==17);
+            ++seen;
+        };
+        assert(pe_imports::scan(b,sizeof b,visitor,count,&error)&&count==2&&seen==2);
+        seen=0;put(b+768+word,ordinal|0x10000,word);
+        assert(!pe_imports::scan(b,sizeof b,visitor,count,&error)&&count==0&&seen==0);
+        put(b+768+word,ordinal,word);put(b+800+2*word,1,word);
+        assert(!pe_imports::scan(b,sizeof b,visitor,count,&error)&&!seen);
+        put(b+800+2*word,0,word);put(desc,0,4);put(desc+4,1,4);
+        assert(!pe_imports::scan(b,sizeof b,visitor,count,&error)&&!seen);
+        put(desc+4,0,4);
+        assert(pe_imports::scan(b,sizeof b,visitor,count,&error)&&count==2&&seen==2);
+    }
+    std::puts("PASS: PE32/PE32+ mapping, relocation and named/ordinal import validation");
 }
