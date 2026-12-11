@@ -72,5 +72,6 @@ done
 test -s "$tmp/current.png"
 test -s "$tmp/plain.ppm"
 grep -Fq "intro: off" "$out.serial.txt"
+grep -Fq "Task Manager: opening" "$out.serial.txt"
 mtype -i "$tmp/desktop.img@@1M" ::/Users/demo/AppData/intro.conf | grep -Fx off
 echo "PASS: QEMU developer desktop screenshots: $out.png and $out-plain.png"
