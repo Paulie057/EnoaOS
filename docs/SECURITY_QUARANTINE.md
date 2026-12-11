@@ -33,3 +33,7 @@ The `secscan PATH` command streams a regular file through the existing SHA-512 i
 Added host tests for short reads, limits, exact digest matching and errors, plus a QEMU scenario comparing independent sha512sum results for harmless test/mismatch files and checking that the original bytes remain unchanged on disk. New scanner tests are pending CI. This prototype runs in the shell/kernel context for now; a user-space service and authenticated definitions remain next steps, before any automatic launch blocking or quarantine. Never test with live malware.
 
 EWCL dependency: CI run 48777495346 passed host tests but failed to compile the new virtual-memory syscalls because the PMM header was missing. Commit b7d7cf520ad5ec557b039116ed0466236cf4ee41 fixes it. Repeat run 48778246401 passed build/ISO and host regression tests; actual PE32 memory runtime test still pending at observation. The scanner branch is stacked on that fix. Main unchanged.
+
+## Status and screenshot
+
+`security status` exposes the actual prototype capabilities and explicitly reports that real-time protection and quarantine are not implemented. CI captures the guest terminal showing the status and the harmless fixture scan. No change to enforcement or signature trust is implied.
