@@ -22,6 +22,7 @@ uint32_t rows();
 // Background ("wallpaper"): vertical gradient from top to bottom colour.
 void set_wallpaper(uint32_t top, uint32_t bottom);
 void repaint();
+void animation_tick(); // bounded GUI animation step; call from kernel thread under guard
 
 // Semi-transparent text in the bottom-right corner that survives scrolling
 // (used for the "Activate EnoaOS" watermark). nullptr lines = no watermark.
