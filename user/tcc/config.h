@@ -13,6 +13,6 @@
 #define CONFIG_TCC_LIBPATHS "{B}/lib"
 #define CONFIG_TCC_CRTPREFIX "{B}/lib"
 #define CONFIG_TCC_ELFINTERP "-"
-#define CONFIG_TCC_STATIC_LINK_DEFAULT 1
+#define CONFIG_TCC_SWITCHES "-static" /* tcc_new consumes this in the pinned upstream */
 #define GCC_MAJOR 0
 #define CC_NAME CC_clang
