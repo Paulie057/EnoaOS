@@ -7,6 +7,7 @@
 #include "../../common/syscalls.h"
 #include "../arch/x86_64/cpu.h"
 #include "../arch/x86_64/gdt.h"
+#include "../arch/x86_64/idt.h"
 #include "../drivers/console.h"
 #include "../drivers/keyboard.h"
 #include "../lib/print.h"
@@ -23,6 +24,7 @@
 #include "../net/stream.h"
 
 extern "C" void syscall_entry();
+extern "C" void compat_syscall_reject();
 
 namespace {
 
@@ -30,7 +32,9 @@ uint64_t calls;
 
 bool user_ok(uint64_t ptr, uint64_t len, bool write) {
     Process* p = process::current();
-    return p && vmm::is_user_range(p->as, ptr, len, write);
+    if(!p)return false;
+    if(p->abi==ProcessAbi::Native32&&(ptr>=0xC0000000ULL||len>0xC0000000ULL-ptr))return false;
+    return vmm::is_user_range(p->as,ptr,len,write);
 }
 
 int64_t sys_write_console(uint64_t buf, uint64_t len) {
@@ -382,9 +386,46 @@ static void dispatch_locked(SyscallFrame* f) {
     f->rax = (uint64_t)r;
 }
 
+// INT 0x80 uses EAX=number, EBX/ECX/EDX=arguments, EAX=result.
+// A deliberately small native ABI, not Linux i386 syscall numbers.
+// The interrupt dispatcher already holds the big kernel lock.
+static void compat_dispatch(InterruptFrame* f){
+    Process* p=process::current();
+    if(f->cs!=gdt::USER_CODE32||!p||p->abi!=ProcessAbi::Native32){
+        f->rax=uint64_t(sys::E_NOSYS);return;
+    }
+    __atomic_add_fetch(&calls,1,__ATOMIC_RELAXED);
+    uint32_t a=uint32_t(f->rbx),b=uint32_t(f->rcx),c=uint32_t(f->rdx);
+    int64_t result=sys::E_NOSYS;
+    switch(uint32_t(f->rax)){
+    case sys::EXIT:process::exit_current(int32_t(a));
+    case sys::WRITE:
+        result=(a==1||a==2)?sys_write_console(b,c):sys::E_BADF;break;
+    case sys::GETPID:result=p->pid;break;
+    case sys::YIELD:sched::yield();result=0;break;
+    case sys::SLEEP_MS:sched::sleep_ms(a>60000?60000:a);result=0;break;
+    case sys::BRK:result=process::brk(p,a);break;
+    }
+    if(p->kill_requested)process::exit_current(-130);
+    f->rax=uint32_t(result);
+}
+extern "C" [[noreturn]] void compat_bad_syscall(){
+    bkl::enter();process::exit_current(-38);
+}
+
 namespace syscall {
 
 void init() {
+    idt::set_handler(0x80,compat_dispatch);
+    uint32_t a,b,c,d;
+    cpu::cpuid(0,a,b,c,d);
+    // AMD/Hygon define CSTAR for compatibility-mode SYSCALL. Intel raises #UD.
+    if((b==0x68747541&&d==0x69746e65&&c==0x444d4163)||
+       (b==0x6f677948&&d==0x6e65476e&&c==0x656e6975))
+        cpu::wrmsr(0xC0000083,(uint64_t)compat_syscall_reject);
+    cpu::cpuid(1,a,b,c,d);
+    if(d&(1u<<11))cpu::wrmsr(0x174,0); // disable SYSENTER; no legacy entry stack
+
     cpu::wrmsr(0xC0000080, cpu::rdmsr(0xC0000080) | 1);                       // EFER.SCE
     // STAR: sysret CS = 0x10+16|3 = 0x23, SS = 0x10+8|3 = 0x1B; syscall CS = 0x08, SS = 0x10
     cpu::wrmsr(0xC0000081, (0x10ULL << 48) | ((uint64_t)gdt::KERNEL_CODE << 32));
