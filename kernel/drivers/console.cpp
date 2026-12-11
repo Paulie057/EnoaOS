@@ -18,6 +18,10 @@ const uint8_t UI_FONT[utf8::FONT_GLYPHS][128] = {
 #include "ui-font.inc"
 };
 
+struct DisplayGlyph { uint8_t advance; uint8_t mask[24*26]; };
+const DisplayGlyph DISPLAY_FONT[utf8::FONT_GLYPHS] = {
+#include "display-font.inc"
+};
 constexpr uint32_t CW = 8, CH = 16;
 constexpr uint32_t MAX_COLS = 240, MAX_ROWS = 100;   // up to 1920x1600
 
@@ -366,6 +370,21 @@ void scaled_text(uint32_t x, uint32_t y, const char* label, uint32_t color, unsi
     }
 }
 
+void display_text(unsigned x,unsigned y,unsigned width,const char* label,uint32_t color){
+    utf8::Decoder decoder;
+    unsigned start=x;
+    for(;*label;label++){
+        uint32_t cp;if(!decoder.feed(uint8_t(*label),cp))continue;
+        const auto& g=DISPLAY_FONT[utf8::glyph(cp)];
+        if(x-start+g.advance>width)break;
+        for(unsigned dy=0;dy<26&&y+dy<fb_h;dy++)
+            for(unsigned dx=0;dx<24&&x+dx<fb_w&&x-start+dx<width;dx++){
+                unsigned alpha=g.mask[dy*24+dx];
+                if(alpha){auto* p=line_ptr(y+dy)+x+dx;*p=px(mix(unpx(*p),color,alpha,255));}
+            }
+        x+=g.advance;
+    }
+}
 void shadow(uint32_t x, uint32_t y, uint32_t w, uint32_t h) {
     round_rect(x + 7, y + 10, w, h, 14, 0x020610, 45);
     round_rect(x + 3, y + 4, w, h, 12, 0x020610, 90);
@@ -1032,6 +1051,7 @@ int files_place_key(unsigned i) {
 }
 bool home_layout(){return files_home&&files_width()>=780&&files_height()>=420;}
 constexpr unsigned home_order[]={0,1,4,6,5};
+constexpr unsigned home_icons[]={1,10,1,5,11,13,12};
 Surface home_tile(Surface b,unsigned i){
     int side=192,step=(b.w-side-40)/5;
     return {b.x+side+16+int(i)*step,b.y+192,step-8,78};
@@ -1053,32 +1073,37 @@ void paint_files_home(){
     text(b.x+24,b.y+142,"RYCHLÝ PŘÍSTUP",muted,0xD5E7F5);
     for(unsigned i=0;i<profile::QUICK_COUNT;i++){
         unsigned y=b.y+166+i*28;
-        app_icon(b.x+24,y+2,1,20);
+        app_icon(b.x+24,y+2,home_icons[i],20);
         text(b.x+54,y+4,profile::FOLDERS[i].label,ink,0xD5E7F5);
     }
-    text(b.x+24,b.y+374,"Všechny soubory",ink,0xD5E7F5);
+    round_rect(b.x+16,b.y+366,168,34,7,0xC6DFF0);
+    text(b.x+24,b.y+374,"Všechny soubory",ink,0xC6DFF0);
     int x=b.x+208,w=b.w-224;
     round_rect(x,b.y+88,w,76,10,0xCDE5F4);
     app_icon(x+12,b.y+103,3,44);
-    scaled_text(x+68,b.y+98,"Vítejte v EnoaOS",ink,2);
+    display_text(x+68,b.y+102,w-84,"Vítejte v EnoaOS",0x102D43);
     text(x+68,b.y+137,"Vaše soubory a projekty na jednom místě.",muted,0xCDE5F4);
     text(x,b.y+173,"Rychlý přístup",ink,bg);
     for(unsigned i=0;i<5;i++){
         auto t=home_tile(b,i);unsigned id=home_order[i];
         bool exists=home_info.folders&(1u<<id);
         round_rect(t.x,t.y,t.w,t.h,9,exists?card:0xDAE6EE);
-        app_icon(t.x+(t.w-32)/2,t.y+8,1,32);
-        assistant_text(t.x+6,t.y+48,t.w-12,1,profile::FOLDERS[id].label,exists?ink:muted,exists?card:0xDAE6EE);
+        app_icon(t.x+(t.w-38)/2,t.y+6,home_icons[id],38);
+        const char* label=profile::FOLDERS[id].label;
+        unsigned label_width=glyph_count(label)*8;
+        int inset=label_width<unsigned(t.w-12)?(t.w-label_width)/2:6;
+        assistant_text(t.x+inset,t.y+49,t.w-inset-6,1,label,exists?ink:muted,exists?card:0xDAE6EE);
     }
     text(x,b.y+281,"Systémová jednotka",ink,bg);
     auto v=home_volume(b);round_rect(v.x,v.y,v.w,v.h,9,card);
-    text(v.x+12,v.y+7,"EnoaOS /",ink,card);
-    text(v.x+12,v.y+26,home_info.capacity,muted,card);
+    app_icon(v.x+12,v.y+9,14,46);
+    text(v.x+70,v.y+7,"EnoaOS /",ink,card);
+    assistant_text(v.x+70,v.y+26,v.w-82,1,home_info.capacity,muted,card);
     if(home_info.total){
         uint64_t free=home_info.free>home_info.total?home_info.total:home_info.free;
         unsigned pct=unsigned((home_info.total-free)/(home_info.total/100+1));if(pct>100)pct=100;
-        round_rect(v.x+12,v.y+48,v.w-24,6,3,0xD4E5F0);
-        if(pct)round_rect(v.x+12,v.y+48,(v.w-24)*pct/100,6,3,0x3989CA);
+        round_rect(v.x+70,v.y+48,v.w-82,6,3,0xD4E5F0);
+        if(pct)round_rect(v.x+70,v.y+48,(v.w-82)*pct/100,6,3,0x3989CA);
     }
     auto sec=home_security(b);round_rect(sec.x,sec.y,sec.w,sec.h,8,0xC9E9E8);
     app_icon(sec.x+8,sec.y+4,8,24);
@@ -1868,6 +1893,17 @@ void show_files(const char* path,const FileRow* rows,unsigned count,unsigned sel
  update_file_page();open_window(Window::Files);repaint();}
 void show_files_home(const FilesHome& info){
     if(!desktop||modal())return;
+    // Only replace the untouched factory placement on spacious screens.
+    // User-moved, maximized or snapped windows keep their geometry.
+    auto& place=placements[unsigned(Window::Files)];
+    if(fb_w>=1200&&fb_h>=700&&!place.arranged()){
+        auto n=place.normal;
+        if(n.x==80&&n.y==48&&n.w==int(fb_w)-160&&n.h==int(fb_h)-180){
+            int w=int(fb_w)*68/100,h=int(fb_h)*64/100;
+            auto area=workspace();
+            place.reset({(int(fb_w)-w)/2,area.y+(area.h-h)/2,w,h},area);
+        }
+    }
     home_info=info;files_home=true;open_window(Window::Files);repaint();
 }
 bool files_home_visible(){return active_overlay==Overlay::Files&&home_layout();}

@@ -27,7 +27,7 @@ scenario+="{!screendump $tmp/tasks.ppm}{w:1}"
 scenario+=$'{!sendkey esc}{w:1}'
 scenario+=$'{!sendkey ctrl-t}{w:1}intro off\n{w:1}intro\n{w:1}intro preview\n{w:0.20}'
 scenario+="{!screendump $tmp/welcome.ppm}{w:2}"
-scenario+=$'{!sendkey ctrl-t}{w:1}ls\n{w:1}files home\n{w:2}'
+scenario+=$'{!sendkey ctrl-t}{w:1}ls\n{w:1}desktop\n{w:1}{!sendkey f1}{w:1}{!sendkey tab}{!sendkey tab}{!sendkey tab}{!sendkey tab}\n{w:2}'
 scenario+="{!screendump $tmp/files-home.ppm}{w:1}"
 scenario+=$'{!sendkey ctrl-t}{w:1}files icons\n{w:2}'
 # Preserve diagnostics even if the guest scenario times out.
