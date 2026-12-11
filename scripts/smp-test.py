@@ -17,7 +17,7 @@ script = ("ci\nheslo1\nheslo1\nsmp-pc\n\n{w:3}ci\nheslo1\n{w:4}"
           "par 4\n{w:25}"
           "run fputest\n{w:6}"
           "bg par 3\n{w:1}"                                   # computing on other cores while the kernel works
-          "echo jadra > /home/ci/a.txt\n{w:1}cat /home/ci/a.txt\n{w:1}"
+          "echo jadra > /Users/ci/a.txt\n{w:1}cat /Users/ci/a.txt\n{w:1}"
           "run spawner\n{w:12}"
           "par 2\n{w:15}"
           "par 4 sys\n{w:20}"
@@ -41,7 +41,7 @@ cores = os.cpu_count() or 1
 if cores >= 2: expect(speed >= 1.4, f"real speed-up on {cores} host cores ({speed:.2f}x)")
 else: print(f"  skip  speed-up (host has 1 core, measured {speed:.2f}x)")
 expect("vsechny vysledky sedi, FPU stav je izolovany" in log, "FPU/SSE state isolated between threads on different cores")
-expect("ci@smp-pc /home/ci > cat /home/ci/a.txt\njadra" in log, "files work while other cores compute")
+expect("ci@smp-pc /Users/ci > cat /Users/ci/a.txt\njadra" in log, "files work while other cores compute")
 expect("crash skoncil s kodem" in log and "ja zijem dal" in log, "a crashing process on one core does not take the system down")
 expect("par file: 4 procesu, 1536 KiB zapsano a overeno" in log and "chyb 0" in log,
        "four processes write, read back and delete files at once (VFS outside the big lock)")
