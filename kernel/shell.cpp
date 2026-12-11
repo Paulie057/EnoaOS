@@ -537,12 +537,10 @@ void cmd_cpu(const char*) {
     kprintf("  jader: %d bezi z %u v ACPI, LAPIC timer %u tiku/ms\n", cpu_count, acpi::info().cpu_count,
             lapic::timer_ticks_per_ms());
     for (int i = 0; i < cpu_count; i++) {
-        uint64_t t = cpus[i].ticks ? cpus[i].ticks : 1;
-        uint64_t busy = cpus[i].idle_ticks >= t ? 0 : 100 - cpus[i].idle_ticks * 100 / t;
-        kprintf("  CPU %d  APIC %-3u %s  vytizeni od startu ~%lu %%, probuzeni IPI %lu\n", i, cpus[i].apic_id,
-                i ? "AP " : "BSP", busy, cpus[i].wakeups);
+        kprintf("  CPU %d  APIC %-3u %s  timer %lu, idle wakeups %lu, IPI %lu\n",
+            i,cpus[i].apic_id,i?"AP ":"BSP",cpus[i].ticks,cpus[i].idle_ticks,cpus[i].wakeups);
     }
-    kprintf("  zamek jadra: %lu cekani\n", bkl::contention());
+    kprintf("  zamek jadra: %lu cekani (perf 5: vzorkovane vytizeni CPU)\n", bkl::contention());
 }
 
 void cmd_acpi(const char*) {
