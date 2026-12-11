@@ -24,6 +24,7 @@
 #include "sys/appearance.h"
 #include "sys/installer.h"
 #include "sys/guides.h"
+#include "sys/studio.h"
 #include "sys/system.h"
 #include "sys/updater.h"
 #include "sys/update_channel.h"
@@ -50,6 +51,9 @@ const enoa::BootInfo* boot;
 constexpr int LINE_MAX = 320;   // long enough for a typed license key
 char history[LINE_MAX];
 char cwd[vfs::PATH_MAX] = "/";
+char studio_project[vfs::PATH_MAX]{};
+void cmd_studio(const char*);
+void cmd_jarvis(const char*);
 
 void prompt() {
     const users::User* u = users::current();
@@ -322,7 +326,7 @@ void browser_key(uint8_t c) {
 // 0 = ordinary shell input, 1 = handled by desktop, 2 = logout requested.
 int desktop_input(int c) {
     if(c>=256){desktop_action(c);return 1;}
-    if(c==5){guides::studio("");return 1;}
+    if(c==5){cmd_studio("");return 1;}
     if(c==11 && sys_info::live()){guides::install();return 1;}
     if(c==2){cmd_web("");return 1;}
     if(c==29){navigate("enoa:sit");return 1;}
@@ -674,6 +678,37 @@ void run_program(const char* line, bool background) {
     kset_color(color::GREY); kprintf("  [%s skoncil s kodem %d]\n", name, code); kreset_color();
 }
 
+void cmd_studio(const char* arg){
+    if(!strcmp(arg,"web")){guides::studio("");return;}
+    char path[vfs::PATH_MAX]{};
+    const auto* user=users::current();
+    if(!*arg){
+        if(!guides::studio_project(path))return;
+    }else if(!strncmp(arg,"new ",4)){
+        char type[12];unsigned n=0;const char* p=arg+4;
+        while(p[n]&&p[n]!=' '&&n<sizeof(type)-1){type[n]=p[n];++n;}type[n]=0;
+        studio::Kind kind;
+        if(p[n]!=' '||!studio::parse_kind(type,kind)){err("  studio new c|lua|web|empty JMENO\n");return;}
+        p+=n;while(*p==' ')++p;
+        int e=studio::create(user,p,kind,path);
+        if(e){err("  studio: %s\n",vfs::strerror(e));return;}
+    }else{
+        const char* id=!strncmp(arg,"open ",5)?arg+5:arg;
+        vfs::Inode node;
+        if(!studio::project_path(user,id,path)||!vfs::lookup(path,node)||!node.dir){
+            err("  studio: projekt nenalezen (studio new c JMENO)\n");return;
+        }
+    }
+    // User programs use the existing native ANSI editor, not a second editor
+    // implementation inside the kernel. Keep last project for Jarvis.
+    if(strlen(path)>process::ARGS_MAX){err("  studio: cesta je prilis dlouha\n");return;}
+    memcpy(studio_project,path,strlen(path)+1);
+    char command[vfs::PATH_MAX+8];ksnprintf(command,sizeof(command),"code %s",path);
+    {IrqGuard g;console::show_terminal(true);console::set_terminal_title("Enoa Studio IDE");}
+    kprintf("  Studio: %s\n",path);
+    run_program(command,false);
+    {IrqGuard g;console::set_terminal_title("Enoa Terminal");}
+}
 void cmd_kill(const char* arg) {
     Process* p = process::find((int)parse_u64(arg));
     if (!p || p->exited) { err("  proces nenalezen\n"); return; }
@@ -1276,7 +1311,7 @@ const Cmd CMDS[] = {
     {"bundles",  cmd_bundles,  "baliky aplikaci (bundles install JMENO)"},
     {"apps",     cmd_apps,     "seznam nainstalovanych aplikaci"},
     {"appinstall",cmd_appinstall,"instaluj vlastni ELF64 (JMENO SOUBOR; admin)"},
-    {"studio",guides::studio,"vizualni tvorba webove stranky"},
+    {"studio",cmd_studio,"Enoa Studio IDE (new c|lua|web|empty JMENO; open JMENO; web)"},
     {"install",  cmd_install,  "instalace z ISO na disk (live rezim)"},
     {"update",   cmd_update,   "aktualizace systemu (status, apply, rollback)"},
     {"disks",    cmd_disks,    "disky, oddily, souborovy system"},
@@ -1510,6 +1545,7 @@ void run(const enoa::BootInfo* bi) {
 void session() {
     web_url[0]=0; back_count=0; browse_clipboard[0]=0;
     logout_requested = false;
+    studio_project[0]=0;
     refresh_desktop();
     kprintf("\nEnoa Terminal - vlastni prikazovy radek EnoaOS\n");
     kprintf("\nNapis ");
