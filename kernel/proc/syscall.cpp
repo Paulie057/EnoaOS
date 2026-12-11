@@ -4,6 +4,7 @@
 #include "syscall.h"
 #include "../../common/ewcl_console.h"
 #include "../../common/ewcl_file.h"
+#include "../../common/ewcl_vm.h"
 #include "../lib/bkl.h"
 #include "process.h"
 #include "../../common/syscalls.h"
@@ -503,6 +504,31 @@ static void ewcl_dispatch(Process* p,InterruptFrame* f){
         if(a[0]==1||a[0]==2)result=2;
         else if(file_slot(a[0])>=0)result=1;
         else p->ewcl_error=6;
+        break;
+    case ewcl::VirtualAlloc:{
+        if(a[0]||a[2]!=ewcl_vm::COMMIT_RESERVE||!a[1]||a[1]>ewcl_vm::MAX_BLOCK||
+           (a[3]!=ewcl_vm::READONLY&&a[3]!=ewcl_vm::READWRITE)){
+            p->ewcl_error=87;break;
+        }
+        result=p->ewcl_regions.allocate(a[1],a[3],[&](uint32_t va){return !vmm::translate(p->as,va);},
+            [&](uint32_t va,uint32_t protect){
+                uint64_t phys=pmm::alloc_page();
+                if(!phys)return false;
+                memset(pmm::phys_to_virt(phys),0,4096);
+                if(!vmm::map(p->as,va,phys,vmm::USER|vmm::NX|(protect==ewcl_vm::READWRITE?vmm::WRITE:0))){
+                    pmm::free_page(phys);return false;
+                }
+                return true;
+            },[&](uint32_t va){if(auto phys=vmm::unmap(p->as,va))pmm::free_page(phys);});
+        if(!result)p->ewcl_error=8;
+        break;
+    }
+    case ewcl::VirtualFree:
+        if(a[1]||a[2]!=ewcl_vm::RELEASE){p->ewcl_error=87;break;}
+        result=p->ewcl_regions.release(a[0],[&](uint32_t va){
+            if(auto phys=vmm::unmap(p->as,va))pmm::free_page(phys);
+        })?1:0;
+        if(!result)p->ewcl_error=487;
         break;
     case ewcl::GetLastError:result=p->ewcl_error;break;
     case ewcl::SetLastError:p->ewcl_error=a[0];break;
