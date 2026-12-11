@@ -16,6 +16,7 @@ struct User {
     char home[64];
 };
 
+int ensure_profile(const User& user);                // idempotent; retains legacy home paths
 bool configured();                                   // /etc/passwd exists with >= 1 user
 bool valid_name(const char* name);
 int  add(const char* name, const char* password, bool admin);   // vfs error code
