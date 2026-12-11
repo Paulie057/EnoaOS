@@ -46,6 +46,7 @@ bool      desktop = false, visible = true;
 console::Overlay active_overlay = console::Overlay::None;
 wm::Stack windows;
 bool composing_terminal=false;
+char terminal_title[32]="Enoa Terminal";
 bool desktop_menu=false;
 unsigned selection, settings_selection;
 using wm::Window;
@@ -485,7 +486,7 @@ void paint_terminal() {
     round_rect(win_x + 1, win_y + 1, win_w - 2, win_h - 2, 9, TERM_BG);
     unsigned title=windows.focused()==Window::Terminal?0x20324A:0x1B2939;
     console::fill_rect(win_x+1,win_y+1,win_w-2,TITLE_H-1,title);
-    text(win_x+12,win_y+8,"Enoa Terminal",0xE6EDF7,title);
+    text(win_x+12,win_y+8,terminal_title,0xE6EDF7,title);
     title_controls(win_x,win_y,win_w,Window::Terminal);
     composing_terminal=true;
     redraw_rows(1, nrows);
@@ -1077,6 +1078,10 @@ void set_desktop(bool enabled) {
 bool desktop_enabled() { return desktop; }
 bool terminal_visible() { return !desktop || (visible && active_overlay == Overlay::None); }
 
+void set_terminal_title(const char* title){
+    unsigned i=0;for(;title&&title[i]&&i<sizeof(terminal_title)-1;i++)terminal_title[i]=title[i];
+    terminal_title[i]=0;if(desktop)repaint();
+}
 void show_terminal(bool show) {
     if (!desktop) return;
     desktop_menu=false;
