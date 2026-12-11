@@ -14,6 +14,11 @@ mkdir -p "$(dirname "$out")"
 scenario=$'demo\nlocalpass\nlocalpass\nenoa-dev\n\n{w:3}demo\nlocalpass\n{w:3}'
 scenario+=$'{!sendkey ctrl-t}{w:1}mkdir Desktop/Workspace\n{w:1}echo EnoaOS developer notes > Desktop/notes.txt\n{w:1}ls Desktop\n{w:1}desktop\n{w:2}'
 scenario+="{!screendump $tmp/plain.ppm}{w:1}"
+scenario+=$'{!sendkey f1}{w:2}'
+scenario+="{!screendump $tmp/start.ppm}{w:1}"
+scenario+=$'{!sendkey esc}{w:1}{!sendkey f2}{w:2}'
+scenario+="{!screendump $tmp/settings.ppm}{w:1}"
+scenario+=$'{!sendkey esc}{w:1}'
 scenario+=$'{!sendkey ctrl-t}{w:1}intro off\n{w:1}intro\n{w:1}intro preview\n{w:0.20}'
 scenario+="{!screendump $tmp/welcome.ppm}{w:2}"
 scenario+=$'{!sendkey ctrl-t}{w:1}ls\n{w:1}files icons\n{w:2}'
@@ -31,6 +36,13 @@ import sys
 Image.open(sys.argv[1]).save(sys.argv[2])
 PY
 cp "$tmp/current.png" "$out.png"
+python3 - "$tmp" "$out" <<'PY'
+from PIL import Image
+import sys
+for name in ("start", "settings"):
+    with Image.open(f"{sys.argv[1]}/{name}.ppm") as im:
+        im.save(f"{sys.argv[2]}-{name}.png")
+PY
 # The preview is the same renderer as the authenticated welcome, with no audio.
 if test -s "$tmp/welcome.ppm"; then
     python3 - "$tmp/welcome.ppm" "$out-welcome.png" <<'PY'
