@@ -37,3 +37,7 @@ EWCL dependency: CI run 48777495346 passed host tests but failed to compile the 
 ## Status and screenshot
 
 `security status` exposes the actual prototype capabilities and explicitly reports that real-time protection and quarantine are not implemented. CI captures the guest terminal showing the status and the harmless fixture scan. No change to enforcement or signature trust is implied.
+
+## Native desktop center
+
+The Start menu Ochrana entry and `security open` open a retained native Security window. The status shows manual-only SHA-512 fixture scanning, real-time protection inactive, quarantine unavailable, and the most recent scan verdict in the current login session. It does not expose a path or treat a no-match as proof of safety. The session state is reset at login. Terminal scanning remains the only way to run a scan; no automatic action or quarantine is added. CI captures the actual guest center after the harmless test match and preserves file bytes.

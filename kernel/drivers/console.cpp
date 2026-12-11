@@ -62,6 +62,7 @@ Window window_for(Overlay o) {
     case Overlay::Browser: return Window::Browser;
     case Overlay::Settings: return Window::Settings;
     case Overlay::Assistant: return Window::Assistant;
+    case Overlay::Security: return Window::Security;
     default: return Window::None;
     }
 }
@@ -73,6 +74,7 @@ void sync_focus() {
     case Window::Browser: active_overlay=Overlay::Browser; break;
     case Window::Settings: active_overlay=Overlay::Settings; selection=settings_selection; break;
     case Window::Assistant: active_overlay=Overlay::Assistant; break;
+    case Window::Security: active_overlay=Overlay::Security; break;
     default: active_overlay=Overlay::None; break;
     }
 }
@@ -105,6 +107,7 @@ int minimum_height(Window id){
     case Window::Browser:return 180;
     case Window::Settings:return 196;
     case Window::Assistant:return 196;
+    case Window::Security:return 196;
     default:return 96;
     }
 }
@@ -391,6 +394,7 @@ void reset_placements() {
     reset(Window::Settings,{(w-sw)/2,sy,sw,sh});
     int jw=w>=800?640:w-32,jh=area.h>=340?340:area.h;
     reset(Window::Assistant,{(w-jw)/2,area.y+(area.h-jh)/2,jw,jh});
+    reset(Window::Security,{(w-jw)/2,area.y+(area.h-jh)/2,jw,jh});
 }
 void layout() {
     view_x=view_y=0;
@@ -436,6 +440,7 @@ void paint_status() {
             case console::Overlay::Browser: title="Web"; break;
             case console::Overlay::Settings: title="Nastavení"; break;
             case console::Overlay::Assistant: title="EnoaK"; break;
+            case console::Overlay::Security: title="Ochrana"; break;
             case console::Overlay::Start: title="Aplikace"; break;
             default: if(visible) title="Terminál"; break;
             }
@@ -705,6 +710,47 @@ void paint_assistant(){
     const char* labels[]={"Verze","Paměť","Projekt"};
     for(unsigned i=0;i<3;i++){auto r=assistant_card(b,i);round_rect(r.x,r.y,r.w,r.h,6,0x28485D);text(r.x+8,r.y+6,labels[i],0xD4F5F0,0x28485D);}
 }
+console::SecurityResult security_result=console::SecurityResult::NotScanned;
+void paint_security(){
+    const auto b=window_box(Window::Security);
+    constexpr unsigned bg=0x142434,header=0x203D4E,card=0x1D3043,muted=0xA6B9CB;
+    shadow(b.x,b.y,b.w,b.h);round_rect(b.x,b.y,b.w,b.h,12,bg);
+    console::fill_rect(b.x,b.y,b.w,32,header);
+    text(b.x+12,b.y+8,"Enoa Security",0xE2F3F4,header);
+    title_controls(b.x,b.y,b.w,Window::Security);
+    const char* verdict="Zatím neproběhla kontrola";
+    unsigned tint=muted;
+    switch(security_result){
+    case console::SecurityResult::TestMatch: verdict="Nalezena testovací signatura";tint=0xFFC878;break;
+    case console::SecurityResult::NoKnownMatch: verdict="Bez známé shody (ne záruka)";break;
+    case console::SecurityResult::Error: verdict="Kontrola nebyla dokončena";tint=0xFFC878;break;
+    default:break;
+    }
+    const bool roomy=b.h>=284&&b.w>=500;
+    if(roomy){
+        scaled_text(b.x+20,b.y+48,"Přehled ochrany",0xE2F3F4,2);
+        round_rect(b.x+16,b.y+92,b.w-32,54,8,card);
+        text(b.x+28,b.y+101,"OCHRANA V REÁLNÉM ČASE",muted,card);
+        text(b.x+28,b.y+123,"Neaktivní - vývojová verze",0xFFC878,card);
+        unsigned cw=(b.w-40)/2;
+        round_rect(b.x+16,b.y+154,cw,54,8,card);
+        round_rect(b.x+24+cw,b.y+154,cw,54,8,card);
+        text(b.x+28,b.y+163,"Signatury",muted,card);
+        text(b.x+28,b.y+185,"1 testovací SHA-512",0xDCEAF5,card);
+        text(b.x+36+cw,b.y+163,"Karanténa",muted,card);
+        text(b.x+36+cw,b.y+185,"Není dostupná",0xFFC878,card);
+        text(b.x+20,b.y+222,"Poslední ruční kontrola v relaci:",muted,bg);
+        text(b.x+20,b.y+244,verdict,tint,bg);
+    }else{
+        text(b.x+16,b.y+44,"Ruční kontrola | vývojová verze",muted,bg);
+        text(b.x+16,b.y+64,"Ochrana v reálném čase: neaktivní",0xFFC878,bg);
+        text(b.x+16,b.y+84,"Signatury: 1 testovací SHA-512",0xDCEAF5,bg);
+        text(b.x+16,b.y+104,"Karanténa: není dostupná",0xFFC878,bg);
+        text(b.x+16,b.y+124,"Poslední kontrola:",muted,bg);
+        text(b.x+16,b.y+144,verdict,tint,bg);
+    }
+    if(b.h>=196)text(b.x+16,b.y+b.h-23,"Terminál: secscan SOUBOR | Esc",muted,bg);
+}
 void paint_start() {
  auto b=launcher_box();unsigned x=b.x,y=b.y,w=b.w;bool large=b.h>200;
  shadow(x,y,w,b.h);round_rect(x,y,w,b.h,18,0x31435E);round_rect(x+1,y+1,w-2,b.h-2,17,0x121E32);
@@ -719,7 +765,10 @@ void paint_start() {
  if(large)text(xx+(cw-strlen(labels[i])*8)/2,cy+64,labels[i],0xDDEAFF,bg);
  else text(xx+(cw-strlen(labels[i])*8)/2,cy+48,labels[i],0xDDEAFF,bg);
  }
- unsigned fy=y+b.h-44;menu_item(x+16,fy,(w-40)/2,"Odhlasit",2);menu_item(x+24+(w-40)/2,fy,(w-40)/2,"Vypnout",3);
+ unsigned fy=y+b.h-44,fw=(w-48)/3;
+ menu_item(x+16,fy,fw,"Ochrana",8);
+ menu_item(x+24+fw,fy,fw,"Odhlasit",2);
+ menu_item(x+32+2*fw,fy,fw,"Vypnout",3);
 }
 
 Surface browser_box() {
@@ -1090,6 +1139,7 @@ void paint_desktop() {
     case Window::Files: paint_files(); break;
     case Window::Browser: paint_browser(); break;
     case Window::Assistant: paint_assistant(); break;
+    case Window::Security: paint_security(); break;
     case Window::Settings:
         selection=settings_selection; paint_settings(); selection=saved_selection; break;
     default: break;
@@ -1261,6 +1311,11 @@ void toggle_start() {
     repaint();
 }
 
+void show_security(SecurityResult result){
+    if(!desktop)return;
+    security_result=result;
+    open_window(Window::Security);repaint();
+}
 void show_assistant(const char* question,const char* answer){
     if(!desktop)return;
     auto copy=[](char* dst,unsigned cap,const char* src){
@@ -1283,7 +1338,7 @@ void show_settings(const char* layout, const char* wallpaper, const char* editio
 
 void select_item(unsigned index) {
     if (active_overlay == Overlay::None) return;
-    selection = index % (active_overlay == Overlay::Start ? 8 : 2);
+    selection = index % (active_overlay == Overlay::Start ? 9 : 2);
     if(active_overlay==Overlay::Settings) settings_selection=selection;
     repaint();
 }
@@ -1737,7 +1792,10 @@ int pointer_event(int dx,int dy,uint8_t b){
  }else if(active_overlay==Overlay::Start){auto b=launcher_box();int cy=b.y+(b.h>200?84:48),cw=(b.w-56)/4,ch=b.h>200?92:66;
  if(b.contains(mx,my)){if(my>=b.y+12&&my<b.y+40&&mx>=b.x+b.w-216&&mx<b.x+b.w-16){selection=mx>=b.x+b.w-112?6:7;key='\n';}
  else if(my>=cy&&my<cy+ch){for(unsigned i=0;i<4;i++)if(mx>=b.x+16+int(i)*(cw+8)&&mx<b.x+16+int(i)*(cw+8)+cw){unsigned order[]={0,4,5,1};selection=order[i];key='\n';}}
- else if(my>=b.y+b.h-44&&my<b.y+b.h-16){selection=mx<b.x+b.w/2?2:3;key='\n';}}
+ else if(my>=b.y+b.h-44&&my<b.y+b.h-16){int fw=(b.w-48)/3;
+    if(mx>=b.x+16&&mx<b.x+16+fw){selection=8;key='\n';}
+    else if(mx>=b.x+24+fw&&mx<b.x+24+2*fw){selection=2;key='\n';}
+    else if(mx>=b.x+32+2*fw&&mx<b.x+32+3*fw){selection=3;key='\n';}}}
  else {sync_focus();repaint();}}
  else if(active_overlay==Overlay::Assistant){
     auto box=window_box(Window::Assistant);

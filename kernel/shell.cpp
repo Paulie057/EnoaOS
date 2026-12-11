@@ -61,6 +61,8 @@ char cwd[vfs::PATH_MAX] = "/";
 char studio_project[vfs::PATH_MAX]{};
 void cmd_studio(const char*);
 void cmd_assistant(const char*);
+void cmd_security(const char*);
+console::SecurityResult last_security_result=console::SecurityResult::NotScanned;
 void assistant_key(int);
 char assistant_input[160]{},assistant_reply[640]{};
 bool assistant_confirm=false;
@@ -358,8 +360,9 @@ int desktop_input(int c) {
     if(view==console::Overlay::Assistant&&c!=4&&c!=20){assistant_key(c);return 1;}
     if (view == console::Overlay::None || c == 4 || c == 20) {assistant_confirm=false;return 0;}
     if (c == 27) { IrqGuard g; console::minimize_focused(); return 1; }
+    if(view==console::Overlay::Security)return 1;
     unsigned index = console::selected_item();
-    unsigned count = view == console::Overlay::Start ? 8 : 2;
+    unsigned count = view == console::Overlay::Start ? 9 : 2;
     if (c == 16 || c == 14 || c == '\t') {
         IrqGuard g;
         console::select_item((index + (c == 16 ? count - 1 : 1)) % count);
@@ -376,6 +379,7 @@ int desktop_input(int c) {
         case 5: cmd_web(""); return 1;
         case 6: cmd_assistant(""); return 1;
         case 7: cmd_studio(""); return 1;
+        case 8: cmd_security("open"); return 1;
         }
     } else if (index == 0) {
         bool cz = keyboard::layout() != keyboard::Layout::CZ;
@@ -1074,8 +1078,13 @@ void cmd_wallpaper(const char* arg) {
 }
 
 void cmd_security(const char* arg){
-    if(*arg&&strcmp(arg,"status")){
-        kprintf("  Pouziti: security status | secscan SOUBOR\n");return;
+    if(!strcmp(arg,"open")||(!*arg&&console::desktop_enabled())){
+        kprintf("  Enoa Security: opening desktop center\n");
+        IrqGuard g;console::set_desktop(true);
+        if(console::desktop_enabled()){console::show_security(last_security_result);return;}
+    }
+    if(*arg&&strcmp(arg,"status")&&strcmp(arg,"open")){
+        kprintf("  Pouziti: security open|status | secscan SOUBOR\n");return;
     }
     kset_color(color::ORANGE);kprintf("  === Enoa Security ===\n");kreset_color();
     kprintf("  Rezim: manualni kontrola (read-only)\n");
@@ -1086,6 +1095,7 @@ void cmd_security(const char* arg){
     kprintf("  Bez shody neznamena bezpecny soubor.\n");
 }
 void cmd_secscan(const char* arg){
+    last_security_result=console::SecurityResult::Error;
     char path[vfs::PATH_MAX];vfs::Inode node;
     if(!*arg||!resolve(arg,path)||!vfs::lookup(path,node)||node.dir){
         err("  secscan: soubor nenalezen\n");return;
@@ -1101,6 +1111,7 @@ void cmd_secscan(const char* arg){
     vfs::close(file);kfree(buf);
     if(result.verdict==security_scan::Verdict::TooLarge){err("  secscan: preskoceno (limit 128 MiB)\n");return;}
     if(result.verdict==security_scan::Verdict::ReadError){err("  secscan: nekompletni cteni\n");return;}
+    last_security_result=result.verdict==security_scan::Verdict::TestMatch?console::SecurityResult::TestMatch:console::SecurityResult::NoKnownMatch;
     char hex[129];const char* digits="0123456789abcdef";
     for(unsigned i=0;i<64;i++){hex[i*2]=digits[result.digest[i]>>4];hex[i*2+1]=digits[result.digest[i]&15];}
     hex[128]=0;
@@ -1633,7 +1644,7 @@ const Cmd CMDS[] = {
     {"wallpaper",cmd_wallpaper,"tapeta plochy (od edice Osobni)"},
     {"bundles",  cmd_bundles,  "baliky aplikaci (bundles install JMENO)"},
     {"apps",     cmd_apps,     "seznam nainstalovanych aplikaci"},
-    {"security", cmd_security, "Enoa Security: stav ochrany"},
+    {"security", cmd_security, "Enoa Security: centrum ochrany (open|status)"},
     {"secscan",  cmd_secscan,  "Enoa Security: testovaci kontrola souboru"},
     {"peimports",cmd_peimports,"EWCL staticke importy funkci PE (bez spusteni)"},
     {"pecheck",  cmd_pecheck,  "EWCL izolovane mapovani (move SOUBOR; bez spusteni)"},
@@ -1888,6 +1899,7 @@ void run(const enoa::BootInfo* bi) {
 void session() {
     web_url[0]=0; back_count=0; browse_clipboard[0]=0;
     logout_requested = false;
+    last_security_result=console::SecurityResult::NotScanned;
     studio_project[0]=0;assistant_input[0]=assistant_reply[0]=0;assistant_confirm=false;assistant_decoder.reset();
     refresh_desktop();
     kprintf("\nEnoa Terminal - vlastni prikazovy radek EnoaOS\n");
