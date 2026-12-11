@@ -35,6 +35,7 @@ jobs:
           make iso update
 
       - name: Capture current developer desktop (QEMU)
+        continue-on-error: true
         run: bash scripts/desktop-screenshot.sh build/enoaos.img /usr/share/OVMF/OVMF_CODE_4M.fd /usr/share/OVMF/OVMF_VARS_4M.fd build/desktop-current
 
       - name: Upload current desktop screenshot
@@ -44,6 +45,7 @@ jobs:
           name: enoaos-desktop-current
           path: |
             build/desktop-current.png
+            build/desktop-current-plain.png
             build/desktop-current.serial.txt
           if-no-files-found: warn
           retention-days: 30
