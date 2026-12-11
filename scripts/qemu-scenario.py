@@ -19,6 +19,7 @@ ap.add_argument("--nvme", action="append", default=[], help="attach a raw image 
 ap.add_argument("--nvme4k", action="append", default=[], help="attach a raw image as an NVMe disk with 4 KiB sectors")
 ap.add_argument("--usb-stick", help="raw image (e.g. the ISO) as a bootable USB flash drive; implies --usb")
 ap.add_argument("--device", action="append", default=[], help="extra -device (repeatable)")
+ap.add_argument("--audio-wav", help="capture guest AC97 output in a WAV file")
 ap.add_argument("--qdrive", action="append", default=[], help="extra -drive (repeatable)")
 ap.add_argument("--usb-bare", action="store_true", help="xHCI controller only, devices come from --device")
 ap.add_argument("--secure-boot", action="store_true", help="SMM machine for OVMF_CODE_4M.secboot.fd (pass enrolled vars)")
@@ -59,6 +60,7 @@ if a.usb_stick:
 if a.cdrom: cmd += ["-cdrom", a.cdrom, "-boot", "order=d"]
 for d in a.qdrive: cmd += ["-drive", d]          # after the built-in controllers, so their buses exist
 for d in a.device: cmd += ["-device", d]
+if a.audio_wav: cmd += ["-audiodev", "wav,id=welcome,path=" + a.audio_wav, "-device", "AC97,audiodev=welcome"]
 q = subprocess.Popen(cmd)
 time.sleep(a.boot_wait)
 def mon(c):
@@ -83,7 +85,11 @@ for part in re.split(r"(\{[wm]:[-0-9.,]+\}|\{![^}]*\})", " ".join(a.script)):
 time.sleep(a.end_wait)
 if q.poll() is None:
     mon("screendump " + a.out + ".ppm"); time.sleep(0.5)
-    q.kill(); q.wait()
+    if a.audio_wav:
+        mon("quit")
+        try: q.wait(timeout=5)
+        except subprocess.TimeoutExpired: q.kill(); q.wait()
+    else: q.kill(); q.wait()
     try:
         from PIL import Image; Image.open(a.out + ".ppm").save(a.out + ".png")
     except ImportError:
