@@ -24,7 +24,7 @@ struct alignas(64) Cpu {
     volatile bool wake_sent;    // a RESCHEDULE IPI is on its way (cleared by the handler)
     uint64_t wakeups;           // RESCHEDULE IPIs received
     // GDT + TSS
-    alignas(16) uint64_t gdt[7];
+    alignas(16) uint64_t gdt[8];
     struct [[gnu::packed]] Tss {
         uint32_t reserved0;
         uint64_t rsp[3];
