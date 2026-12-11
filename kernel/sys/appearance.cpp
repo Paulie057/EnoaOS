@@ -2,6 +2,7 @@
 // Copyright (c) 2026 EnoaSoft. All rights reserved.
 #include "appearance.h"
 #include "../../common/app_layout.h"
+#include "../../common/elf_image.h"
 #include "fs_policy.h"
 #include "license.h"
 #include "../drivers/console.h"
@@ -149,8 +150,8 @@ int install_local(const char* name,const char* source){
     if(node.size<64||node.size>16*1024*1024)return vfs::E_INVAL;
     uint8_t* bytes;uint64_t size;
     if(!vfs::read_all(source,&bytes,&size))return vfs::E_IO;
-    bool native=size>=64&&!memcmp(bytes,"\x7f" "ELF",4)&&bytes[4]==2&&bytes[5]==1&&bytes[6]==1&&
-        bytes[16]==2&&bytes[17]==0&&bytes[18]==0x3e&&bytes[19]==0;
+    elf_image::Image image;
+    bool native=elf_image::validate(bytes,size,image)&&image.abi==elf_image::Abi::X86_64;
     if(!native){kfree(bytes);return vfs::E_INVAL;}
     fs_policy::Grant g(fs_policy::SYSTEM);
     int e=ensure_layout();
