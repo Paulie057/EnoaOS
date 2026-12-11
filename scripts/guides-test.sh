@@ -11,6 +11,6 @@ scenario=(python3 scripts/qemu-scenario.py --ovmf-code "$2" --ovmf-vars "$3" --n
 mtype -i "$disk@@1M" ::/etc/setup.lang | grep -Fx en
 mtype -i "$disk@@1M" ::/etc/keymap | grep -Fx us
 "${scenario[@]}" "$tmp/session" --boot-wait 20 --end-wait 5 -- $'designer\nlocalpass\nlocalpass\n{w:2}designer\nlocalpass\n{w:2}studio\n3\n2\nportfolio\n\n'
-mtype -i "$disk@@1M" ::/home/designer/portfolio.html > "$tmp/project"
+mtype -i "$disk@@1M" ::/Users/designer/portfolio.html > "$tmp/project"
 grep -Fq '#dfa665' "$tmp/project"
 grep -Fq 'Projekt 3' "$tmp/project"
