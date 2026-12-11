@@ -59,7 +59,7 @@ bool copy_str(uint64_t ptr, char* out, int max) {
 }
 
 int64_t sys_spawn(uint64_t name_ptr, uint64_t args_ptr) {
-    char name[64], args[process::ARGS_MAX + 1] = "";
+    char name[vfs::PATH_MAX], args[process::ARGS_MAX + 1] = "";
     if (!copy_str(name_ptr, name, sizeof(name))) return sys::E_FAULT;
     if (args_ptr && !copy_str(args_ptr, args, sizeof(args))) return sys::E_FAULT;
     const char* err;
