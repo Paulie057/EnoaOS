@@ -4,6 +4,7 @@
 #include "../lib/string.h"
 #include "../lib/print.h"
 #include "../../common/utf8.h"
+#include "../../common/profile.h"
 
 namespace {
 
@@ -518,9 +519,23 @@ void paint_settings() {
     text(x + 16, y + 204, "Šipky / Enter | Esc zpět", 0x8FA6C4, TERM_BG);
 }
 
+// Shared geometry for drawing and hit testing the file manager navigation.
+constexpr unsigned PLACE_TOP=144, PLACE_H=26;
+unsigned files_sidebar_width() {
+    return files_width()>=640 && files_height()>=220 && !file_editing && !file_preview[0] ? 152 : 0;
+}
+unsigned files_place_count() {
+    if(!files_sidebar_width()) return 0;
+    unsigned room=(files_height()-32-PLACE_TOP)/PLACE_H;
+    unsigned total=2+profile::QUICK_COUNT;
+    return room<total?room:total;
+}
+int files_place_key(unsigned i) {
+    return i==0?23:i==1?24:int(profile::FOLDERS[i-2].key);
+}
 void paint_files(){
  unsigned x=files_x,y=files_y,w=files_width(),h=files_height();
- unsigned side=w>=640?152:0;
+ unsigned side=files_sidebar_width();
  shadow(x,y,w,h);round_rect(x,y,w,h,12,TERM_BG);
  console::fill_rect(x,y,w,32,0x20324A);text(x+16,y+8,"Enoa Soubory",0xFFFFFF,0x20324A);
  text(x+w-64,y+8,"_    x",0xFFFFFF,0x20324A);
@@ -528,7 +543,18 @@ void paint_files(){
  if(w>=600){text(x+224,y+46,"+ Slozka",0x8ABFFF,TERM_BG);text(x+328,y+46,"Kopirovat",0x8ABFFF,TERM_BG);text(x+440,y+46,"Vlozit",0x8ABFFF,TERM_BG);}
  console::fill_rect(x+12,y+72,w-24,28,0x19263B);
  char path[256];unsigned limit=(w-48)/8;if(limit>255)limit=255;unsigned k=0;for(;file_path[k]&&k<limit;k++)path[k]=file_path[k];path[k]=0;text(x+24,y+78,path,0xFFFFFF,0x19263B);
- if(side){text(x+24,y+120,"PROSTOR",0x758FAF,TERM_BG);text(x+24,y+156,"Domov",0xBBD8FF,TERM_BG);text(x+24,y+192,"Pocitac",0xBBD8FF,TERM_BG);console::fill_rect(x+side,y+110,1,h-150,0x243650);}
+ if(side){
+    round_rect(x+8,y+108,side-16,h-138,7,0x18263A);
+    scaled_text(x+20,y+116,"RYCHLÝ PŘÍSTUP",0x8FA6C4,1);
+    for(unsigned i=0;i<files_place_count();i++){
+        unsigned yy=y+PLACE_TOP+i*PLACE_H;
+        const char* label=i==0?"Domov":i==1?"Počítač":profile::FOLDERS[i-2].label;
+        round_rect(x+18,yy+5,13,13,3,i==3||i==4?0xD6A75F:0x72A8CC);
+        if(i==1)console::fill_rect(x+21,yy+8,7,5,0x18263A);
+        scaled_text(x+39,yy+5,label,0xDDE9F8,1);
+    }
+    console::fill_rect(x+side,y+110,1,h-150,0x243650);
+ }
  unsigned page=(h-150)/28;if(!page)page=1;
  if(file_editing){text(x+24,y+116,"Nazev slozky / Enter ulozit / Esc zrusit",0x8FA6C4,TERM_BG);round_rect(x+20,y+148,w-40,36,6,0x263751);text(x+32,y+158,file_input,0xFFFFFF,0x263751);}
  else if(file_preview[0]){
@@ -1085,7 +1111,12 @@ int pointer_event(int dx,int dy,uint8_t b){
  if(mx>=x&&mx<x+w&&my>=y&&my<y+h){
  if(my<y+32){if(mx>x+w-80)show_terminal(false);else{drag=2;grab_x=mx-x;grab_y=my-y;}}
  else if(my>=y+36&&my<y+68){int xx=mx-x;if(xx<112)key='\b';else if(xx<216)key=18;else if(w>=600){if(xx<320)key=15;else if(xx<432)key=3;else if(xx<528)key=22;}}
- else if(w>=640&&mx<x+152&&my>=y+144&&my<y+216)key=my<y+180?23:24;
+ else if(files_sidebar_width()&&mx<x+int(files_sidebar_width())&&my>=y+108){
+    if(my>=y+int(PLACE_TOP)){
+        unsigned place=(my-y-PLACE_TOP)/PLACE_H;
+        if(place<files_place_count())key=files_place_key(place);
+    }
+ }
  else if(my>=y+108&&my<y+h-42&&!file_preview[0]&&!file_editing){unsigned row=(my-y-108)/28+file_offset;if(row<file_count){if(row==file_selected)key='\n';else{file_selected=row;key=25;}}}
  }
  }else if(active_overlay==Overlay::Start){auto b=launcher_box();int cy=b.y+(b.h>200?84:48),cw=(b.w-56)/4,ch=b.h>200?92:66;
