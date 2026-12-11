@@ -56,6 +56,16 @@ static void check_mode(uint32_t w, uint32_t h, uint32_t format) {
         assert(console::selected_item() == 1); // refresh keeps keyboard focus
         console::close_focused(); assert(console::terminal_visible());
         assert(pixels == visible);
+        console::show_security(console::SecurityResult::NotScanned);
+        assert(console::overlay()==console::Overlay::Security);
+        auto security_frame=pixels;
+        console::show_security(console::SecurityResult::TestMatch);
+        assert(pixels!=security_frame);
+        console::minimize_focused();
+        assert(console::activate_window(console::Overlay::Security));
+        console::close_focused();
+        assert(!console::activate_window(console::Overlay::Security));
+        assert(pixels==visible);
     }
     console::show_terminal(false);
     hidden = pixels;

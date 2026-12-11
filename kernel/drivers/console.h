@@ -37,7 +37,7 @@ bool desktop_enabled();
 void set_terminal_title(const char* title); // retained terminal window title
 void show_terminal(bool visible); // false = show desktop (minimize all)
 bool terminal_visible();
-enum class Overlay { None, Start, Settings, Login, Update, Files, Browser, Wizard, Assistant, Startup };
+enum class Overlay { None, Start, Settings, Login, Update, Files, Browser, Wizard, Assistant, Security, Startup };
 Overlay overlay();
 // Restore an existing app without replacing its retained content.
 bool activate_window(Overlay app);
@@ -45,6 +45,8 @@ void minimize_focused();
 void toggle_maximize_focused(); // retain normal bounds; maximize inside workspace
 void close_focused();
 void toggle_start();
+enum class SecurityResult { NotScanned, TestMatch, NoKnownMatch, Error };
+void show_security(SecurityResult result);
 void show_assistant(const char* question,const char* answer);
 void show_settings(const char* layout, const char* wallpaper, const char* edition, const char* version="");
 void select_item(unsigned index);

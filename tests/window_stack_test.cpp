@@ -29,6 +29,10 @@ int main() {
     assert(s.count()==1 && s.focused()==Window::Browser);
     s.show(Window::Assistant);assert(s.count()==2 && s.focused()==Window::Assistant);
     s.minimize(Window::Assistant);assert(s.activate(Window::Assistant));
+    s.show(Window::Security);assert(s.count()==3 && s.focused()==Window::Security);
+    s.show(Window::Terminal);s.show(Window::Files);s.show(Window::Settings);
+    assert(s.count()==6);
+    s.close(Window::Security);assert(s.count()==5&&!s.opened(Window::Security));
     s.reset();
     assert(!s.opened(Window::Assistant));
     assert(!s.opened(Window::Browser) && !s.opened(Window::Files));

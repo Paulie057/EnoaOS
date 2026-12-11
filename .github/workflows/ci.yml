@@ -80,6 +80,7 @@ jobs:
           path: |
             build/security-scan.serial.txt
             build/security-scan.png
+            build/security-scan-center.png
           if-no-files-found: warn
           retention-days: 30
 
