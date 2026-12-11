@@ -39,6 +39,7 @@ Overlay overlay();
 // Restore an existing app without replacing its retained content.
 bool activate_window(Overlay app);
 void minimize_focused();
+void toggle_maximize_focused(); // retain normal bounds; maximize inside workspace
 void close_focused();
 void toggle_start();
 void show_settings(const char* layout, const char* wallpaper, const char* edition);
