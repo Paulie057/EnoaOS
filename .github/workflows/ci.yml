@@ -69,6 +69,18 @@ jobs:
           if-no-files-found: warn
           retention-days: 30
 
+      - name: Enoa Security read-only signature scan
+        if: ${{ !cancelled() && hashFiles('build/enoaos.img') != '' }}
+        run: bash scripts/security-scan-test.sh build/enoaos.img /usr/share/OVMF/OVMF_CODE_4M.fd /usr/share/OVMF/OVMF_VARS_4M.fd build/security-scan
+      - name: Upload Enoa Security scan diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: enoaos-security-scan
+          path: build/security-scan.serial.txt
+          if-no-files-found: warn
+          retention-days: 30
+
       - name: Steam installer compatibility probe and idle resource baseline
         if: ${{ !cancelled() && hashFiles('build/enoaos.img') != '' }}
         continue-on-error: true

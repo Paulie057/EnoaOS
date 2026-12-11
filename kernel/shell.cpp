@@ -31,6 +31,7 @@
 #include "sys/installer.h"
 #include "sys/guides.h"
 #include "sys/studio.h"
+#include "sys/security_scan.h"
 #include "sys/system.h"
 #include "sys/updater.h"
 #include "sys/update_channel.h"
@@ -1051,6 +1052,30 @@ void cmd_wallpaper(const char* arg) {
     else if (e) report(e, "wallpaper", arg);
 }
 
+void cmd_secscan(const char* arg){
+    char path[vfs::PATH_MAX];vfs::Inode node;
+    if(!*arg||!resolve(arg,path)||!vfs::lookup(path,node)||node.dir){
+        err("  secscan: soubor nenalezen\n");return;
+    }
+    if(node.size>security_scan::MAX_SCAN){err("  secscan: preskoceno (limit 128 MiB)\n");return;}
+    auto* file=vfs::open(path,vfs::O_READ);
+    if(!file){err("  secscan: nelze cist\n");return;}
+    auto* buf=(uint8_t*)kmalloc(4096);
+    if(!buf){vfs::close(file);err("  secscan: nedostatek pameti\n");return;}
+    auto result=security_scan::scan(file->node.size,buf,4096,
+        [&](uint8_t* p,unsigned n){return vfs::read(file,p,n);},
+        [](){sched::yield();});
+    vfs::close(file);kfree(buf);
+    if(result.verdict==security_scan::Verdict::TooLarge){err("  secscan: preskoceno (limit 128 MiB)\n");return;}
+    if(result.verdict==security_scan::Verdict::ReadError){err("  secscan: nekompletni cteni\n");return;}
+    char hex[129];const char* digits="0123456789abcdef";
+    for(unsigned i=0;i<64;i++){hex[i*2]=digits[result.digest[i]>>4];hex[i*2+1]=digits[result.digest[i]&15];}
+    hex[128]=0;
+    kprintf("  Enoa Security: %s (%lu bytes)\n",
+        result.verdict==security_scan::Verdict::TestMatch?"TEST_SIGNATURE_MATCH":"NO_KNOWN_MATCH",result.bytes);
+    kprintf("  SHA-512: %s\n",hex);
+    kprintf("  Pouze testovaci signatura; zadna zaruka cistoty ani karantena.\n");
+}
 void cmd_peimports(const char* arg){
     char path[vfs::PATH_MAX];vfs::Inode node;
     if(!*arg||!resolve(arg,path)||!vfs::lookup(path,node)||node.dir||node.size>16*1024*1024){
@@ -1569,6 +1594,7 @@ const Cmd CMDS[] = {
     {"wallpaper",cmd_wallpaper,"tapeta plochy (od edice Osobni)"},
     {"bundles",  cmd_bundles,  "baliky aplikaci (bundles install JMENO)"},
     {"apps",     cmd_apps,     "seznam nainstalovanych aplikaci"},
+    {"secscan",  cmd_secscan,  "Enoa Security: testovaci kontrola souboru"},
     {"peimports",cmd_peimports,"EWCL staticke importy funkci PE (bez spusteni)"},
     {"pecheck",  cmd_pecheck,  "EWCL izolovane mapovani (move SOUBOR; bez spusteni)"},
     {"exeinfo",  cmd_exeinfo,  "inspekce ELF a Windows PE bez spusteni"},

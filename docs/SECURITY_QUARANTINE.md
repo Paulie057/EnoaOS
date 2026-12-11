@@ -1,6 +1,6 @@
 # Enoa Security — proposed quarantine and recovery design
 
-Status: design only. Not a functioning antivirus, detector, quarantine, or lockdown implementation. Security work follows the current EWCL memory milestone.
+Status: initial read-only scanner prototype implemented; no production malware definitions, automatic detection, quarantine, or lockdown yet.
 
 ## Goals
 
@@ -25,3 +25,11 @@ Keep the installed OS and developer tools responsive. Detect known malicious fil
 ## Resource goals and tests
 
 No busy polling; demand-driven work, bounded streaming buffers (initial target 64 KiB), throttled disk scans and cancellation between files. Measure idle and scanning CPU/RAM on identical QEMU configurations. Test false positives, tampered signatures, inaccessible volumes, interrupted scans, corrupted journals, quarantine restore and safe boot recovery. The current OS does not provide complete per-user isolation or a hardened malware sandbox. Do not run live malware as a compatibility test.
+
+## First implementation: read-only signature scanner
+
+The `secscan PATH` command streams a regular file through the existing SHA-512 implementation (no new cryptographic library). It uses a 4 KiB scratch buffer and yields between reads. It compares the digest against one embedded harmless test signature, for the exact 22 bytes ENOA-SECURITY-TEST-v1 followed by LF. The result is TEST_SIGNATURE_MATCH or NO_KNOWN_MATCH; the latter does not mean a file is safe. Read errors, incomplete reads, nonexistent paths, directories and files larger than 128 MiB are not reported as clean. It is an explicit terminal command, not a resident scanner, and neither modifies files nor blocks execution. A read-only scan is not an immutable snapshot when files can be changed concurrently. No Ed25519 definition verification or production signing key is connected yet; existing crypto is available for that later stage. SHA-512 was chosen instead of the original proposed SHA-256 to reuse the existing implementation.
+
+Added host tests for short reads, limits, exact digest matching and errors, plus a QEMU scenario comparing independent sha512sum results for harmless test/mismatch files and checking that the original bytes remain unchanged on disk. New scanner tests are pending CI. This prototype runs in the shell/kernel context for now; a user-space service and authenticated definitions remain next steps, before any automatic launch blocking or quarantine. Never test with live malware.
+
+EWCL dependency: CI run 48777495346 passed host tests but failed to compile the new virtual-memory syscalls because the PMM header was missing. Commit b7d7cf520ad5ec557b039116ed0466236cf4ee41 fixes it. Repeat run 48778246401 passed build/ISO and host regression tests; actual PE32 memory runtime test still pending at observation. The scanner branch is stacked on that fix. Main unchanged.
