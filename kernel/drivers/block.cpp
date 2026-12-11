@@ -66,15 +66,18 @@ void scan(BlockDevice* disk) {
     auto* gpt = (GptHeader*)(sec + 512);
     if (!memcmp(gpt->sig, "EFI PART", 8)) {
         if(disk->logical_block>512){kfree(sec);return;}
-        uint32_t esize = gpt->entry_size, count = gpt->entry_count > 128 ? 128 : gpt->entry_count;
+        uint32_t esize = gpt->entry_size, count = gpt->entry_count;
         // Current GPT parser supports 512-byte logical sectors only.
-        if(!count||esize<128||esize>4096||(esize%128)||gpt->header_size<92||gpt->header_size>512||
-           gpt->current_lba!=1||gpt->first_usable>gpt->last_usable||gpt->last_usable>=disk->sectors){kfree(sec);return;}
+        if(!count||count>1024||esize<128||esize>4096||(esize&(esize-1))||gpt->header_size<92||gpt->header_size>512||
+           gpt->current_lba!=1||gpt->first_usable>gpt->last_usable||gpt->last_usable>=disk->sectors||
+           gpt->backup_lba<=gpt->last_usable||gpt->backup_lba>=disk->sectors||
+           boot_volume::crc32(sec+512,gpt->header_size,true)!=gpt->crc){kfree(sec);return;}
         uint32_t secs = (count * esize + 511) / 512;
-        if(gpt->entries_lba<2||gpt->entries_lba>=disk->sectors||secs>disk->sectors-gpt->entries_lba){kfree(sec);return;}
+        if(gpt->entries_lba<2||gpt->entries_lba>=gpt->first_usable||secs>gpt->first_usable-gpt->entries_lba){kfree(sec);return;}
         auto* ents = (uint8_t*)kmalloc(secs * 512);
         if (!ents){kfree(sec);return;}
-        if (block::read(disk, gpt->entries_lba, secs, ents)) {
+        if (block::read(disk, gpt->entries_lba, secs, ents)&&
+            boot_volume::crc32(ents,uint64_t(count)*esize)==gpt->entries_crc) {
             for (uint32_t i = 0; i < count; i++) {
                 auto* e = (GptEntry*)(ents + i * esize);
                 static const uint8_t zero[16] = {};
