@@ -499,6 +499,8 @@ void menu_item(uint32_t x, uint32_t y, uint32_t width, const char* label, unsign
 }
 
 constexpr int DOCK_COUNT=7;
+constexpr unsigned MOTION_STEPS=4;
+unsigned dock_motion[DOCK_COUNT]{},launcher_phase=MOTION_STEPS;
 Surface dock_box(){int w=fb_w>=508?484:int(fb_w)-24;return {(int(fb_w)-w)/2,int(fb_h)-66,w,60};}
 Surface dock_item(const Surface& dock,int index){
     int step=(dock.w-16)/DOCK_COUNT;
@@ -511,7 +513,7 @@ int dock_hit(int x, int y) {
     return -1;
 }
 
-Surface launcher_box(){int w=fb_w>=640?560:fb_w-32,h=fb_h>=500?248:188;int y=int(fb_h)-72-h-12;if(y<32)y=32;return {(int(fb_w)-w)/2,y,w,h};}
+Surface launcher_box(){int w=fb_w>=640?560:fb_w-32,h=fb_h>=500?248:188;int y=int(fb_h)-72-h-12;if(y<32)y=32;y+=int(MOTION_STEPS-launcher_phase)*2;return {(int(fb_w)-w)/2,y,w,h};}
 void app_icon(unsigned x,unsigned y,unsigned id,unsigned size){
     static constexpr uint32_t art[][64*64]={
 #include "desktop-icons.inc"
@@ -640,8 +642,9 @@ void paint_dock() {
         auto item=dock_item(dock,i);
         if(active[i]||i==hover)
             round_rect(item.x,item.y,item.w,item.h,10,0x60A5FA,active[i]?65:42);
-        unsigned size=fb_w>=640?40:32;
-        app_icon(item.x+(item.w-size)/2,item.y+(item.h-size)/2,icons[i],size);
+        unsigned size=(fb_w>=640?40:32)+dock_motion[i]*2;
+        if(size>unsigned(item.w))size=item.w;
+        app_icon(item.x+(item.w-int(size))/2,item.y+(item.h-int(size))/2,icons[i],size);
         if(active[i]||running[i])round_rect(item.x+item.w/2-7,dock.y+53,14,3,1,active[i]?0x7DD3FC:0x64748B);
         if(i==hover){
             int w=glyph_count(labels[i])*CW+18,x=item.x+(item.w-w)/2;
@@ -1013,6 +1016,7 @@ void init(const enoa::Framebuffer& f) {
     cancel_drag();cancel_resize();reset_desktop_items();pointer_drawn=false;pointer_on=false;
     desktop = false; visible = true;
     buttons=0; selection=settings_selection=0; windows.reset(); composing_terminal=false;file_icon_view=false;
+    for(auto& step:dock_motion)step=0;launcher_phase=MOTION_STEPS;
     wrap_pending=false; cursor_hidden=false;
     active_overlay = Overlay::None;
     layout();
@@ -1131,7 +1135,7 @@ void toggle_start() {
     if (!desktop || modal()) return;
     desktop_menu=false;
     if(active_overlay==Overlay::Start)sync_focus();
-    else {active_overlay=Overlay::Start; selection=0;}
+    else {active_overlay=Overlay::Start; selection=0;launcher_phase=0;}
     repaint();
 }
 
@@ -1153,6 +1157,18 @@ void select_item(unsigned index) {
     repaint();
 }
 
+void animation_tick(){
+    if(!ready||!desktop||modal())return;
+    bool changed=false;
+    int hover=pointer_on?dock_hit(mx,my):-1;
+    for(int i=0;i<DOCK_COUNT;i++){
+        unsigned target=i==hover?MOTION_STEPS:0;
+        if(dock_motion[i]<target){++dock_motion[i];changed=true;}
+        else if(dock_motion[i]>target){--dock_motion[i];changed=true;}
+    }
+    if(active_overlay==Overlay::Start&&launcher_phase<MOTION_STEPS){++launcher_phase;changed=true;}
+    if(changed)repaint();
+}
 void set_wallpaper(uint32_t top, uint32_t bottom) {
     wall_top = top; wall_bottom = bottom;
     repaint();
