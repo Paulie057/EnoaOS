@@ -125,7 +125,7 @@ const char* browser_footer="";
 bool browser_edit=false,more_lines=false;
 unsigned browser_scroll=0;
 
-char settings_layout[32], settings_wallpaper[32], settings_edition[32];
+char settings_layout[32], settings_wallpaper[32], settings_edition[32], settings_version[32];
 char login_name[32], auth_message[128];
 unsigned password_chars;
 bool password_field;
@@ -767,8 +767,15 @@ void paint_settings() {
     text(x + 16, y + 8, "Nastavení EnoaOS", 0xFFFFFF, 0x20324A);
     title_controls(x,y,w,Window::Settings);
     console::fill_rect(x + 1, y + TITLE_H, w - 2, h - TITLE_H - 1, TERM_BG);
-    text(x + 16, y + 44, "Systém: EnoaOS | Edice:", 0x8FA6C4, TERM_BG);
-    text(x + 200, y + 44, settings_edition, 0xE6EDF7, TERM_BG);
+    if(w>=500&&settings_version[0]){
+        text(x+16,y+44,"EnoaOS",0x8FA6C4,TERM_BG);
+        text(x+80,y+44,settings_version,0xE6EDF7,TERM_BG);
+        text(x+320,y+44,"Edice:",0x8FA6C4,TERM_BG);
+        text(x+384,y+44,settings_edition,0xE6EDF7,TERM_BG);
+    }else{
+        text(x + 16, y + 44, "Systém: EnoaOS | Edice:", 0x8FA6C4, TERM_BG);
+        text(x + 200, y + 44, settings_edition, 0xE6EDF7, TERM_BG);
+    }
     menu_item(x+12,y+first,w-24,"Klávesnice: přepnout CZ / US",0);
     text(x+28,y+first+30,settings_layout,0x7CCBFF,TERM_BG);
     menu_item(x+12,y+second,w-24,"Vzhled: další tapeta",1);
@@ -1263,12 +1270,12 @@ void show_jarvis(const char* question,const char* answer){
     copy(jarvis_answer,sizeof jarvis_answer,answer);
     open_window(Window::Jarvis);repaint();
 }
-void show_settings(const char* layout, const char* wallpaper, const char* edition) {
+void show_settings(const char* layout, const char* wallpaper, const char* edition, const char* version) {
     if (!desktop) return;
     auto copy = [](char* dst, const char* src) {
         unsigned i = 0; for (; src[i] && i < 31; i++) dst[i] = src[i]; dst[i] = 0;
     };
-    copy(settings_layout, layout); copy(settings_wallpaper, wallpaper); copy(settings_edition, edition);
+    copy(settings_layout, layout); copy(settings_wallpaper, wallpaper); copy(settings_edition, edition); copy(settings_version, version);
     if(!windows.opened(Window::Settings)) settings_selection=0;
     open_window(Window::Settings);
     repaint();
