@@ -37,7 +37,7 @@ The desktop now has a fixed-capacity, allocation-free window stack for Terminal,
 
 The Files launcher restores the existing window and its navigation state instead of always returning to Home. The launcher overlays the current workspace and returns to the previous focus. Starting a new login clears retained window registrations. Closing or minimizing an app returns focus to the next visible window.
 
-This is a first compositor adapter, not yet an independent graphics server: one instance per built-in app, synchronous full-screen redraw, right/bottom edge resize and maximize/restore, no edge snapping yet, no generic user-space window API, and no new OS screenshot yet. Background terminal output is retained but only appears in a repaint or on focus. Maximizing the terminal increases its logical grid within the existing fixed backing store. Restoring preserves the overlapping cells and keeps the cursor visible; cells outside the smaller grid can be discarded because there is no scrollback or text reflow yet.
+This is a first compositor adapter, not yet an independent graphics server: one instance per built-in app, synchronous full-screen redraw, right/bottom edge resize, maximize/restore and left/right/top edge snapping, no generic user-space window API, and runtime screenshots available from CI. Background terminal output is retained but only appears in a repaint or on focus. Maximizing the terminal increases its logical grid within the existing fixed backing store. Restoring preserves the overlapping cells and keeps the cursor visible; cells outside the smaller grid can be discarded because there is no scrollback or text reflow yet.
 
 ## Validation
 
@@ -52,3 +52,11 @@ The standalone stack and geometry tests have been executed as described. Integra
 ## Runtime desktop screenshots
 
 The CI workflow runs `scripts/desktop-screenshot.sh` on a disposable disk-image copy after the build. It checks login and the new profile layout, captures the desktop and open file manager via QEMU, and publishes them in the `enoaos-desktop-current` artifact with the serial log. Screenshots are diagnostic artifacts, not proof that the complete CI suite passed.
+
+## Enoa Snap
+
+Drag a normal window by its title bar near the left or right screen edge to preview a half-workspace rectangle. Release to tile the window. Drag to the top edge to maximize. Side snapping is disabled when the target is narrower than the application's minimum size; the top panel and dock remain outside the workspace. The middle title-bar button restores the rectangle from before the drag. Snapped windows currently need to be restored before moving or resizing them. There is no automatic second-window selection, keyboard shortcut, quarter tiling or text reflow yet.
+
+The standalone geometry test passed with Clang C++20, ASan and UBSan across 1,209 resolution combinations (committed file hashes matched). An integrated pointer gesture test covers side-by-side Terminal and Files focus and top-edge maximize; CI must verify it.
+
+Baseline runtime evidence before Snap: commit `a0a012057048bb7ba8ec4b0247ac0950463bcd32`, [CI run 48750630561](https://github.com/Paulie057/EnoaOS/actions/runs/48750630561), artifact `enoaos-desktop-current` (two 1280x800 PNGs). Build, boot smoke test and desktop/keyboard tests succeeded in that run before subsequent work. Remaining suite was not yet complete when checked.
