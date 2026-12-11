@@ -477,11 +477,11 @@ test-window-geometry:
 	$(CXX) -std=c++20 -O2 -Wall -Wextra -Werror tests/window_geometry_test.cpp -o $(BUILD)/tests/window_geometry_test
 	$(BUILD)/tests/window_geometry_test
 
-.PHONY: test-jarvis
-test-jarvis:
+.PHONY: test-assistant
+test-assistant:
 	@mkdir -p $(BUILD)/tests
-	$(CXX) -std=c++20 -O2 -Wall -Wextra -Werror tests/jarvis_test.cpp -o $(BUILD)/tests/jarvis_test
-	$(BUILD)/tests/jarvis_test
+	$(CXX) -std=c++20 -O2 -Wall -Wextra -Werror tests/assistant_test.cpp -o $(BUILD)/tests/assistant_test
+	$(BUILD)/tests/assistant_test
 
 .PHONY: test-elf-image
 test-elf-image:
@@ -514,7 +514,7 @@ test-wav:
 	$(BUILD)/tests/wav_pcm_test
 
 # Host-side desktop rendering tests (no QEMU needed).
-test-desktop: $(FONT_INC) test-window-stack test-window-geometry test-jarvis test-elf-image test-pe-image test-wav test-security-scan test-boot-volume
+test-desktop: $(FONT_INC) test-window-stack test-window-geometry test-assistant test-elf-image test-pe-image test-wav test-security-scan test-boot-volume
 	@mkdir -p $(BUILD)/tests
 	$(CXX) -std=c++20 -O2 -Wall -Wextra -I$(BUILD)/gen tests/desktop_test.cpp kernel/drivers/console.cpp -o $(BUILD)/tests/desktop_test
 	$(BUILD)/tests/desktop_test

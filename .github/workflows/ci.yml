@@ -240,30 +240,30 @@ jobs:
           sudo apt-get install -y --no-install-recommends clang lld nasm python3-pil fonts-dejavu-core espeak-ng mtools dosfstools gdisk qemu-system-x86 qemu-utils ovmf xorriso python3-cryptography
       - name: Build boot media
         run: make -j"$(nproc)" all iso
-      - name: Studio native project build and Jarvis context
-        run: bash scripts/studio-jarvis-test.sh build/enoaos.img /usr/share/OVMF/OVMF_CODE_4M.fd /usr/share/OVMF/OVMF_VARS_4M.fd build/studio-jarvis
-      - name: Upload native Studio and Jarvis screenshots
+      - name: Studio native project build and Assistant context
+        run: bash scripts/studio-assistant-test.sh build/enoaos.img /usr/share/OVMF/OVMF_CODE_4M.fd /usr/share/OVMF/OVMF_VARS_4M.fd build/studio-assistant
+      - name: Upload native Studio and Assistant screenshots
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: enoaos-studio-jarvis
+          name: enoaos-studio-assistant
           path: |
-            build/studio-jarvis-studio.png
-            build/studio-jarvis-jarvis.png
-            build/studio-jarvis.serial.txt
+            build/studio-assistant-studio.png
+            build/studio-assistant-assistant.png
+            build/studio-assistant.serial.txt
           if-no-files-found: warn
           retention-days: 30
-      - name: Jarvis startup PCM audio on emulated AC97
+      - name: Assistant startup PCM audio on emulated AC97
         if: ${{ !cancelled() && hashFiles('build/enoaos.img') != '' }}
-        run: bash scripts/audio-test.sh build/enoaos.img /usr/share/OVMF/OVMF_CODE_4M.fd /usr/share/OVMF/OVMF_VARS_4M.fd build/jarvis-audio
+        run: bash scripts/audio-test.sh build/enoaos.img /usr/share/OVMF/OVMF_CODE_4M.fd /usr/share/OVMF/OVMF_VARS_4M.fd build/assistant-audio
       - name: Upload actual guest audio recording
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: enoaos-jarvis-audio
+          name: enoaos-assistant-audio
           path: |
-            build/jarvis-audio.wav
-            build/jarvis-audio.serial.txt
+            build/assistant-audio.wav
+            build/assistant-audio.serial.txt
           if-no-files-found: warn
           retention-days: 30
       - name: Test offline project server
