@@ -232,8 +232,8 @@ static void check_resize() {
     console::write("retained text");
     console::pointer_enable();
     unsigned cols=console::cols(),rows=console::rows();
-    int tw=1152,th=560;
-    // The normal Terminal rectangle at 1280x800 is x=64,y=64,w=1152,h=560.
+    int tw=1152,th=592;
+    // The normal Terminal rectangle at 1280x800 is x=64,y=64,w=1152,h=592.
     console::pointer_event(-2000,-2000,0);
     console::pointer_event(64+tw-2,64+th-2,1);
     console::pointer_event(-160,-96,1);
