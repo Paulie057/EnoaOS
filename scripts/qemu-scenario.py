@@ -9,6 +9,7 @@
 still running at the end, OUT.png (screenshot).
 """
 import argparse, os, socket, subprocess, sys, time
+from pathlib import Path
 ap = argparse.ArgumentParser()
 ap.add_argument("out"); ap.add_argument("--disk", action="append", default=[]); ap.add_argument("--cdrom")
 ap.add_argument("--e1000",action="store_true")
@@ -75,9 +76,24 @@ KEY = {'(': 'shift-9', ')': 'shift-0', '"': 'shift-apostrophe', "'": 'apostrophe
 mon("sendkey ctrl-alt-u")
 import re
 # {w:N} waits N seconds, {m:DX,DY} moves the mouse, {!CMD} runs a monitor command
-for part in re.split(r"(\{[wm]:[-0-9.,]+\}|\{![^}]*\})", " ".join(a.script)):
+for part in re.split(r"(\{[wm]:[-0-9.,]+\}|\{log:[0-9]+:[^}]+\}|\{![^}]*\})", " ".join(a.script)):
     if part.startswith("{!"): mon(part[2:-1]); continue
     if part.startswith("{w:"): time.sleep(float(part[3:-1])); continue
+    if part.startswith("{log:"):
+        seconds, needle = part[5:-1].split(":", 1)
+        deadline = time.monotonic() + int(seconds)
+        log_path = Path(a.out + ".serial.txt")
+        while True:
+            log = log_path.read_text(errors="replace") if log_path.exists() else ""
+            if needle in log:
+                break
+            if q.poll() is not None or time.monotonic() >= deadline:
+                if q.poll() is None: q.kill(); q.wait()
+                if not a.vars_persist and os.path.exists(vars_fd): os.remove(vars_fd)
+                print(log[-16000:], file=sys.stderr)
+                sys.exit("Timed out waiting for guest serial marker: " + needle)
+            time.sleep(0.5)
+        continue
     if part.startswith("{m:"):
         dx, dy = part[3:-1].split(","); mon("mouse_move %s %s" % (dx, dy)); continue
     for ch in part:
