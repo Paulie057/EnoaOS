@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-EnoaSoft-Source-Available
 // Copyright (c) 2026 EnoaSoft. All rights reserved.
 #include "appearance.h"
+#include "../../common/app_layout.h"
 #include "fs_policy.h"
 #include "license.h"
 #include "../drivers/console.h"
@@ -104,14 +105,15 @@ int list(Bundle* out, int max) {
     collect("/system/bundles", *names);
     int n = 0;
     for (int i = 0; i < names->n && n < max; i++) {
-        if (!names->dir[i]) continue;
+        if (!names->dir[i] || !app_layout::valid_id(names->name[i])) continue;
         Bundle& b = out[n++];
         memset(&b, 0, sizeof(b));
         size_t k = strlen(names->name[i]); if (k > sizeof(b.name) - 1) k = sizeof(b.name) - 1;
         memcpy(b.name, names->name[i], k);
-        char path[96]; ksnprintf(path, sizeof(path), "/apps/%s", b.name);
+        char path[96]; ksnprintf(path, sizeof(path), "%s/%s", app_layout::NATIVE,b.name);
         vfs::Inode node;
-        b.installed = vfs::lookup(path, node);
+        b.installed = vfs::lookup(path,node)&&node.dir;
+        if(!b.installed){ksnprintf(path,sizeof(path),"%s/%s",app_layout::LEGACY,b.name);b.installed=vfs::lookup(path,node)&&node.dir;}
         b.allowed = bundle_allowed(b.name);
         b.requires_edition = edition_required(b.name);
     }
@@ -119,16 +121,28 @@ int list(Bundle* out, int max) {
     return n;
 }
 
+int ensure_layout(){
+    fs_policy::Grant g(fs_policy::SYSTEM);
+    const char* roots[]={app_layout::NATIVE,app_layout::X86,app_layout::DATA};
+    for(auto root:roots){
+        vfs::Inode node;
+        if(vfs::lookup(root,node)){if(!node.dir)return vfs::E_NOTDIR;continue;}
+        int e=vfs::mkdir(root);if(e)return e;
+    }
+    return vfs::OK;
+}
+
 int install(const char* name) {
+    if(!app_layout::valid_id(name))return vfs::E_INVAL;
     fs_policy::Grant grant_(fs_policy::SYSTEM);   // maintenance scope for this operation only
     if (!bundle_allowed(name)) return vfs::E_PERM;
     char src[96], dst[96];
     ksnprintf(src, sizeof(src), "/system/bundles/%s", name);
-    ksnprintf(dst, sizeof(dst), "/apps/%s", name);
+    ksnprintf(dst, sizeof(dst), "%s/%s",app_layout::NATIVE,name);
     vfs::Inode n;
     if (!vfs::lookup(src, n) || !n.dir) return vfs::E_NOENT;
-    vfs::mkdir("/apps");
-    int e = vfs::mkdir(dst);
+    int e=ensure_layout();if(e)return e;
+    e = vfs::mkdir(dst);
     if (e && e != vfs::E_EXIST) return e;
 
     auto* names = new Names;
