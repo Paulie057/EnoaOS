@@ -77,7 +77,9 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: enoaos-security-scan
-          path: build/security-scan.serial.txt
+          path: |
+            build/security-scan.serial.txt
+            build/security-scan.png
           if-no-files-found: warn
           retention-days: 30
 
