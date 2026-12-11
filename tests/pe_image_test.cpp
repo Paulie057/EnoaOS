@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-EnoaSoft-Source-Available
 // Copyright (c) 2026 EnoaSoft. All rights reserved.
 #include "../common/pe_image.h"
+#include "../common/pe_layout.h"
 #include <cassert>
 #include <cstdio>
 #include <cstring>
@@ -64,5 +65,46 @@ int main(){
         fixture(b,wide);
         put(b+70,2,2);memcpy(b+s+40,b+s,40);assert(!validate(b,sizeof b,img));
     }
-    std::puts("PASS: PE32/PE32+ structure, bounds, sections, entry and directory validation");
+    for(unsigned mode=0;mode<2;mode++){
+        bool wide=mode!=0;uint8_t b[1024],mapped[8192];
+        unsigned sec=fixture(b,wide);
+        put(b+sec+8,4096,4); // zero-filled remainder
+        auto* d=b+88+(wide?112:96);
+        put(d+40,0x1080,4);put(d+44,12,4);
+        put(b+640,0x1000,4);put(b+644,12,4);
+        put(b+648,((wide?10:3)<<12)|0x100,2);
+        uint64_t base=wide?0x140000000ULL:0x400000;
+        put(b+768,base+0x1000,wide?8:4);
+        pe_layout::Result result;const char* error=nullptr;
+        uint64_t target=base+65536;
+        unsigned calls=0;
+        auto map=[&](uint64_t va,uint32_t flags,const uint8_t* src,unsigned n){
+            assert(va>=target&&va-target<sizeof mapped&&n<=4096);
+            assert(!(flags&pe_layout::W));++calls;
+            memset(mapped+va-target,0,4096);
+            if(n)memcpy(mapped+va-target,src,n);
+            return true;
+        };
+        auto patch=[&](uint64_t va,unsigned word,uint64_t value){
+            assert(va==target+0x1100&&word==(wide?8:4));
+            put(mapped+va-target,value,word);return true;
+        };
+        assert(pe_layout::build(b,sizeof b,true,map,patch,result,&error));
+        assert(result.pages==2&&result.patches==1&&result.entry==target+0x1000);
+        assert(pe_image::le(mapped+0x1100,wide?8:4)==target+0x1000);
+        assert(mapped[0x1000]==0xc3&&mapped[0x1800]==0);
+        assert(!memcmp(mapped,b,512));
+        // Wrong relocation type, duplicate target and writable/executable pages
+        // must fail before any mapping callback runs.
+        calls=0;put(b+648,0x2100,2);
+        assert(!pe_layout::build(b,sizeof b,true,map,patch,result,&error)&&!calls);
+        put(b+648,((wide?10:3)<<12)|0x100,2);
+        put(b+650,((wide?10:3)<<12)|0x100,2);
+        assert(!pe_layout::build(b,sizeof b,true,map,patch,result,&error)&&!calls);
+        put(b+650,0,2);put(b+sec+36,0xe0000020,4);
+        assert(!pe_layout::build(b,sizeof b,true,map,patch,result,&error)&&!calls);
+        fixture(b,wide);
+        assert(!pe_layout::build(b,sizeof b,true,map,patch,result,&error)&&!calls);
+    }
+    std::puts("PASS: PE32/PE32+ structure, sparse page mapping, zero-fill and relocation validation");
 }
