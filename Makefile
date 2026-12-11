@@ -252,6 +252,8 @@ $(BUILD)/user/tcc.o: $(TCC_HOST)/.done user/tcc/config.h $(wildcard user/libc/in
 	@mkdir -p $(BUILD)/tcc-src
 	git -C $(TCC) archive $(TCC_REV) | tar -x -C $(BUILD)/tcc-src
 	cp $(TCC_HOST)/tccdefs_.h $(BUILD)/tcc-src/
+	# The pinned TinyCC does not consume CONFIG_TCC_STATIC_LINK_DEFAULT. Native EnoaOS has no dynamic interpreter.
+	python3 -c 'from pathlib import Path; p=Path("$(BUILD)/tcc-src/libtcc.c"); s=p.read_text(); marker="s->static_link = 1;"; assert marker in s; marker="TCCState *tcc_new(void)"; assert marker in s; a=s.index(marker); b=s.index("return s;",a); s=s[:b]+"s->static_link = 1;\\n    "+s[b:]; p.write_text(s)'
 	@echo "  CC   tinycc/tcc.c (EnoaOS)"
 	@$(CC_USER) $(USER_CFLAGS) -w -Iuser/tcc -I$(BUILD)/tcc-src -DONE_SOURCE=1 -Dmain=__enoa_c_main -c $(BUILD)/tcc-src/tcc.c -o $@
 
