@@ -36,7 +36,7 @@ bool desktop_enabled();
 void set_terminal_title(const char* title); // retained terminal window title
 void show_terminal(bool visible); // false = show desktop (minimize all)
 bool terminal_visible();
-enum class Overlay { None, Start, Settings, Login, Update, Files, Browser, Wizard, Jarvis };
+enum class Overlay { None, Start, Settings, Login, Update, Files, Browser, Wizard, Jarvis, Startup };
 Overlay overlay();
 // Restore an existing app without replacing its retained content.
 bool activate_window(Overlay app);
@@ -50,6 +50,8 @@ void select_item(unsigned index);
 unsigned selected_item();
 void show_login(const char* username, unsigned password_chars, bool password_field, const char* message);
 void show_update(const char* message);
+constexpr unsigned STARTUP_FRAMES=12;
+void show_startup(bool welcome,unsigned frame); // visual boot or authenticated welcome
 
 // raw pixel access (programs, future GUI)
 void fill_rect(uint32_t x, uint32_t y, uint32_t w, uint32_t h, uint32_t rgb);
