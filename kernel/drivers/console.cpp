@@ -80,6 +80,9 @@ Surface window_box(Window id){
     return placements[unsigned(id)].box(workspace());
 }
 Window drag=Window::None;int grab_x,grab_y;
+Surface drag_origin{};
+wm::Snap snap_preview=wm::Snap::None;
+void cancel_drag(){drag=Window::None;snap_preview=wm::Snap::None;}
 Window resize_window=Window::None;
 unsigned resize_mask=0;
 int resize_x,resize_y;
@@ -449,7 +452,7 @@ void title_controls(unsigned x,unsigned y,unsigned w,Window id) {
         console::fill_rect(xx,yy,1,10,0xC6D9E7);
         console::fill_rect(xx+9,yy,1,10,0xC6D9E7);
     };
-    if(placements[unsigned(id)].maximized) {
+    if(placements[unsigned(id)].arranged()) {
         outline(x+w-58,y+9);
         console::fill_rect(x+w-62,y+13,10,10,button);
         outline(x+w-62,y+13);
@@ -843,8 +846,8 @@ void paint_desktop() {
         selection=settings_selection; paint_settings(); selection=saved_selection; break;
     default: break;
     }
-    if(resize_window!=Window::None){
-        auto b=resize_preview;
+    if(resize_window!=Window::None || snap_preview!=wm::Snap::None){
+        auto b=resize_window!=Window::None?resize_preview:wm::snap_box(workspace(),snap_preview);
         constexpr unsigned c=0x8ADBE8;
         console::fill_rect(b.x,b.y,b.w,2,c);
         console::fill_rect(b.x,b.y+b.h-2,b.w,2,c);
@@ -866,7 +869,7 @@ void init(const enoa::Framebuffer& f) {
     rgbx = f.format == enoa::FB_RGBX;
     backdrop_scale_x = (1024u << 10) / (fb_w ? fb_w : 1);
     backdrop_scale_y = (768u << 10) / (fb_h ? fb_h : 1);
-    drag=Window::None;cancel_resize();pointer_drawn=false;pointer_on=false;
+    cancel_drag();cancel_resize();pointer_drawn=false;pointer_on=false;
     desktop = false; visible = true;
     buttons=0; selection=settings_selection=0; windows.reset(); composing_terminal=false;
     wrap_pending=false; cursor_hidden=false;
@@ -918,7 +921,7 @@ void set_desktop(bool enabled) {
     // The desktop requires enough room for the title, panel and two text rows.
     enabled = enabled && fb_w >= 400 && fb_h >= 300;
     if (desktop == enabled) { show_terminal(true); return; }
-    desktop = enabled; cancel_resize(); windows.reset(); open_window(Window::Terminal);
+    desktop = enabled; cancel_drag();cancel_resize(); windows.reset(); open_window(Window::Terminal);
     layout();
     clear();
 }
@@ -948,7 +951,7 @@ void toggle_maximize_focused() {
     if(!desktop || modal() || active_overlay==Overlay::Start) return;
     auto id=windows.focused();
     if(id==Window::None)return;
-    placements[unsigned(id)].toggle();drag=Window::None;cancel_resize();
+    placements[unsigned(id)].toggle();cancel_drag();cancel_resize();
     if(id==Window::Terminal)terminal_geometry(true);
     if(id==Window::Files)update_file_page();
     repaint();
@@ -966,7 +969,7 @@ unsigned selected_item() { return selection; }
 void show_login(const char* username, unsigned chars, bool secret, const char* message) {
     bool existing = desktop && active_overlay == Overlay::Login;
     // Never expose the previous account's retained windows after login.
-    if(!existing) { windows.reset(); sync_focus(); settings_selection=0; drag=Window::None;cancel_resize();
+    if(!existing) { windows.reset(); sync_focus(); settings_selection=0; cancel_drag();cancel_resize();
         if(desktop){reset_placements();terminal_geometry(true);}
     }
     unsigned i = 0; for (; username[i] && i < sizeof(login_name) - 1; i++) login_name[i] = username[i]; login_name[i] = 0;
@@ -1256,10 +1259,29 @@ int pointer_event(int dx,int dy,uint8_t b){
     }
     repaint();return 0;
  }
- if(!(b&1)||modal()||active_overlay==Overlay::Start)drag=Window::None;
  if(drag!=Window::None){
-    placements[unsigned(drag)].move(mx-grab_x,my-grab_y,workspace());
-    if(drag==Window::Terminal)terminal_geometry(true);
+    if(modal()||active_overlay==Overlay::Start||windows.focused()!=drag){
+        cancel_drag();repaint();return 0;
+    }
+    auto id=drag;
+    auto& p=placements[unsigned(id)];
+    auto area=workspace();
+    auto target=wm::snap_target(area,mx,my,minimum_width(id),minimum_height(id));
+    // Snap only after real movement; a simple click near an edge must not tile.
+    if(mx==drag_origin.x+grab_x && my==drag_origin.y+grab_y)target=wm::Snap::None;
+    if(b&1){
+        snap_preview=target;
+        p.move(mx-grab_x,my-grab_y,area);
+        if(id==Window::Terminal)terminal_geometry(true);
+    }else{
+        if(target!=wm::Snap::None){
+            p.normal=drag_origin; // restore to the rectangle before this drag
+            p.snap(target);
+        }else p.move(mx-grab_x,my-grab_y,area);
+        cancel_drag();
+        if(id==Window::Terminal)terminal_geometry(true);
+        if(id==Window::Files)update_file_page();
+    }
     repaint();return 0;
  }
 
@@ -1291,7 +1313,7 @@ int pointer_event(int dx,int dy,uint8_t b){
  }
  else if((key=exposed_shortcut(mx,my))!=0) { /* launch on uncovered desktop */ }
  else if(active_overlay!=Overlay::Start && window_at(mx,my)!=Window::None &&
-         !placements[unsigned(windows.focused())].maximized &&
+         !placements[unsigned(windows.focused())].arranged() &&
          wm::resize_edges(window_box(windows.focused()),mx,my)){
     resize_window=windows.focused();
     resize_origin=resize_preview=window_box(resize_window);
@@ -1305,7 +1327,9 @@ int pointer_event(int dx,int dy,uint8_t b){
     if(yy>=4 && yy<28 && xx>=box.w-36 && xx<box.w-8) close_focused();
     else if(yy>=4 && yy<28 && xx>=box.w-70 && xx<box.w-42) toggle_maximize_focused();
     else if(yy>=4 && yy<28 && xx>=box.w-104 && xx<box.w-76) minimize_focused();
-    else if(!placements[unsigned(id)].maximized){drag=id;grab_x=xx;grab_y=yy;}
+    else if(!placements[unsigned(id)].arranged()){
+        drag=id;drag_origin=box;grab_x=xx;grab_y=yy;snap_preview=wm::Snap::None;
+    }
  }
  else if(active_overlay==Overlay::Files){
  auto box=window_box(Window::Files);int x=box.x,y=box.y,w=box.w,h=box.h;
