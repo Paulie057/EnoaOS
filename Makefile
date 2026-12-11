@@ -452,7 +452,7 @@ test-window-geometry:
 	$(BUILD)/tests/window_geometry_test
 
 # Host-side desktop rendering tests (no QEMU needed).
-test-desktop: $(FONT_INC)
+test-desktop: $(FONT_INC) test-window-stack test-window-geometry
 	@mkdir -p $(BUILD)/tests
 	$(CXX) -std=c++20 -O2 -Wall -Wextra -I$(BUILD)/gen tests/desktop_test.cpp kernel/drivers/console.cpp -o $(BUILD)/tests/desktop_test
 	$(BUILD)/tests/desktop_test
