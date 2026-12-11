@@ -14,6 +14,10 @@ const uint8_t FONT[utf8::FONT_GLYPHS][16] = {
 #include "font8x16.inc"
 };
 
+const uint8_t UI_FONT[utf8::FONT_GLYPHS][128] = {
+#include "ui-font.inc"
+};
+
 constexpr uint32_t CW = 8, CH = 16;
 constexpr uint32_t MAX_COLS = 240, MAX_ROWS = 100;   // up to 1920x1600
 
@@ -262,7 +266,7 @@ void text(uint32_t x, uint32_t y, const char* s, uint32_t color, uint32_t bg) {
         for (uint32_t dy = 0; dy < CH && y + dy < fb_h; dy++) {
             auto* line = line_ptr(y + dy) + x;
             for (uint32_t dx = 0; dx < CW; dx++)
-                line[dx] = px(glyph[dy] & (0x80 >> dx) ? color : bg);
+                line[dx] = px(desktop ? mix(bg,color,UI_FONT[utf8::glyph(codepoint)][dy*CW+dx],255) : (glyph[dy] & (0x80 >> dx) ? color : bg));
         }
         x += CW;
     }
@@ -318,9 +322,15 @@ void scaled_text(uint32_t x, uint32_t y, const char* label, uint32_t color, unsi
     utf8::Decoder decoder;
     for (; *label; label++) {
         uint32_t cp; if (!decoder.feed((uint8_t)*label, cp)) continue;
-        const uint8_t* glyph = FONT[utf8::glyph(cp)];
-        for (unsigned dy = 0; dy < CH; dy++) for (unsigned dx = 0; dx < CW; dx++)
-            if (glyph[dy] & (0x80 >> dx)) console::fill_rect(x + dx * scale, y + dy * scale, scale, scale, color);
+        const uint8_t* glyph = UI_FONT[utf8::glyph(cp)];
+        for(unsigned dy=0;dy<CH;dy++)for(unsigned dx=0;dx<CW;dx++){
+            unsigned alpha=glyph[dy*CW+dx];
+            if(!alpha)continue;
+            for(unsigned sy=0;sy<scale;sy++)for(unsigned sx=0;sx<scale;sx++){
+                unsigned xx=x+dx*scale+sx,yy=y+dy*scale+sy;
+                if(xx<fb_w && yy<fb_h){auto* p=line_ptr(yy)+xx;*p=px(mix(unpx(*p),color,alpha,255));}
+            }
+        }
         x += CW * scale;
     }
 }
