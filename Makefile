@@ -471,8 +471,14 @@ test-elf-image:
 	$(CXX) -std=c++20 -O2 -Wall -Wextra -Werror tests/elf_image_test.cpp -o $(BUILD)/tests/elf_image_test
 	$(BUILD)/tests/elf_image_test
 
+.PHONY: test-wav
+test-wav:
+	@mkdir -p $(BUILD)/tests
+	$(CXX) -std=c++20 -O2 -Wall -Wextra -Werror tests/wav_pcm_test.cpp -o $(BUILD)/tests/wav_pcm_test
+	$(BUILD)/tests/wav_pcm_test
+
 # Host-side desktop rendering tests (no QEMU needed).
-test-desktop: $(FONT_INC) test-window-stack test-window-geometry test-jarvis test-elf-image
+test-desktop: $(FONT_INC) test-window-stack test-window-geometry test-jarvis test-elf-image test-wav
 	@mkdir -p $(BUILD)/tests
 	$(CXX) -std=c++20 -O2 -Wall -Wextra -I$(BUILD)/gen tests/desktop_test.cpp kernel/drivers/console.cpp -o $(BUILD)/tests/desktop_test
 	$(BUILD)/tests/desktop_test
