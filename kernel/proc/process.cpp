@@ -20,10 +20,11 @@ Process  table[process::MAX];
 int      next_pid = 1;
 Process* fg;
 
-bool map_user_stack(vmm::AddressSpace* as) {
-    for (uint64_t v = process::USER_STACK_TOP - process::USER_STACK_SIZE; v < process::USER_STACK_TOP; v += 4096) {
+bool map_user_stack(vmm::AddressSpace* as,uint64_t top) {
+    for (uint64_t v = top - process::USER_STACK_SIZE; v < top; v += 4096) {
         uint64_t p = pmm::alloc_page();
-        if (!p || !vmm::map(as, v, p, vmm::USER | vmm::WRITE | vmm::NX)) return false;
+        if (!p) return false;
+        if(!vmm::map(as,v,p,vmm::USER|vmm::WRITE|vmm::NX)){pmm::free_page(p);return false;}
     }
     return true;
 }
@@ -102,7 +103,8 @@ Process* spawn(const char* program, const char* args, const char* cwd, bool deta
     const char* err = nullptr;
     if (!p->as) err = "nedostatek pameti";
     else if (!elf::load(p->as, image, image_size, &entry, &err, &p->heap_start)) {}
-    else if (!map_user_stack(p->as)) err = "nelze alokovat zasobnik";
+    else if(p->heap_start>=stack_top(p->abi)-USER_STACK_SIZE)err="ELF koliduje se zasobnikem";
+    else if (!map_user_stack(p->as,stack_top(p->abi))) err = "nelze alokovat zasobnik";
     p->heap_end = p->heap_start;
     kfree(image);
     if (err) {
@@ -113,7 +115,7 @@ Process* spawn(const char* program, const char* args, const char* cwd, bool deta
     }
 
     // argument string at the very top of the user stack; crt0 gets its address in rdi
-    uint64_t args_va = USER_STACK_TOP - 256;
+    uint64_t args_va = stack_top(p->abi) - 256;
     {
         auto* dst = (char*)pmm::phys_to_virt(vmm::translate(p->as, args_va));
         size_t n = args ? strlen(args) : 0;
@@ -121,7 +123,7 @@ Process* spawn(const char* program, const char* args, const char* cwd, bool deta
         if (n) memcpy(dst, args, n);
         dst[n] = 0;
     }
-    p->thread = sched::create_user_thread(p, name, entry, USER_STACK_TOP - 512, args_va);
+    p->thread = sched::create_user_thread(p, name, entry, stack_top(p->abi) - 512, args_va);
     return p;
 }
 
@@ -188,7 +190,7 @@ void for_each(void (*fn)(Process*, void*), void* ctx) {
 
 uint64_t brk(Process* p, uint64_t want) {
     if (!want) return p->heap_end;
-    if (want < p->heap_start || want > p->heap_start + HEAP_MAX || want >= USER_STACK_TOP - USER_STACK_SIZE) return p->heap_end;
+    if (want < p->heap_start || want > p->heap_start + HEAP_MAX || want >= stack_top(p->abi) - USER_STACK_SIZE) return p->heap_end;
     uint64_t old_top = (p->heap_end + 0xFFF) & ~0xFFFULL, new_top = (want + 0xFFF) & ~0xFFFULL;
     for (uint64_t v = old_top; v < new_top; v += 4096) {          // grow: zeroed pages
         uint64_t phys = pmm::alloc_page();
