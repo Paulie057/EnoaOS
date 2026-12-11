@@ -4,6 +4,7 @@
 #include "../common/pe_layout.h"
 #include "../common/pe_imports.h"
 #include "../common/ewcl_console.h"
+#include "../common/ewcl_file.h"
 #include <cassert>
 #include <cstdio>
 #include <cstring>
@@ -154,5 +155,30 @@ int main(){
     symbol.by_ordinal=false;strcpy(symbol.dll,"user32.dll");assert(ewcl::resolve(symbol)<0);
     strcpy(symbol.dll,"kernel32.dll");strcpy(symbol.name,"writefile");assert(ewcl::resolve(symbol)<0);
     assert(ewcl::argc(0)==99);
-    std::puts("PASS: PE32/PE32+ mapping, relocation, import validation and narrow stdcall bridge");
+    using namespace ewcl_file;
+    OpenPlan plan;
+    assert(ewcl_file::plan(READ,OpenExisting,plan)&&plan.flags==1);
+    assert(ewcl_file::plan(WRITE,CreateNew,plan)&&plan.flags==(2|4|32));
+    assert(!ewcl_file::plan(READ,CreateAlways,plan));
+    assert(!ewcl_file::plan(0,OpenExisting,plan));
+    assert(!ewcl_file::plan(WRITE,99,plan));
+    Handles handles;
+    auto first=handles.assign(0);
+    assert(handles.find(first)==0&&handles.assign(0)==INVALID);
+    handles.close(0);auto second=handles.assign(0);
+    assert(second!=first&&handles.find(first)<0&&handles.find(second)==0);
+    assert(handles.find(1)<0&&handles.find(INVALID)<0);
+    char path[256];
+    auto translate=[&](const char* str){
+        return ewcl_file::path([&](unsigned i,uint32_t& c){if(i>strlen(str))return false;c=(uint8_t)str[i];return true;},path,sizeof path);
+    };
+    assert(translate("C:\\Users\\ci\\Temp\\file.txt")&&!strcmp(path,"/Users/ci/Temp/file.txt"));
+    assert(translate("Temp\\file.txt")&&!strcmp(path,"Temp/file.txt"));
+    assert(!translate("C:file.txt")&&!translate("D:\\file.txt"));
+    assert(!translate("\\\\server\\file.txt")&&!translate("file:stream"));
+    assert(!translate("Temp\\..\\file.txt")&&!translate("file. "));
+    assert(!translate("Temp\\")&&!translate("*.txt"));
+    assert(!translate("\xc4\x8d.txt"));
+    assert(error(-13)==5&&error(-17)==80&&error(-14)==998);
+    std::puts("PASS: PE mapping/imports, stdcall bridge, bounded file plans, paths and stale-handle rejection");
 }

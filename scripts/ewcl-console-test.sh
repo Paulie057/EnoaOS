@@ -21,6 +21,13 @@ EXPORTS
  GetCurrentProcessId
  Sleep
  GetTickCount
+ CreateFileA
+ CreateFileW
+ ReadFile
+ CloseHandle
+ GetFileSize
+ SetFilePointer
+ GetFileType
 DEF
 lld-link /lib "/def:$tmp/kernel32.def" /machine:x86 "/out:$tmp/kernel32.lib"
 cat > "$tmp/hello.c" <<'C'
@@ -50,13 +57,62 @@ int entry(void){return GetTickCount();}
 C
 printf 'int entry(void){return 17;}\n' > "$tmp/return.c"
 printf 'int entry(void){__asm__ volatile("ud2");return 0;}\n' > "$tmp/fault.c"
-for name in hello missing return fault; do
+cat > "$tmp/files.c" <<'C'
+typedef unsigned long DWORD;
+typedef unsigned short WCHAR;
+typedef void* HANDLE;
+#define API __declspec(dllimport)
+#define NAME(n) __asm__("_" #n)
+API HANDLE __stdcall CreateFileA(const char*,DWORD,DWORD,void*,DWORD,DWORD,HANDLE) NAME(CreateFileA);
+API HANDLE __stdcall CreateFileW(const WCHAR*,DWORD,DWORD,void*,DWORD,DWORD,HANDLE) NAME(CreateFileW);
+API int __stdcall ReadFile(HANDLE,void*,DWORD,DWORD*,void*) NAME(ReadFile);
+API int __stdcall WriteFile(HANDLE,const void*,DWORD,DWORD*,void*) NAME(WriteFile);
+API int __stdcall CloseHandle(HANDLE) NAME(CloseHandle);
+API DWORD __stdcall GetFileSize(HANDLE,DWORD*) NAME(GetFileSize);
+API DWORD __stdcall SetFilePointer(HANDLE,long,long*,DWORD) NAME(SetFilePointer);
+API DWORD __stdcall GetFileType(HANDLE) NAME(GetFileType);
+API DWORD __stdcall GetLastError(void) NAME(GetLastError);
+API HANDLE __stdcall GetStdHandle(DWORD) NAME(GetStdHandle);
+#define INVALID ((HANDLE)-1)
+#define R 0x80000000ul
+#define W 0x40000000ul
+static const char file[]="Temp\\ewcl-test.txt";
+static const WCHAR wide[]={ 'T','e','m','p','\\','e','w','c','l','-','t','e','s','t','.','t','x','t',0 };
+static const WCHAR unsupported[]={0x010d,'.','t','x','t',0};
+static const char msg[]="EWCL persisted Windows file\n";
+static const char ok[]="EWCL PE32 file operations OK\n";
+static char buffer[sizeof msg];
+int entry(void){
+    DWORD n=0,high=99;
+    HANDLE h=CreateFileA(file,R|W,0,0,1,0x80,0);
+    if(h==INVALID)return 101;
+    if(CreateFileA(file,R,0,0,3,0x80,0)!=INVALID||GetLastError()!=32)return 102;
+    if(!WriteFile(h,msg,sizeof msg-1,&n,0)||n!=sizeof msg-1)return 103;
+    if(GetFileSize(h,&high)!=sizeof msg-1||high||GetFileType(h)!=1)return 104;
+    if(SetFilePointer(h,0,0,0)!=0)return 105;
+    if(!ReadFile(h,buffer,sizeof buffer,&n,0)||n!=sizeof msg-1)return 106;
+    for(unsigned i=0;i<sizeof msg;i++)if(buffer[i]!=msg[i])return 107;
+    if(!ReadFile(h,buffer,1,&n,0)||n)return 108;
+    if(!CloseHandle(h))return 109;
+    HANDLE next=CreateFileW(wide,R,0,0,3,0x80,0);
+    if(next==INVALID||next==h)return 110;
+    if(ReadFile(h,buffer,1,&n,0)||GetLastError()!=6)return 111;
+    if(WriteFile(next,msg,1,&n,0)||GetLastError()!=5)return 112;
+    if(!CloseHandle(next))return 113;
+    if(CreateFileA("C:\\system\\ewcl-protected.txt",W,0,0,1,0x80,0)!=INVALID||GetLastError()!=5)return 114;
+    if(CreateFileW(unsupported,W,0,0,1,0x80,0)!=INVALID||GetLastError()!=123)return 115;
+    if(CreateFileA((const char*)0xc0000000,R,0,0,3,0x80,0)!=INVALID||GetLastError()!=998)return 116;
+    if(!WriteFile(GetStdHandle((DWORD)-11),ok,sizeof ok-1,&n,0))return 117;
+    return 43;
+}
+C
+for name in hello missing return fault files; do
     clang -target i686-pc-windows-msvc -ffreestanding -fno-stack-protector -mno-sse -mno-sse2 -mno-mmx -O2 -c "$tmp/$name.c" -o "$tmp/$name.obj"
     lld-link /entry:entry /subsystem:console /nodefaultlib /fixed /safeseh:no "/out:$tmp/$name.exe" "$tmp/$name.obj" "$tmp/kernel32.lib"
     mcopy -i "$disk@@1M" "$tmp/$name.exe" "::/$name.exe"
 done
 scenario=$'ci\nheslo1\nheslo1\nwin-pc\n\n{w:3}ci\nheslo1\n{w:4}{!sendkey ctrl-t}{w:1}'
-scenario+=$'peimports /hello.exe\n{w:2}run /hello.exe\n{w:1}runwin /missing.exe\n{w:1}runwin /bin/hello\n{w:1}runwin /hello.exe\n{w:2}runwin /return.exe\n{w:1}runwin /fault.exe\n{w:2}runwin /hello.exe\n{w:2}run32 hello32\n{w:2}hello\n{w:1}native64\n{w:2}'
+scenario+=$'peimports /hello.exe\n{w:2}run /hello.exe\n{w:1}runwin /missing.exe\n{w:1}runwin /bin/hello\n{w:1}runwin /hello.exe\n{w:2}runwin /return.exe\n{w:1}runwin /fault.exe\n{w:2}runwin /hello.exe\n{w:2}runwin /files.exe\n{w:3}run32 hello32\n{w:2}hello\n{w:1}native64\n{w:2}'
 python3 scripts/qemu-scenario.py "$tmp/session" --disk "$disk" \
     --ovmf-code "$2" --ovmf-vars "$3" --nic none --boot-wait 20 --end-wait 3 -- "$scenario"
 cp "$tmp/session.serial.txt" "$out.serial.txt"
@@ -67,9 +123,14 @@ for label in ("EWCL imports: 7 symbols, 7 shown (inspection only)",
               "neplatna ELF signatura","EWCL: nepodporovany import nebo IAT",
               "neplatna DOS hlavicka","[/return.exe skoncil s kodem 17]",
               "[/fault.exe skoncil s kodem -134]","[hello32 skoncil s kodem 32]",
-              "Vitej v EnoaOS, native64!"):
+              "Vitej v EnoaOS, native64!","EWCL PE32 file operations OK","[/files.exe skoncil s kodem 43]"):
     assert label in log,(label,log)
 assert log.count("EWCL PE32: Hello from Windows!")==2,log
 assert log.count("[/hello.exe skoncil s kodem 42]")==2,log
-print("PASS: real PE32 console process, seven KERNEL32 calls, safe rejection, return and fault isolation")
+print("PASS: real PE32 console and file operations, safe rejection, return and fault isolation")
 PY
+
+mtype -i "$disk@@1M" ::/Users/ci/Temp/ewcl-test.txt | grep -Fx 'EWCL persisted Windows file'
+if mdir -i "$disk@@1M" ::/system/ewcl-protected.txt >/dev/null 2>&1; then
+    echo "Unexpected Windows write to protected system directory"; exit 1
+fi

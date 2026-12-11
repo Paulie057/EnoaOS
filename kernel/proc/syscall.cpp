@@ -3,6 +3,7 @@
 #include "../sys/fs_policy.h"
 #include "syscall.h"
 #include "../../common/ewcl_console.h"
+#include "../../common/ewcl_file.h"
 #include "../lib/bkl.h"
 #include "process.h"
 #include "../../common/syscalls.h"
@@ -398,12 +399,21 @@ static void dispatch_locked(SyscallFrame* f) {
 static void ewcl_dispatch(Process* p,InterruptFrame* f){
     uint32_t call=uint32_t(f->rax);
     unsigned n=ewcl::argc(call);
-    if(n>5){p->ewcl_error=120;f->rax=0;return;}
-    uint32_t a[5]{};
+    if(n>7){p->ewcl_error=120;f->rax=0;return;}
+    uint32_t a[7]{};
     uint64_t sp=uint32_t(f->rsp);
-    if(n&&!user_ok(sp+4,n*4,false)){p->ewcl_error=998;f->rax=0;return;}
+    if(n&&!user_ok(sp+4,n*4,false)){
+        p->ewcl_error=998;
+        f->rax=(call==ewcl::CreateFileA||call==ewcl::CreateFileW||call==ewcl::GetFileSize||call==ewcl::SetFilePointer)?ewcl_file::INVALID:0;
+        return;
+    }
     if(n)memcpy(a,(const void*)(uintptr_t)(sp+4),n*4);
     uint32_t result=0;
+    auto file_slot=[&](uint32_t h){
+        int i=p->ewcl_handles.find(h);
+        return i>=0&&i<process::MAX_FDS&&p->fds[i]?i:-1;
+    };
+    auto store=[&](uint32_t ptr,uint32_t value){memcpy((void*)(uintptr_t)ptr,&value,4);};
     switch(call){
     case ewcl::ExitProcess:process::exit_current(int32_t(a[0]));
     case ewcl::GetStdHandle:
@@ -412,18 +422,88 @@ static void ewcl_dispatch(Process* p,InterruptFrame* f){
         else if(a[0]==uint32_t(-10))result=0; // no input stream yet
         else{p->ewcl_error=87;result=0xffffffffu;}
         break;
-    case ewcl::WriteFile:{
-        // Only synchronous writes to the two synthetic console handles.
-        if(a[3]&&!user_ok(a[3],4,true)){p->ewcl_error=998;break;}
-        if(a[3]){uint32_t zero=0;memcpy((void*)(uintptr_t)a[3],&zero,4);}
-        if(a[0]!=1&&a[0]!=2){p->ewcl_error=6;break;}
-        if(!a[3]||a[4]||a[2]>65536){p->ewcl_error=87;break;}
-        if(a[2]&&!user_ok(a[1],a[2],false)){p->ewcl_error=998;break;}
-        int64_t written=a[2]?sys_write_console(a[1],a[2]):0;
-        if(written<0){p->ewcl_error=998;break;}
-        uint32_t bytes=uint32_t(written);
-        memcpy((void*)(uintptr_t)a[3],&bytes,4);result=1;break;
+    case ewcl::CreateFileA:case ewcl::CreateFileW:{
+        result=ewcl_file::INVALID;
+        ewcl_file::OpenPlan plan;
+        if(a[2]||a[3]||(a[5]&&a[5]!=0x80)||a[6]||!ewcl_file::plan(a[1],a[4],plan)){
+            p->ewcl_error=87;break;
+        }
+        char raw[vfs::PATH_MAX],path[vfs::PATH_MAX];
+        unsigned word=call==ewcl::CreateFileW?2:1;
+        bool fault=false;
+        if(!ewcl_file::path([&](unsigned i,uint32_t& c){
+            uint64_t addr=uint64_t(a[0])+i*word;
+            if(!a[0]||!user_ok(addr,word,false)){fault=true;return false;}
+            c=0;memcpy(&c,(const void*)(uintptr_t)addr,word);return true;
+        },raw,sizeof raw)||!vfs::normalize(p->cwd,raw,path,sizeof path)){
+            p->ewcl_error=fault?998:123;break;
+        }
+        int slot=-1;
+        for(int i=0;i<process::MAX_FDS;i++)if(!p->fds[i]){slot=i;break;}
+        if(slot<0||p->ewcl_handles.next==ewcl_file::INVALID){p->ewcl_error=4;break;}
+        vfs::Inode node;bool exists=vfs::lookup(path,node);
+        bool duplicate=false;
+        if(exists)for(auto* file:p->fds)
+            if(file&&file->node.fs==node.fs&&file->node.loc==node.loc)duplicate=true;
+        if(duplicate){p->ewcl_error=32;break;}
+        int error=0;auto* file=vfs::open(path,plan.flags,&error);
+        if(!file){p->ewcl_error=ewcl_file::error(error);break;}
+        result=p->ewcl_handles.assign(unsigned(slot));
+        if(result==ewcl_file::INVALID){vfs::close(file);p->ewcl_error=4;break;}
+        p->fds[slot]=file;
+        if(plan.check_exists)p->ewcl_error=exists?183:0;
+        break;
     }
+    case ewcl::WriteFile:case ewcl::ReadFile:{
+        bool write=call==ewcl::WriteFile;
+        if(a[3]&&!user_ok(a[3],4,true)){p->ewcl_error=998;break;}
+        if(a[3])store(a[3],0);
+        bool console=write&&(a[0]==1||a[0]==2);
+        int slot=file_slot(a[0]);
+        if(!console&&slot<0){p->ewcl_error=6;break;}
+        if(!a[3]||a[4]||a[2]>65536){p->ewcl_error=87;break;}
+        if(!console&&!(p->fds[slot]->flags&(write?vfs::O_WRITE:vfs::O_READ))){p->ewcl_error=5;break;}
+        if(a[2]&&!user_ok(a[1],a[2],!write)){p->ewcl_error=998;break;}
+        int64_t done=0;
+        if(a[2]){
+            if(console)done=sys_write_console(a[1],a[2]);
+            else if(write)done=vfs::write(p->fds[slot],(const void*)(uintptr_t)a[1],a[2]);
+            else done=vfs::read(p->fds[slot],(void*)(uintptr_t)a[1],a[2]);
+        }
+        if(done<0){p->ewcl_error=ewcl_file::error(done);break;}
+        store(a[3],uint32_t(done));result=1;break;
+    }
+    case ewcl::CloseHandle:{
+        int slot=file_slot(a[0]);
+        if(slot<0){p->ewcl_error=6;break;}
+        vfs::close(p->fds[slot]);p->fds[slot]=nullptr;
+        p->ewcl_handles.close(unsigned(slot));result=1;break;
+    }
+    case ewcl::GetFileSize:{
+        result=ewcl_file::INVALID;int slot=file_slot(a[0]);
+        if(slot<0){p->ewcl_error=6;break;}
+        if(a[1]&&!user_ok(a[1],4,true)){p->ewcl_error=998;break;}
+        uint64_t size=p->fds[slot]->node.size;
+        if(a[1])store(a[1],uint32_t(size>>32));
+        result=uint32_t(size);p->ewcl_error=0;break;
+    }
+    case ewcl::SetFilePointer:{
+        result=ewcl_file::INVALID;int slot=file_slot(a[0]);
+        if(slot<0){p->ewcl_error=6;break;}
+        if(a[2]||a[3]>2){p->ewcl_error=87;break;}
+        auto* file=p->fds[slot];
+        uint64_t base=a[3]==0?0:a[3]==1?file->pos:file->node.size;
+        if(base>0xffffffffu){p->ewcl_error=87;break;}
+        int64_t to=int64_t(base)+int32_t(a[1]);
+        if(to<0){p->ewcl_error=131;break;}
+        if(uint64_t(to)>file->node.size||uint64_t(to)>0xffffffffu){p->ewcl_error=87;break;}
+        file->pos=uint64_t(to);result=uint32_t(to);p->ewcl_error=0;break;
+    }
+    case ewcl::GetFileType:
+        if(a[0]==1||a[0]==2)result=2;
+        else if(file_slot(a[0])>=0)result=1;
+        else p->ewcl_error=6;
+        break;
     case ewcl::GetLastError:result=p->ewcl_error;break;
     case ewcl::SetLastError:p->ewcl_error=a[0];break;
     case ewcl::GetCurrentProcessId:result=uint32_t(p->pid);break;

@@ -6,14 +6,17 @@
 
 namespace ewcl {
 constexpr uint64_t STUB_BASE=0xBFEFE000ULL;
-constexpr unsigned SLOT=16,RETURN_SLOT=128;
-enum Call : uint32_t { ExitProcess=0x1000, GetStdHandle, WriteFile, GetLastError, SetLastError, GetCurrentProcessId, Sleep };
+constexpr unsigned SLOT=16,RETURN_SLOT=256;
+enum Call : uint32_t { ExitProcess=0x1000, GetStdHandle, WriteFile, GetLastError, SetLastError, GetCurrentProcessId, Sleep, CreateFileA, CreateFileW, ReadFile, CloseHandle, GetFileSize, SetFilePointer, GetFileType };
 struct Api {const char* name;Call call;unsigned args;};
 inline constexpr Api APIS[]={
     {"ExitProcess",ExitProcess,1},{"GetStdHandle",GetStdHandle,1},
     {"WriteFile",WriteFile,5},{"GetLastError",GetLastError,0},
     {"SetLastError",SetLastError,1},{"GetCurrentProcessId",GetCurrentProcessId,0},
-    {"Sleep",Sleep,1}
+    {"Sleep",Sleep,1},
+    {"CreateFileA",CreateFileA,7},{"CreateFileW",CreateFileW,7},
+    {"ReadFile",ReadFile,5},{"CloseHandle",CloseHandle,1},{"GetFileSize",GetFileSize,2},
+    {"SetFilePointer",SetFilePointer,4},{"GetFileType",GetFileType,1}
 };
 inline constexpr unsigned API_COUNT=sizeof(APIS)/sizeof(APIS[0]);
 static_assert(API_COUNT*SLOT<=RETURN_SLOT);
