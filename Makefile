@@ -175,12 +175,18 @@ endif
 
 ICON_INC := $(BUILD)/gen/desktop-icons.inc
 UI_FONT_INC := $(BUILD)/gen/ui-font.inc
+DISPLAY_FONT_INC := $(BUILD)/gen/display-font.inc
+DISPLAY_FONT_TTF ?= /usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf
 UI_FONT_TTF ?= /usr/share/fonts/truetype/dejavu/DejaVuSans.ttf
-$(BUILD)/kernel/drivers/console.o test-desktop test-windows test-dock: $(ICON_INC) $(UI_FONT_INC)
+$(BUILD)/kernel/drivers/console.o test-desktop test-windows test-dock: $(ICON_INC) $(UI_FONT_INC) $(DISPLAY_FONT_INC)
 
 $(UI_FONT_INC): tools/mkuifont.py tools/mkfont.py common/utf8.h
 	@mkdir -p $(dir $@)
 	python3 tools/mkuifont.py $(UI_FONT_TTF) $@
+
+$(DISPLAY_FONT_INC): tools/mkdisplayfont.py tools/mkfont.py common/utf8.h
+	@mkdir -p $(dir $@)
+	python3 tools/mkdisplayfont.py $(DISPLAY_FONT_TTF) $@
 
 $(ICON_INC): tools/mkicons.py
 	@mkdir -p $(dir $@)

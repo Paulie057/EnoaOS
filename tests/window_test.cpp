@@ -40,4 +40,20 @@ int main(){for(unsigned w:{400u,800u,1280u}){
  assert(!console::files_home_visible());
  assert(console::overlay()==console::Overlay::Files);
  for(int i=0;i<16;i++){assert(p[i]==0);assert(p[w*h+16+i]==0);}
- }puts("PASS: file-window drag, relocated toolbar hit test, folder input, framebuffer guards");}
+ }
+ // Reference-sized factory home at 1280x800; original 600px tests preserve dragged geometry.
+ {
+  constexpr unsigned w=1280,h=800;
+  std::vector<uint32_t> p(w*h+32);enoa::Framebuffer fb{};
+  fb.virt=(uint64_t)(p.data()+16);fb.width=w;fb.height=h;fb.pitch=w*4;fb.format=enoa::FB_BGRX;
+  console::init(fb);console::set_desktop(true);console::show_terminal(false);console::pointer_enable();
+  console::FileRow rows[1]{};console::show_files("/home/test",rows,1,0,"","test");
+  console::FilesHome info{};info.folders=1u;console::show_files_home(info);
+  assert(console::files_home_visible());
+  int x=(w-w*68/100)/2,y=32+(h-104-h*64/100)/2;
+  console::pointer_event(-2000,-2000,0);
+  assert(console::pointer_event(x+225,y+207,1)==profile::FOLDERS[0].key);
+  console::pointer_event(0,0,0);
+  for(int i=0;i<16;i++){assert(p[i]==0);assert(p[w*h+16+i]==0);}
+ }
+ puts("PASS: file-window drag, relocated toolbar hit test, folder input, framebuffer guards");}
