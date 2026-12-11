@@ -402,7 +402,11 @@ static void ewcl_dispatch(Process* p,InterruptFrame* f){
     if(n>7){p->ewcl_error=120;f->rax=0;return;}
     uint32_t a[7]{};
     uint64_t sp=uint32_t(f->rsp);
-    if(n&&!user_ok(sp+4,n*4,false)){p->ewcl_error=998;f->rax=0;return;}
+    if(n&&!user_ok(sp+4,n*4,false)){
+        p->ewcl_error=998;
+        f->rax=(call==ewcl::CreateFileA||call==ewcl::CreateFileW||call==ewcl::GetFileSize||call==ewcl::SetFilePointer)?ewcl_file::INVALID:0;
+        return;
+    }
     if(n)memcpy(a,(const void*)(uintptr_t)(sp+4),n*4);
     uint32_t result=0;
     auto file_slot=[&](uint32_t h){
