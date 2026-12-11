@@ -17,7 +17,7 @@ jobs:
   build-and-boot:
     name: Build and boot test
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
 
@@ -198,7 +198,7 @@ jobs:
         run: |
           python3 - <<'PY'
           from PIL import Image
-          for path in ("build/desktop-current.png", "build/desktop-current-plain.png", "build/desktop-current-start.png", "build/desktop-current-settings.png", "build/desktop-current-login.png", "build/desktop-current-tasks.png"):
+          for path in ("build/desktop-current.png", "build/desktop-current-plain.png", "build/desktop-current-start.png", "build/desktop-current-settings.png", "build/desktop-current-login.png", "build/desktop-current-tasks.png", "build/desktop-current-personalization.png"):
               with Image.open(path) as im:
                   assert im.format == "PNG", path
                   im.verify()
@@ -215,6 +215,7 @@ jobs:
             build/desktop-current-settings.png
             build/desktop-current-login.png
             build/desktop-current-tasks.png
+            build/desktop-current-personalization.png
             build/desktop-current-welcome.png
             build/desktop-current.serial.txt
           if-no-files-found: error

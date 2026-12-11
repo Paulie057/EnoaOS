@@ -10,6 +10,9 @@
 #include "../lib/print.h"
 #include "../lib/string.h"
 #include "../mm/heap.h"
+#include "../lib/sync.h"
+#include "users.h"
+#include "../../common/wallpaper_bmp.h"
 
 namespace {
 
@@ -23,7 +26,29 @@ const appearance::Theme THEMES[] = {
     {"graphite", "grafit - neutralni sede",         0x23262B, 0x121417},
 };
 constexpr int N_THEMES = sizeof(THEMES) / sizeof(THEMES[0]);
-const appearance::Theme* active = &THEMES[0];
+const appearance::Theme* active = &THEMES[0],*login_active=&THEMES[0];
+uint8_t* wallpaper_data[2]{};
+const char* config_path(bool login){return login?"/etc/login-wallpaper":"/etc/wallpaper";}
+const char* image_path(bool login){return login?"/etc/login-wallpaper.bmp":"/etc/wallpaper.bmp";}
+int load_bmp(const char* path,uint8_t*& bytes,uint64_t& size,wallpaper_bmp::Image& im){
+    auto* f=vfs::open(path,vfs::O_READ);
+    if(!f)return vfs::E_NOENT;
+    size=f->node.size;
+    if(f->node.dir||size<54||size>wallpaper_bmp::MAX_BYTES){vfs::close(f);return vfs::E_INVAL;}
+    bytes=(uint8_t*)kmalloc(size);
+    if(!bytes){vfs::close(f);return vfs::E_NOSPC;}
+    bool ok=vfs::read(f,bytes,size)==int64_t(size);
+    vfs::close(f);
+    if(!ok||!wallpaper_bmp::parse(bytes,size,im)){kfree(bytes);bytes=nullptr;return ok?vfs::E_INVAL:vfs::E_IO;}
+    return 0;
+}
+void apply_image(bool login,uint8_t* data,const wallpaper_bmp::Image& im){
+    uint8_t* old=wallpaper_data[login];
+    {IrqGuard g;wallpaper_data[login]=data;console::set_wallpaper_image(login,im);}
+    kfree(old);
+}
+bool may_change_login(){auto* u=users::current();return u&&u->admin;}
+
 
 const appearance::Theme* find_theme(const char* name) {
     for (auto& t : THEMES) if (!strcmp(t.name, name)) return &t;
@@ -45,38 +70,64 @@ bool bundle_allowed(const char* bundle) {
 namespace appearance {
 
 const Theme* themes(int* count) { *count = N_THEMES; return THEMES; }
-const char* current_theme() { return active->name; }
-
-int set_theme(const char* name) {
-    fs_policy::Grant grant_(fs_policy::SETTINGS | fs_policy::SYSTEM);   // maintenance scope for this operation only
-    const Theme* t = find_theme(name);
-    if (!t) return vfs::E_NOENT;
-    if (t != &THEMES[0] && !license::custom_wallpaper()) return vfs::E_PERM;
-    active = t;
-    console::set_wallpaper(t->top, t->bottom);
-    vfs::mkdir("/etc");
-    return vfs::write_all("/etc/wallpaper", t->name, strlen(t->name));
+const char* current_theme(){return wallpaper_data[0]?"custom":active->name;}
+const char* current_login_theme(){return wallpaper_data[1]?"custom":login_active->name;}
+void apply_preset(bool login,const Theme* t){
+    (login?login_active:active)=t;
+    apply_image(login,nullptr,{});
+    IrqGuard g;
+    if(login)console::set_login_wallpaper(t->top,t->bottom);
+    else console::set_wallpaper(t->top,t->bottom);
 }
-
-void refresh_watermark() {
-    if (license::watermark()) console::set_watermark("Aktivujte EnoaOS", "Edice Free - příkaz: license");
-    else console::set_watermark(nullptr, nullptr);
-    if (!license::custom_wallpaper() && active != &THEMES[0]) {   // license removed: back to default
-        active = &THEMES[0];
-        console::set_wallpaper(active->top, active->bottom);
-    }
+int set_preset(bool login,const char* name){
+    if(login&&!may_change_login())return vfs::E_ACCES;
+    const Theme* t=find_theme(name);
+    if(!t)return vfs::E_NOENT;
+    if(t!=&THEMES[0]&&!license::custom_wallpaper())return vfs::E_PERM;
+    int e;
+    {fs_policy::Grant grant(fs_policy::SETTINGS|fs_policy::SYSTEM);vfs::mkdir("/etc");
+     e=vfs::write_all(config_path(login),name,strlen(name));}
+    if(!e)apply_preset(login,t);
+    return e;
 }
-
-void apply_at_boot() {
-    uint8_t* d; uint64_t n;
-    if (license::custom_wallpaper() && vfs::read_all("/etc/wallpaper", &d, &n)) {
-        char name[32]; size_t k = 0;
-        while (k < n && k < sizeof(name) - 1 && d[k] > ' ') { name[k] = (char)d[k]; k++; }
-        name[k] = 0;
-        kfree(d);
-        if (const Theme* t = find_theme(name)) active = t;
+int set_theme(const char* name){return set_preset(false,name);}
+int set_login_theme(const char* name){return set_preset(true,name);}
+int import_wallpaper(bool login,const char* path){
+    if(login&&!may_change_login())return vfs::E_ACCES;
+    if(!license::custom_wallpaper())return vfs::E_PERM;
+    uint8_t* data=nullptr;uint64_t n=0;wallpaper_bmp::Image im;
+    int e=load_bmp(path,data,n,im);if(e)return e;
+    {fs_policy::Grant grant(fs_policy::SETTINGS|fs_policy::SYSTEM);
+     vfs::mkdir("/etc");
+     e=vfs::write_all(image_path(login),data,n);
+     if(!e)e=vfs::write_all(config_path(login),"custom",6);}
+    if(e){kfree(data);return e;}
+    apply_image(login,data,im);return 0;
+}
+void refresh_watermark(){
+    if(!license::custom_wallpaper()){
+        if(active!=&THEMES[0]||wallpaper_data[0])apply_preset(false,&THEMES[0]);
+        if(login_active!=&THEMES[0]||wallpaper_data[1])apply_preset(true,&THEMES[0]);
     }
-    console::set_wallpaper(active->top, active->bottom);
+    IrqGuard g;
+    if(license::watermark())console::set_watermark("Aktivujte EnoaOS","Edice Free - příkaz: license");
+    else console::set_watermark(nullptr,nullptr);
+}
+void apply_at_boot(){
+    for(unsigned login=0;login<2;login++){
+        apply_preset(login,&THEMES[0]);
+        if(!license::custom_wallpaper())continue;
+        auto* f=vfs::open(config_path(login),vfs::O_READ);
+        if(!f)continue;
+        char name[32]{};uint64_t n=f->node.size;
+        bool ok=n>0&&n<sizeof name&&vfs::read(f,name,n)==int64_t(n);
+        vfs::close(f);if(!ok)continue;
+        for(unsigned i=0;i<n;i++)if(name[i]<=' '){name[i]=0;break;}
+        if(!strcmp(name,"custom")){
+            uint8_t* data=nullptr;uint64_t size=0;wallpaper_bmp::Image im;
+            if(!load_bmp(image_path(login),data,size,im))apply_image(login,data,im);
+        }else if(const Theme* t=find_theme(name))apply_preset(login,t);
+    }
     refresh_watermark();
 }
 
