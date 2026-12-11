@@ -38,7 +38,7 @@ jobs:
         run: bash scripts/elf32-test.sh build/enoaos.img /usr/share/OVMF/OVMF_CODE_4M.fd /usr/share/OVMF/OVMF_VARS_4M.fd build/elf32
       - name: Upload native i386 execution log
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: enoaos-elf32
           path: build/elf32.serial.txt
@@ -50,7 +50,7 @@ jobs:
         run: bash scripts/pe-map-test.sh build/enoaos.img /usr/share/OVMF/OVMF_CODE_4M.fd /usr/share/OVMF/OVMF_VARS_4M.fd build/ewcl-pe
       - name: Upload EWCL mapping diagnostics
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: enoaos-ewcl-pe
           path: build/ewcl-pe.serial.txt
@@ -62,7 +62,7 @@ jobs:
         run: bash scripts/ewcl-console-test.sh build/enoaos.img /usr/share/OVMF/OVMF_CODE_4M.fd /usr/share/OVMF/OVMF_VARS_4M.fd build/ewcl-console
       - name: Upload EWCL console execution diagnostics
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: enoaos-ewcl-console
           path: build/ewcl-console.serial.txt
@@ -74,7 +74,7 @@ jobs:
         run: bash scripts/security-scan-test.sh build/enoaos.img /usr/share/OVMF/OVMF_CODE_4M.fd /usr/share/OVMF/OVMF_VARS_4M.fd build/security-scan
       - name: Upload Enoa Security scan diagnostics
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: enoaos-security-scan
           path: |
@@ -90,7 +90,7 @@ jobs:
         run: bash scripts/steam-perf-probe.sh build/enoaos.img /usr/share/OVMF/OVMF_CODE_4M.fd /usr/share/OVMF/OVMF_VARS_4M.fd build/steam-perf
       - name: Upload Steam compatibility and performance report
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: enoaos-steam-perf
           path: |
@@ -162,14 +162,14 @@ jobs:
           python3 tools/check-web.py
 
       - name: Upload development website (CI build; public releases use make release, docs/RELEASE.md)
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: enoaos-web-dev
           path: build/enoaos-web.zip
           retention-days: 45
 
       - name: Upload disk image
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: enoaos-${{ github.sha }}
           path: |
@@ -205,7 +205,7 @@ jobs:
           PY
       - name: Upload current desktop screenshot
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: enoaos-desktop-current
           path: |
@@ -249,7 +249,7 @@ jobs:
         run: bash scripts/studio-assistant-test.sh build/enoaos.img /usr/share/OVMF/OVMF_CODE_4M.fd /usr/share/OVMF/OVMF_VARS_4M.fd build/studio-enoak
       - name: Upload native Studio and EnoaK screenshots
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: enoaos-studio-enoak
           path: |
@@ -263,7 +263,7 @@ jobs:
         run: bash scripts/audio-test.sh build/enoaos.img /usr/share/OVMF/OVMF_CODE_4M.fd /usr/share/OVMF/OVMF_VARS_4M.fd build/enoak-audio
       - name: Upload actual guest audio recording
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: enoaos-enoak-audio
           path: |
@@ -339,7 +339,7 @@ jobs:
           fi
       - name: Upload advisory design review
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: enoaos-gemini-design-review
           path: review-output/
