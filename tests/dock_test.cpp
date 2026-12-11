@@ -21,6 +21,17 @@ int main(){for(unsigned w:{400u,800u,1280u})for(unsigned h:{300u,600u,800u}){
  assert(console::overlay()==console::Overlay::Browser);
  int bw=w>=920?840:w-32,bx=(w-bw)/2;
  assert(click(bx+100,90)==12);assert(click(bx+bw-32,90)==7);
+ console::show_terminal(false);
+ // Right-click the top Start button; use exact painted menu rows.
+ auto right=[](int x,int y){console::pointer_event(-2000,-2000,0);assert(console::pointer_event(x,y,2)==0);console::pointer_event(0,0,0);};
+ right(28,14);
+ assert(click(60,50)==console::TasksOpen);
+ right(28,14);
+ assert(click(60,88)==30);
+ // Bottom panel context menu is available outside the launcher as well.
+ right(w/2,h-30);
+ assert(console::dismiss_context_menu());
+ assert(!console::dismiss_context_menu());
  console::show_login("paulie",0,false,"");
  assert(click(w-200,14)==0 && click(56,70)==0);
  for(int i=0;i<16;i++){assert(p[i]==0);assert(p[w*h+16+i]==0);}

@@ -351,6 +351,7 @@ void browser_key(uint8_t c) {
 
 // 0 = ordinary shell input, 1 = handled by desktop, 2 = logout requested.
 int desktop_input(int c) {
+    if(c==27){IrqGuard g;if(console::dismiss_context_menu())return 1;}
     if(c>=256){desktop_action(c);return 1;}
     if(c==5){cmd_studio("");return 1;}
     if(c==11 && sys_info::live()){guides::install();return 1;}

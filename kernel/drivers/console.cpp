@@ -47,7 +47,7 @@ console::Overlay active_overlay = console::Overlay::None;
 wm::Stack windows;
 bool composing_terminal=false;
 char terminal_title[32]="Enoa Terminal";
-bool desktop_menu=false;
+bool desktop_menu=false,panel_menu=false;
 unsigned selection, settings_selection;
 using wm::Window;
 using console::Overlay;
@@ -613,6 +613,21 @@ void paint_desktop_items(){
 void paint_desktop_menu(){
     if(!desktop_menu)return;
     auto b=desktop_menu_box;
+    if(panel_menu){
+        shadow(b.x,b.y,b.w,b.h);
+        round_rect(b.x,b.y,b.w,b.h,12,0x82B5D9);
+        round_rect(b.x+1,b.y+1,b.w-2,b.h-2,11,0xE9F3FB);
+        const char* names[]={"Správce úloh","Nastavení"};
+        const unsigned icons[]={9,2};
+        for(unsigned i=0;i<2;i++){
+            int y=b.y+6+i*38;
+            unsigned fill=mx>=b.x+4&&mx<b.x+b.w-4&&my>=y&&my<y+36?0xB3D8F5:0xE9F3FB;
+            round_rect(b.x+4,y,b.w-8,36,6,fill);
+            app_icon(b.x+12,y+5,icons[i],26);
+            text(b.x+48,y+10,names[i],0x183A56,fill);
+        }
+        return;
+    }
     shadow(b.x,b.y,b.w,b.h);
     round_rect(b.x,b.y,b.w,b.h,9,0x324760);
     round_rect(b.x+1,b.y+1,b.w-2,b.h-2,8,0x162332);
@@ -1431,6 +1446,10 @@ void show_update(const char* message) {
     repaint();
 }
 
+bool dismiss_context_menu(){
+    if(!desktop_menu)return false;
+    desktop_menu=false;repaint();return true;
+}
 void toggle_start() {
     if (!desktop || modal()) return;
     desktop_menu=false;
@@ -1854,6 +1873,26 @@ int pointer_event(int dx,int dy,uint8_t b){
     }
     desktop_selected=idx;repaint();return 0;
  }
+ if(!modal()){
+    if(desktop_menu&&panel_menu){
+        if(click){
+            int event=0;
+            if(desktop_menu_box.contains(mx,my)&&my>=desktop_menu_box.y+6){
+                int dy=my-desktop_menu_box.y-6;
+                if(dy<76&&dy%38<36)event=dy<38?TasksOpen:30;
+            }
+            desktop_menu=false;repaint();return event;
+        }
+        if(!right){repaint();return 0;}
+        desktop_menu=false;
+    }
+    if(right&&(my>=int(fb_h)-int(PANEL_H)||(my<32&&mx<100))){
+        if(active_overlay==Overlay::Start)sync_focus();
+        desktop_selected=-1;panel_menu=true;desktop_menu=true;
+        desktop_menu_box=wm::fit({mx-80,my>=int(fb_h)-int(PANEL_H)?my-94:32,224,88},workspace());
+        repaint();return 0;
+    }
+ }
  if(!modal() && active_overlay!=Overlay::Start){
     auto dock=dock_box();
     if(desktop_menu){
@@ -1875,6 +1914,7 @@ int pointer_event(int dx,int dy,uint8_t b){
     if(right && !background){repaint();return 0;}
     if(right && background){
         desktop_selected=-1;
+        panel_menu=false;
         desktop_menu_box=wm::fit({mx,my,200,162},workspace());
         desktop_menu=true;repaint();return 0;
     }

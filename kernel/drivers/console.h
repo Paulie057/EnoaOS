@@ -45,6 +45,7 @@ void minimize_focused();
 void toggle_maximize_focused(); // retain normal bounds; maximize inside workspace
 void close_focused();
 void toggle_start();
+bool dismiss_context_menu();
 enum class SecurityResult { NotScanned, TestMatch, NoKnownMatch, Error, Scanning };
 void show_security(SecurityResult result,const char* path="");
 constexpr unsigned TASK_ROWS_MAX=128;
