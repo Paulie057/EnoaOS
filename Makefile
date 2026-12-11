@@ -439,6 +439,12 @@ test-crypto: tests/crypto_test.cpp kernel/lib/ed25519.cpp kernel/lib/ed25519.h
 	clang++ -std=c++20 -O2 -Wall -Wextra -o $(BUILD)/tests/crypto_test tests/crypto_test.cpp kernel/lib/ed25519.cpp
 	$(BUILD)/tests/crypto_test $(BUILD)/tests/vectors.txt
 
+.PHONY: test-window-stack
+test-window-stack:
+	@mkdir -p $(BUILD)/tests
+	$(CXX) -std=c++20 -O2 -Wall -Wextra -Werror tests/window_stack_test.cpp -o $(BUILD)/tests/window_stack_test
+	$(BUILD)/tests/window_stack_test
+
 # Host-side desktop rendering tests (no QEMU needed).
 test-desktop: $(FONT_INC)
 	@mkdir -p $(BUILD)/tests
