@@ -317,6 +317,7 @@ STAGE := $(BUILD)/stage
 $(STAGE)/.done: $(BOOT_EFI) $(KERNEL_ELF) $(BOOT_KEY) tools/enoa-boot-sign.py SECURITY_VERSION $(USER_ELFS) $(shell find rootfs -type f) VERSION
 	rm -rf $(STAGE) && mkdir -p $(STAGE)/EFI/BOOT $(STAGE)/EnoaOS $(STAGE)/bin $(STAGE)/etc
 	cp -r rootfs/. $(STAGE)/
+	mkdir -p "$(STAGE)/Program Files" "$(STAGE)/Program Files (x86)" "$(STAGE)/ProgramData"
 	cp $(LWIP)/COPYING $(STAGE)/system/lwip-license.txt
 	cp $(BEARSSL)/LICENSE.txt $(STAGE)/system/bearssl-license.txt
 	mkdir -p $(STAGE)/lib/tcc && cp -r $(BUILD)/tcc-sysroot/. $(STAGE)/lib/tcc/
