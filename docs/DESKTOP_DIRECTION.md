@@ -100,3 +100,7 @@ Local verification: exact committed WAV parser and test passed Clang C++20 with 
 ## Aurora shell refresh (design direction)
 
 Original blue/teal layered wallpaper, a wide translucent taskbar at desktop resolutions with a compact centered app cluster, native EnoaK and Security shortcuts, a responsive pinned-app Start menu with keyboard and mouse hit testing, and a glass-inspired login card. Existing narrow-mode controls remain supported. Login actions remain keyboard-driven; no unsupported Wi-Fi, battery, weather, cloud or protection status is fabricated. This is the first implementation step toward the approved Windows/macOS-inspired concept, not pixel parity or a finished light theme. CI captures the actual login screen before credentials and validates the resulting PNG with the existing desktop gallery.
+
+## Aurora applications — first light surface pass
+
+Files, Settings, Enoa Web, EnoaK, Security and the spacious launcher use coordinated pale blue surfaces and dark high-contrast text. Terminal remains dark. Existing hit geometry, file operations and scanner behaviour are unchanged. This is a fixed first-pass palette, not yet a user-selectable global theme. No invented services or device data.
