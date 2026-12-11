@@ -12,9 +12,10 @@ for profile in intel amd; do
     cp --reflink=auto "$image" "$tmp/$profile.img"
     args=(--disk "$tmp/$profile.img" --cpu-model Nehalem --smp 2 --mem 1024 --nic e1000)
     if [[ $profile == amd ]]; then
-        args=(--nvme "$tmp/$profile.img" --cpu-model Opteron_G3 --smp 4 --mem 2048 --nic e1000e --usb --no-ps2 --device ich9-intel-hda)
+        args=(--nvme "$tmp/$profile.img" --cpu-model Opteron_G3 --smp 4 --mem 2048 --nic e1000e --usb --no-ps2 --hda)
     fi
     scenario=$'ci\nheslo1\nheslo1\nhardware-pc\n\n{w:4}ci\nheslo1\n{w:5}{!sendkey ctrl-t}{w:1}hwreport\n{w:3}'
+    scenario+=$'audio hda\n{w:2}'
     python3 scripts/qemu-scenario.py "$out/$profile" --ovmf-code "$code" --ovmf-vars "$vars" \
         --boot-wait 25 --end-wait 2 "${args[@]}" -- "$scenario"
     log="$out/$profile.serial.txt"
@@ -26,9 +27,12 @@ for profile in intel amd; do
     if [[ $profile == intel ]]; then
         grep -Fq 'GenuineIntel' "$log"
         grep -Fq 'HDA controllers=0' "$log"
+        grep -Fq 'HDA: no controller' "$log"
     else
         grep -Fq 'AuthenticAMD' "$log"
         grep -Fq 'HDA controllers=1 (detected only; driver pending)' "$log"
+        grep -Eq 'HDA .*reset OK, codec mask=0x[1-9a-f][0-9a-f]*, output streams=[1-9]' "$log"
+        if grep -Fq 'final reset timeout' "$log"; then exit 1; fi
     fi
     if grep -Fq 'KERNEL PANIC' "$log"; then cat "$log"; exit 1; fi
 done

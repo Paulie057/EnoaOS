@@ -17,16 +17,14 @@ scenario+="{!screendump $tmp/plain.ppm}{w:1}"
 scenario+=$'{!sendkey ctrl-t}{w:1}intro off\n{w:1}intro\n{w:1}intro preview\n{w:0.20}'
 scenario+="{!screendump $tmp/welcome.ppm}{w:2}"
 scenario+=$'{!sendkey ctrl-t}{w:1}ls\n{w:1}files icons\n{w:2}'
+# Preserve diagnostics even if the guest scenario times out.
+status=0
 python3 scripts/qemu-scenario.py "$tmp/current" --disk "$tmp/desktop.img" \
-    --ovmf-code "$code" --ovmf-vars "$vars" --nic none --boot-wait 20 --end-wait 4 -- "$scenario"
-cp "$tmp/current.serial.txt" "$out.serial.txt"
-for label in 'Ahoj demo!' '/Users/demo' Desktop Projects Workspace notes.txt Trash Temp; do
-    grep -Fq "$label" "$out.serial.txt"
-done
-test -s "$tmp/current.png"
-test -s "$tmp/plain.ppm"
-grep -Fq "intro: off" "$out.serial.txt"
-mtype -i "$tmp/desktop.img@@1M" ::/Users/demo/AppData/intro.conf | grep -Fx off
+    --ovmf-code "$code" --ovmf-vars "$vars" --nic none --boot-wait 20 --end-wait 4 -- "$scenario" || status=$?
+if test -f "$tmp/current.serial.txt"; then
+    cp "$tmp/current.serial.txt" "$out.serial.txt"
+fi
+if (( status != 0 )); then exit "$status"; fi
 python3 - "$tmp/plain.ppm" "$out-plain.png" <<'PY'
 from PIL import Image
 import sys
@@ -45,4 +43,11 @@ else:
     print("Welcome preview capture missed the animation; no screenshot published.")
 PY
 fi
+for label in 'Ahoj demo!' '/Users/demo' Desktop Projects Workspace notes.txt Trash Temp; do
+    grep -Fq "$label" "$out.serial.txt"
+done
+test -s "$tmp/current.png"
+test -s "$tmp/plain.ppm"
+grep -Fq "intro: off" "$out.serial.txt"
+mtype -i "$tmp/desktop.img@@1M" ::/Users/demo/AppData/intro.conf | grep -Fx off
 echo "PASS: QEMU developer desktop screenshots: $out.png and $out-plain.png"

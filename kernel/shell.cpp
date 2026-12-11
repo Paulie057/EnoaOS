@@ -1561,6 +1561,7 @@ bool welcome_enabled(){
     return n!=3||strcmp(value,"off");
 }
 void cmd_audio(const char* arg){
+    if(!strcmp(arg,"hda")){audio::probe_hda();return;}
     if(!strcmp(arg,"stop")){audio::stop();return;}
     if(!strcmp(arg,"test")){if(!audio::play_async("/system/audio/welcome.wav"))kprintf("  audio: nedostupne nebo zaneprazdnene\n");return;}
     kprintf("  Audio AC97: %s (%s)\n",audio::status(),audio::available()?"dostupne":"nedostupne");
@@ -1583,7 +1584,7 @@ void cmd_intro(const char* arg){
     else kprintf("  intro: %s\n",arg);
 }
 const Cmd CMDS[] = {
-    {"audio",    cmd_audio,    "stav zvuku, audio test|stop"},
+    {"audio",    cmd_audio,    "stav zvuku, audio test|stop|hda"},
     {"intro",    cmd_intro,    "uvitaci animace (on|off|preview)"},
     {"jarvis",   cmd_jarvis,   "offline asistent EnoaOS (jarvis pomoc)"},
     {"help",     cmd_help,     "tento seznam"},

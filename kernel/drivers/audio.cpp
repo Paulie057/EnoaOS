@@ -5,6 +5,7 @@
 #include "../arch/x86_64/cpu.h"
 #include "../fs/vfs.h"
 #include "../mm/pmm.h"
+#include "../mm/vmm.h"
 #include "../mm/heap.h"
 #include "../lib/string.h"
 #include "../lib/print.h"
@@ -124,6 +125,85 @@ unsigned hda_count(){
         if(d.class_code==4&&d.subclass==3)++n;
     }
     return n;
+}
+// Explicit controller/link probe. No stream or bus-master DMA is enabled.
+// Intel HDA 1.0a: GCAP 0x00, GCTL.CRST 0x08, STATESTS 0x0e.
+// Firmware may leave PCI bus mastering enabled with every DMA engine idle.
+// Refuse active engines; keep bus mastering disabled throughout the probe.
+void probe_hda(){
+    unsigned found=0;
+    for(int i=0;i<pci::count();i++){
+        const auto& d=pci::get(i);
+        if(d.class_code!=4||d.subclass!=3)continue;
+        ++found;
+        uint32_t lo=pci::read32(d,0x10);
+        uint16_t cmd=pci::read16(d,4);
+        uint64_t bar=pci::bar_address(d,0);
+        if((d.header_type&0x7f)!=0||(lo&1)||((lo>>1)&3)==1||((lo>>1)&3)==3||
+           !bar||(bar&0xfff)||bar>= (1ULL<<52)){
+            kprintf("  HDA %04x:%04x: invalid BAR (raw=%x, command=%x)\n",d.vendor,d.device,lo,unsigned(cmd));
+            continue;
+        }
+        // Cache one mapping per PCI function for repeated diagnostic commands.
+        static volatile uint8_t* mapped[256]{};
+        if(i>=256)continue;
+        if(!mapped[i])mapped[i]=(volatile uint8_t*)vmm::map_mmio(bar,4096);
+        auto* r=mapped[i];
+        auto& gctl=*(volatile uint32_t*)(r+8);
+        auto& gcap=*(volatile uint16_t*)(r);
+        auto& statests=*(volatile uint16_t*)(r+0x0e);
+        pci::write16(d,4,cmd|2); // allow inspection without altering existing DMA state
+        if(gcap==0xffff||gctl==0xffffffffu){
+            pci::write16(d,4,cmd);
+            kprintf("  HDA %04x:%04x: registers inaccessible\n",d.vendor,d.device);
+            continue;
+        }
+        // GCAP: OSS[15:12], ISS[11:8], BSS[7:3].
+        // Each stream descriptor occupies 0x20 bytes starting at 0x80.
+        unsigned caps=gcap;
+        unsigned streams=((caps>>12)&15)+((caps>>8)&15)+((caps>>3)&31);
+        bool active=(*(volatile uint8_t*)(r+0x4c)&2)||
+                    (*(volatile uint8_t*)(r+0x5c)&2);
+        for(unsigned j=0;j<streams;j++)
+            if(*(volatile uint8_t*)(r+0x80+0x20*j)&2)active=true;
+        if(active){
+            pci::write16(d,4,cmd);
+            kprintf("  HDA %04x:%04x: active DMA, probe refused\n",d.vendor,d.device);
+            continue;
+        }
+        pci::write16(d,4,(cmd|2)&~4u);
+        if(pci::read16(d,4)&4){
+            pci::write16(d,4,cmd);
+            kprintf("  HDA %04x:%04x: cannot disable bus mastering\n",d.vendor,d.device);
+            continue;
+        }
+        auto wait_reset=[&](bool up){
+            auto start=timer::uptime_ms();
+            do{
+                if(bool(gctl&1)==up)return true;
+                sched::sleep_ms(10);
+            }while(timer::uptime_ms()-start<100);
+            return false;
+        };
+        gctl=0;
+        bool ok=wait_reset(false);
+        if(ok){
+            sched::sleep_ms(10); // minimum link reset assertion time
+            gctl=1;
+            ok=wait_reset(true);
+        }
+        if(ok){
+            sched::sleep_ms(10); // allow codec presence detection (>521 us)
+            unsigned mask=statests&0x7fff;
+            kprintf("  HDA %04x:%04x: reset OK, codec mask=0x%x, output streams=%u\n",
+                d.vendor,d.device,mask,(caps>>12)&15);
+        }else kprintf("  HDA %04x:%04x: reset timeout\n",d.vendor,d.device);
+        gctl=0; // leave experimental controller quiescent
+        bool stopped=wait_reset(false);
+        if(!stopped)kprintf("  HDA: final reset timeout\n");
+        pci::write16(d,4,stopped?cmd:cmd&~4u);
+    }
+    if(!found)kprintf("  HDA: no controller\n");
 }
 bool available(){return ready;}
 bool busy(){return running;}
