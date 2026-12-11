@@ -1,0 +1,50 @@
+// SPDX-License-Identifier: LicenseRef-EnoaSoft-Source-Available
+// Copyright (c) 2026 EnoaSoft. All rights reserved.
+#include "../common/pe_image.h"
+#include <cassert>
+#include <cstdio>
+#include <cstring>
+
+static void put(uint8_t* p,uint64_t v,unsigned n){for(unsigned i=0;i<n;i++)p[i]=uint8_t(v>>(8*i));}
+static unsigned fixture(uint8_t* b,bool wide){
+    memset(b,0,1024);b[0]='M';b[1]='Z';put(b+60,64,4);
+    memcpy(b+64,"PE\0\0",4);auto* c=b+68;
+    put(c,wide?0x8664:0x14c,2);put(c+2,1,2);
+    unsigned fixed=wide?112:96,optional=fixed+16*8;
+    put(c+16,optional,2);put(c+18,2,2);
+    auto* h=c+20;
+    put(h,wide?0x20b:0x10b,2);put(h+16,0x1000,4);
+    put(h+(wide?24:28),wide?0x140000000ULL:0x400000,wide?8:4);
+    put(h+32,4096,4);put(h+36,512,4);put(h+56,8192,4);put(h+60,512,4);
+    put(h+68,3,2);put(h+fixed-4,16,4);
+    auto* s=h+optional;
+    memcpy(s,".text",5);put(s+8,64,4);put(s+12,4096,4);
+    put(s+16,512,4);put(s+20,512,4);put(s+36,0x60000020,4);
+    b[512]=0xc3;return unsigned(s-b);
+}
+int main(){
+    using namespace pe_image;
+    for(unsigned mode=0;mode<2;mode++){
+        bool wide=mode!=0;uint8_t b[1024];Image img;
+        unsigned s=fixture(b,wide);assert(validate(b,sizeof b,img));
+        assert(img.abi==(wide?Abi::X86_64:Abi::I386)&&img.entry==4096&&img.count==1&&img.subsystem==3);
+        assert(section(b,img,0).raw==512);
+        for(unsigned n=0;n<sizeof b;n++)assert(!validate(b,n,img));
+        put(b+60,0xffffffff,4);assert(!validate(b,sizeof b,img));fixture(b,wide);
+        put(b+68,wide?0x14c:0x8664,2);assert(!validate(b,sizeof b,img));fixture(b,wide);
+        put(b+70,97,2);assert(!validate(b,sizeof b,img));fixture(b,wide);
+        put(b+84,1,2);assert(!validate(b,sizeof b,img));fixture(b,wide);
+        put(b+86,0x2002,2);assert(!validate(b,sizeof b,img));fixture(b,wide);
+        put(b+88+16,0x2000,4);assert(!validate(b,sizeof b,img));fixture(b,wide);
+        put(b+88+32,3000,4);assert(!validate(b,sizeof b,img));fixture(b,wide);
+        put(b+s+12,0xfffff000,4);assert(!validate(b,sizeof b,img));fixture(b,wide);
+        put(b+s+20,0xfffffe00,4);assert(!validate(b,sizeof b,img));fixture(b,wide);
+        put(b+s+36,0x40000020,4);assert(!validate(b,sizeof b,img));fixture(b,wide);
+        unsigned fixed=wide?112:96;auto* d=b+88+fixed;
+        put(d,0x1000,4);put(d+4,16,4);assert(validate(b,sizeof b,img));
+        put(d+4,0xffffffff,4);assert(!validate(b,sizeof b,img));fixture(b,wide);
+        put(d+32,0xfffffff8,4);put(d+36,16,4);assert(!validate(b,sizeof b,img));fixture(b,wide);
+        put(b+70,2,2);memcpy(b+s+40,b+s,40);assert(!validate(b,sizeof b,img));
+    }
+    std::puts("PASS: PE32/PE32+ structure, bounds, sections, entry and directory validation");
+}
