@@ -10,6 +10,7 @@
 #include "../common/elf_image.h"
 #include "../common/pe_image.h"
 #include "../common/pe_layout.h"
+#include "../common/pe_imports.h"
 #include "../common/jarvis_intent.h"
 #include "version.h"
 #include "net/network.h"
@@ -1050,6 +1051,24 @@ void cmd_wallpaper(const char* arg) {
     else if (e) report(e, "wallpaper", arg);
 }
 
+void cmd_peimports(const char* arg){
+    char path[vfs::PATH_MAX];vfs::Inode node;
+    if(!*arg||!resolve(arg,path)||!vfs::lookup(path,node)||node.dir||node.size>16*1024*1024){
+        err("  peimports: soubor nenalezen nebo vetsi nez 16 MiB\n");return;
+    }
+    uint8_t* bytes;uint64_t size;
+    if(!vfs::read_all(path,&bytes,&size)){err("  peimports: nelze cist\n");return;}
+    unsigned count=0,shown=0;const char* reason=nullptr;
+    bool ok=pe_imports::scan(bytes,size,[&](const pe_imports::Symbol& symbol){
+        if(shown>=256)return;
+        ++shown;
+        if(symbol.by_ordinal)kprintf("  Import: %s!#%u | IAT RVA 0x%x\n",symbol.dll,unsigned(symbol.ordinal),symbol.iat_rva);
+        else kprintf("  Import: %s!%s | IAT RVA 0x%x\n",symbol.dll,symbol.name,symbol.iat_rva);
+    },count,&reason);
+    kfree(bytes);
+    if(ok)kprintf("  EWCL imports: %u symbols, %u shown (inspection only)\n",count,shown);
+    else kprintf("  peimports: %s\n",reason?reason:"chyba importu");
+}
 void cmd_pecheck(const char* arg){
     bool move=!strncmp(arg,"move ",5);
     if(move)arg+=5;
@@ -1550,6 +1569,7 @@ const Cmd CMDS[] = {
     {"wallpaper",cmd_wallpaper,"tapeta plochy (od edice Osobni)"},
     {"bundles",  cmd_bundles,  "baliky aplikaci (bundles install JMENO)"},
     {"apps",     cmd_apps,     "seznam nainstalovanych aplikaci"},
+    {"peimports",cmd_peimports,"EWCL staticke importy funkci PE (bez spusteni)"},
     {"pecheck",  cmd_pecheck,  "EWCL izolovane mapovani (move SOUBOR; bez spusteni)"},
     {"exeinfo",  cmd_exeinfo,  "inspekce ELF a Windows PE bez spusteni"},
     {"appinstall",cmd_appinstall,"instaluj vlastni ELF64/ELF32 (JMENO SOUBOR; admin)"},
