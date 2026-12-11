@@ -15,6 +15,7 @@ struct Device {
 
 void init();                                   // enumerate all buses
 int  count();
+unsigned omitted(); // functions discovered beyond inventory capacity
 const Device& get(int i);
 const Device* find_class(uint8_t cls, uint8_t sub, uint8_t prog_if, int nth = 0);
 

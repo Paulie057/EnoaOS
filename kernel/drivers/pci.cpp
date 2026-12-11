@@ -4,9 +4,10 @@
 #include "../arch/x86_64/cpu.h"
 
 namespace {
-constexpr int MAX_DEV = 64;
+constexpr int MAX_DEV = 256;
 pci::Device devices[MAX_DEV];
 int n_devices;
+unsigned n_omitted;
 
 uint32_t cfg_addr(uint8_t bus, uint8_t slot, uint8_t func, uint8_t off) {
     return 0x80000000u | (bus << 16) | (slot << 11) | (func << 8) | (off & 0xFC);
@@ -18,7 +19,8 @@ uint32_t raw_read(uint8_t bus, uint8_t slot, uint8_t func, uint8_t off) {
 
 void probe(uint8_t bus, uint8_t slot, uint8_t func) {
     uint32_t id = raw_read(bus, slot, func, 0);
-    if ((id & 0xFFFF) == 0xFFFF || n_devices >= MAX_DEV) return;
+    if ((id & 0xFFFF) == 0xFFFF) return;
+    if(n_devices>=MAX_DEV){++n_omitted;return;}
     uint32_t cls = raw_read(bus, slot, func, 8);
     uint32_t hdr = raw_read(bus, slot, func, 0x0C);
     uint32_t irq = raw_read(bus, slot, func, 0x3C);
@@ -31,6 +33,7 @@ void probe(uint8_t bus, uint8_t slot, uint8_t func) {
 namespace pci {
 
 void init() {
+    n_devices=0;n_omitted=0;
     for (int bus = 0; bus < 256; bus++)
         for (int slot = 0; slot < 32; slot++) {
             uint32_t id = raw_read(bus, slot, 0, 0);
@@ -42,6 +45,7 @@ void init() {
 }
 
 int count() { return n_devices; }
+unsigned omitted(){return n_omitted;}
 const Device& get(int i) { return devices[i]; }
 
 const Device* find_class(uint8_t cls, uint8_t sub, uint8_t prog_if, int nth) {
@@ -59,9 +63,10 @@ void write32(const Device& d, uint8_t off, uint32_t v) {
 }
 uint16_t read16(const Device& d, uint8_t off) { return (uint16_t)(read32(d, off) >> ((off & 2) * 8)); }
 void write16(const Device& d, uint8_t off, uint16_t v) {
-    uint32_t old = read32(d, off & 0xFC);
-    int sh = (off & 2) * 8;
-    write32(d, off & 0xFC, (old & ~(0xFFFFu << sh)) | ((uint32_t)v << sh));
+    // A dword read-modify-write of the command register can clear W1C
+    // status bits in the neighboring halfword. Use a real PCI word write.
+    cpu::outl(0xCF8,cfg_addr(d.bus,d.slot,d.func,off));
+    cpu::outw(uint16_t(0xCFC+(off&2)),v);
 }
 
 uint64_t bar_address(const Device& d, int bar) {

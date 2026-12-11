@@ -1,12 +1,10 @@
 # Running EnoaOS on a real PC or laptop
 
-EnoaOS boots on ordinary x86-64 PCs with UEFI firmware. This page lists what
-works, how to try it from a USB flash drive and what to send when something
-does not work.
+EnoaOS targets physical Intel/AMD x86-64 desktops and laptops with UEFI firmware. QEMU and VirtualBox are development/test tools, not runtime dependencies. The driver support table describes implemented code and emulated coverage; broad physical compatibility is not yet verified.
 
 > [!WARNING]
 > Installing **erases the whole target disk**. Try the live system from the USB
-> drive first; it changes nothing on the computer.
+> drive first on a spare computer, preferably with important disks disconnected. Live root is in RAM, but removable storage can be mounted read/write; do not assume a live boot makes every attached disk read-only.
 
 ## Requirements
 
@@ -42,15 +40,12 @@ datasheets: they cannot be emulated, so reports from real machines are welcome.
    - Windows: [Rufus](https://rufus.ie), choose **DD image mode** when asked
    - Linux / macOS: `sudo dd if=enoaos-X.Y.Z.iso of=/dev/sdX bs=4M conv=fsync`
 3. In the firmware setup (usually F2, Del or F10 at power-on) turn **Secure Boot
-   off**; on machines with Intel RST set the SATA/NVMe mode to **AHCI** only if
-   you plan to install.
+   off** only on a dedicated test machine if necessary. Do not change Intel RST/VMD/AHCI on an existing Windows installation casually: it may stop booting or require BitLocker recovery. Preserve the recovery key and use a spare test disk.
 4. Open the boot menu (usually F12, F11, F8 or Esc) and pick the **UEFI** entry
    of the USB drive.
 5. EnoaOS starts as a live system from RAM. Check `usb`, `disks`, `net` and the
    desktop.
-6. To install: `install`, choose the disk (`nvme0n1` or `sata0`), confirm with
-   `ANO`, remove the drive and `reboot`. On first start the loader adds an
-   **EnoaOS** entry to the firmware boot menu.
+6. Do not install on a daily-driver PC yet. On an isolated sacrificial disk only, `install` is the explicit destructive operation. Verify the target model and capacity, keep all valuable disks disconnected, then follow the installer. On first installed boot the loader adds an **EnoaOS** firmware entry.
 
 Optional `\EnoaOS\boot.cfg` on the EFI partition:
 
@@ -76,3 +71,24 @@ Useful commands for a report: `lspci`, `usb`, `disks`, `net`, `acpi`, `cpu`, `me
 `disktest DISK` writes and verifies a few test patterns near the end of a disk
 and puts the original data back: it confirms that the disk driver works on that
 machine. Please open an issue with the output and the PC or laptop model.
+
+## Physical hardware readiness milestone
+
+Physical targets are the product; emulated CI is a repeatable regression lab. The new `hwreport` command prints version, live/installed mode, GOP resolution, NX availability, CPU model and online core count, ACPI summary, memory/heap stats, PCI function IDs and class codes, whole-disk capacity and sector size, xHCI and AC97 readiness. It is read-only and omits hardware serial numbers, account names, network addresses and file contents; review the output before sharing. Capture it and the exact device model/firmware version from a spare PC and attach to a hardware issue. It does not certify any device as fully supported.
+
+The PCI inventory now holds 256 functions and reports overflow instead of silently ignoring it. PCI word writes use a 16-bit I/O transaction instead of rewriting adjacent status bits. The kernel no longer falls back to arbitrary FAT32 as root. It probes for the selected EnoaOS kernel path, refuses missing or multiple candidates and does not continue normal boot after a failed live RAM-root mount. This is a conservative safety guard, not authenticated disk identification: pass a UEFI partition identity/GPT GUID from EnoaBoot in a future boot-protocol revision. The QEMU modern-PC installation test now compares the unrelated SATA disk byte-for-byte. The new hardware-profile test covers emulated Intel/SATA/PS2 and AMD/NVMe/USB-only variants and duplicate-root refusal. These new changes await CI; no physical-machine test has been performed in this development session.
+
+### QEMU upgrade
+
+Previous CI log: QEMU 8.2.2 (Ubuntu 24.04 package 1:8.2.2+ds-0ubuntu1.20), OVMF 2024.02. Upstream stable release 11.1.4 dated 2026-11-28 (https://www.qemu.org/download/). Keep baseline Ubuntu 24.04 CI. New hardware-modern.yml uses the Ubuntu 26.04 LTS container with distribution-maintained QEMU 10+ (10.2.1 series at the time of writing), logs exact versions and runs hardware profiles plus modern USB/NVMe installation. It is not a switch to upstream 11.1.4 and its actual package/firmware compatibility still needs CI validation. No QEMU components are part of the installed OS.
+
+### Physical test matrix (not yet verified)
+
+| Target | First acceptance checks | Missing work |
+|---|---|---|
+| Intel desktop | UEFI/GOP, AHCI/NVMe, USB keyboard and mouse, wired Ethernet | accelerated GPU, modern audio |
+| AMD desktop | UEFI/GOP, multicore, NVMe, USB, Ethernet | GPU, IOMMU/modern interrupt coverage |
+| Intel laptop | live boot, internal/external input, NVMe, firmware shutdown | I2C HID touchpad, Wi-Fi, battery/charging, thermal and suspend |
+| AMD laptop | same laptop acceptance checks | same power/input/network gaps |
+
+Prioritize safe disk selection and diagnostics, then Intel/AMD HDA, modern Ethernet (2.5 GbE), Wi-Fi, I2C HID, ACPI battery/thermal/power management and finally accelerated graphics. GOP framebuffer is not a full graphics driver; AC97 in QEMU is not modern laptop audio. Real graphics support is necessary for Blender and Steam. No destructive tests on production disks. Do not run disktest on a valuable disk: power loss or a driver bug can corrupt data even if it normally restores the original sectors.

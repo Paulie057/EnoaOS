@@ -183,21 +183,35 @@ extern "C" [[noreturn]] void kmain(enoa::BootInfo* bi) {
             ok("VFS: / = ram0 (live system, %lu MiB v RAM)", bi->initrd_size >> 20);
         }
     }
-    // Root: the FAT32 volume that holds an EnoaOS system (a PC may also have a
-    // Windows EFI partition or a data stick); fall back to the first FAT32 volume.
-    for (int pass = 0; pass < 2 && !vfs::root_fs(); pass++)
-        for (int i = 0; i < block::count() && !vfs::root_fs(); i++) {
-            BlockDevice* d = block::get(i);
-            if (!fat32::probe(d)) continue;
-            auto* fs = fat32::mount(d);
-            if (!fs) continue;
-            vfs::mount_root(fs, d->name);
+    // Never fall back to an arbitrary FAT32 volume on a physical PC.
+    // Probe only; do not create files or initialize slots on candidate volumes.
+    // A bootloader-to-kernel partition identity is a future improvement.
+    if(!vfs::root_fs()&&!bi->initrd_size){
+        BlockDevice* candidate=nullptr;
+        const char* kernel=bi->slot==enoa::bootstate::SLOT_A?"/EnoaOS/slots/a/kernel.elf":
+                           bi->slot==enoa::bootstate::SLOT_B?"/EnoaOS/slots/b/kernel.elf":"/EnoaOS/kernel.elf";
+        for(int i=0;i<block::count();i++){
+            auto* d=block::get(i);
+            if(!d||!fat32::probe(d))continue;
+            auto* fs=fat32::mount(d);
+            if(!fs)continue;
+            if(!vfs::mount_root(fs,d->name)){delete fs;continue;}
             vfs::Inode marker;
-            if (pass == 0 && !vfs::lookup("/EnoaOS/kernel.elf", marker)) { delete vfs::unmount_root(); continue; }
-            ok("VFS: / = %s (fat32, %lu MiB)", d->name, fs->total_bytes() >> 20);
-            slots::init(bi);
+            bool match=vfs::lookup(kernel,marker)&&!marker.dir&&marker.size>0;
+            delete vfs::unmount_root();
+            if(!match)continue;
+            if(candidate)panic("VFS: multiple EnoaOS root candidates; disconnect other system disks and reboot");
+            candidate=d;
         }
-    if (!vfs::root_fs()) { kset_color(color::RED); kprintf("  [CHYBA] korenovy souborovy system nenalezen\n"); kreset_color(); }
+        if(candidate){
+            auto* fs=fat32::mount(candidate);
+            if(fs&&vfs::mount_root(fs,candidate->name)){
+                ok("VFS: / = %s (fat32, %lu MiB)",candidate->name,fs->total_bytes()>>20);
+                slots::init(bi);
+            }else if(fs)delete fs;
+        }
+    }
+    if(!vfs::root_fs())panic("VFS: no matching EnoaOS root; foreign disks not selected; boot recovery USB");
 
     // Other CPU cores, unless \EnoaOS\boot.cfg says smp=off (a safety switch for new hardware)
     {

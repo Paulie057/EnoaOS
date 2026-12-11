@@ -9,6 +9,7 @@
 still running at the end, OUT.png (screenshot).
 """
 import argparse, os, socket, subprocess, sys, time
+from pathlib import Path
 ap = argparse.ArgumentParser()
 ap.add_argument("out"); ap.add_argument("--disk", action="append", default=[]); ap.add_argument("--cdrom")
 ap.add_argument("--e1000",action="store_true")
@@ -25,6 +26,7 @@ ap.add_argument("--usb-bare", action="store_true", help="xHCI controller only, d
 ap.add_argument("--secure-boot", action="store_true", help="SMM machine for OVMF_CODE_4M.secboot.fd (pass enrolled vars)")
 ap.add_argument("--vars-persist", help="use this UEFI variable store directly (kept between runs)")
 ap.add_argument("--smp", default=os.environ.get("ENOA_SMP", "1"), help="number of CPUs (default: $ENOA_SMP or 1)")
+ap.add_argument("--cpu-model", help="optional explicit QEMU CPU model (default: QEMU default)")
 ap.add_argument("--mem", default="512"); ap.add_argument("--boot-wait", type=float, default=8)
 ap.add_argument("--end-wait", type=float, default=2); ap.add_argument("script", nargs="*")
 ap.add_argument("--ovmf-code", default="/usr/share/OVMF/OVMF_CODE_4M.fd")
@@ -42,6 +44,7 @@ cmd = ["qemu-system-x86_64", "-machine", "q35" + (",i8042=off" if a.no_ps2 else 
        "-drive", "if=pflash,format=raw,readonly=on,file=" + a.ovmf_code,
        "-drive", "if=pflash,format=raw,file=" + vars_fd, "-serial", "file:" + a.out + ".serial.txt",
        "-monitor", "unix:%s,server,nowait" % sock]
+if a.cpu_model: cmd += ["-cpu", a.cpu_model]
 if a.secure_boot: cmd += ["-global", "driver=cfi.pflash01,property=secure,value=on"]
 if a.e1000: cmd += ["-nic", "user,model=e1000"]
 if a.nic == "none": cmd += ["-nic", "none"]
@@ -73,9 +76,24 @@ KEY = {'(': 'shift-9', ')': 'shift-0', '"': 'shift-apostrophe', "'": 'apostrophe
 mon("sendkey ctrl-alt-u")
 import re
 # {w:N} waits N seconds, {m:DX,DY} moves the mouse, {!CMD} runs a monitor command
-for part in re.split(r"(\{[wm]:[-0-9.,]+\}|\{![^}]*\})", " ".join(a.script)):
+for part in re.split(r"(\{[wm]:[-0-9.,]+\}|\{log:[0-9]+:[^}]+\}|\{![^}]*\})", " ".join(a.script)):
     if part.startswith("{!"): mon(part[2:-1]); continue
     if part.startswith("{w:"): time.sleep(float(part[3:-1])); continue
+    if part.startswith("{log:"):
+        seconds, needle = part[5:-1].split(":", 1)
+        deadline = time.monotonic() + int(seconds)
+        log_path = Path(a.out + ".serial.txt")
+        while True:
+            log = log_path.read_text(errors="replace") if log_path.exists() else ""
+            if needle in log:
+                break
+            if q.poll() is not None or time.monotonic() >= deadline:
+                if q.poll() is None: q.kill(); q.wait()
+                if not a.vars_persist and os.path.exists(vars_fd): os.remove(vars_fd)
+                print(log[-16000:], file=sys.stderr)
+                sys.exit("Timed out waiting for guest serial marker: " + needle)
+            time.sleep(0.5)
+        continue
     if part.startswith("{m:"):
         dx, dy = part[3:-1].split(","); mon("mouse_move %s %s" % (dx, dy)); continue
     for ch in part:
