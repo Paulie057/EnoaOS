@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-EnoaSoft-Source-Available
 // Copyright (c) 2026 EnoaSoft. All rights reserved.
 #include "console.h"
+#include "window_stack.h"
 #include "../lib/string.h"
 #include "../lib/print.h"
 #include "../../common/utf8.h"
@@ -38,8 +39,38 @@ bool      ready = false;
 utf8::Decoder text_decoder;
 bool      desktop = false, visible = true;
 console::Overlay active_overlay = console::Overlay::None;
-console::Overlay launcher_return = console::Overlay::None;
-unsigned selection;
+wm::Stack windows;
+bool composing_terminal=false;
+unsigned selection, settings_selection;
+using wm::Window;
+using console::Overlay;
+
+bool modal() {
+    return active_overlay==Overlay::Login || active_overlay==Overlay::Update || active_overlay==Overlay::Wizard;
+}
+Window window_for(Overlay o) {
+    switch(o) {
+    case Overlay::None: return Window::Terminal;
+    case Overlay::Files: return Window::Files;
+    case Overlay::Browser: return Window::Browser;
+    case Overlay::Settings: return Window::Settings;
+    default: return Window::None;
+    }
+}
+void sync_focus() {
+    visible=windows.visible(Window::Terminal);
+    switch(windows.focused()) {
+    case Window::Files: active_overlay=Overlay::Files; break;
+    case Window::Browser: active_overlay=Overlay::Browser; break;
+    case Window::Settings: active_overlay=Overlay::Settings; selection=settings_selection; break;
+    default: active_overlay=Overlay::None; break;
+    }
+}
+void open_window(Window w) {
+    windows.show(w);
+    sync_focus();
+}
+
 int files_x=16,files_y=48;unsigned drag=0;int grab_x,grab_y;
 unsigned files_width(){return fb_w>=800?fb_w-160:fb_w-32;}
 unsigned files_height(){return fb_h>=500?fb_h-180:fb_h-128;}
@@ -103,7 +134,7 @@ void hide_pointer(){if(!pointer_drawn)return;
 void draw_pointer(){if(!pointer_on||!desktop||pointer_drawn)return;oldx=mx;oldy=my;
  for(int y=0;y<22;y++)for(int x=0;x<16;x++){int xx=mx+x,yy=my+y;if(xx>=int(fb_w)||yy>=int(fb_h))continue;auto* p=line_ptr(yy)+xx;unsigned i=y*16+x;saved_pointer[i]=*p;if((y<18&&x<=y/2)||(y>=12&&x>=5&&x<=7))*p=px(x==0||x==y/2?0x101827:0xFFFFFF);painted_pointer[i]=*p;}pointer_drawn=true;}
 void render_cell(uint32_t col, uint32_t row) {
-    if (desktop && (!visible || active_overlay != console::Overlay::None)) return;
+    if (desktop && !composing_terminal && (!visible || active_overlay != console::Overlay::None)) return;
     const Cell& cell = grid[row][col];
     const uint8_t* g = FONT[utf8::glyph(cell.c)];
     uint32_t pf = px(cell.fg);
@@ -349,7 +380,9 @@ void paint_terminal() {
     text(win_x + 12, win_y + 8, "Enoa Terminal", 0xE6EDF7, 0x20324A);
     if (win_w >= 240)
         text(win_x + win_w - 68, win_y + 8, "_    x", 0x9EB3CF, 0x20324A);
+    composing_terminal=true;
     redraw_rows(1, nrows);
+    composing_terminal=false;
 }
 
 void menu_item(uint32_t x, uint32_t y, uint32_t width, const char* label, unsigned index) {
@@ -394,23 +427,27 @@ Surface shortcut_box(unsigned i) {
     return {12+int(i/rows)*92,44+int(i%rows)*88,88,84};
 }
 Surface browser_box();
-int exposed_shortcut(int x,int y) {
-    using console::Overlay;
-    Surface window{};
-    switch(active_overlay) {
-    case Overlay::None:
-        if(visible) window={int(win_x),int(win_y),int(win_w),int(win_h)};
-        break;
-    case Overlay::Files: window={files_x,files_y,int(files_width()),int(files_height())}; break;
-    case Overlay::Browser: window=browser_box();break;
-    case Overlay::Settings: {
+Surface window_box(Window id) {
+    switch(id) {
+    case Window::Terminal: return {int(win_x),int(win_y),int(win_w),int(win_h)};
+    case Window::Files: return {files_x,files_y,int(files_width()),int(files_height())};
+    case Window::Browser: return browser_box();
+    case Window::Settings: {
         int w=fb_w>=800?640:fb_w-32;
-        window={(int(fb_w)-w)/2,fb_h>=320?44:36,w,fb_h>=320?232:224};break;
+        return {(int(fb_w)-w)/2,fb_h>=320?44:36,w,fb_h>=320?232:224};
     }
-    default: return 0;
+    default: return {};
     }
-    if(!window.contains(x,y))
-        for(unsigned i=0;i<5u+installer_available;i++) if(shortcut_box(i).contains(x,y)) return shortcut_keys[i];
+}
+Window window_at(int x,int y) {
+    for(unsigned i=windows.count();i>0;i--)
+        if(window_box(windows.at(i-1)).contains(x,y)) return windows.at(i-1);
+    return Window::None;
+}
+int exposed_shortcut(int x,int y) {
+    if(modal() || active_overlay==Overlay::Start || window_at(x,y)!=Window::None) return 0;
+    for(unsigned i=0;i<5u+installer_available;i++)
+        if(shortcut_box(i).contains(x,y)) return shortcut_keys[i];
     return 0;
 }
 void paint_shortcuts() {
@@ -431,16 +468,18 @@ void paint_dock() {
     console::fill_rect(dock.x+67, dock.y+13, 1, 26, 0x536479);
     const char* labels[] = {"Enoa", "Terminál", "Soubory", "Nastavení"};
     const unsigned icons[] = {3, 0, 1, 2};
-    const bool active[] = {active_overlay == console::Overlay::Start,
-                           visible && active_overlay == console::Overlay::None,
-                           active_overlay == console::Overlay::Files, active_overlay == console::Overlay::Settings};
+    const bool active[] = {active_overlay == Overlay::Start,
+                           active_overlay == Overlay::None && windows.focused()==Window::Terminal,
+                           active_overlay == Overlay::Files, active_overlay == Overlay::Settings};
+    const bool running[] = {false,windows.opened(Window::Terminal),
+                            windows.opened(Window::Files),windows.opened(Window::Settings)};
     int hover = pointer_on ? dock_hit(mx, my) : -1;
     for (int i = 0; i < 4; ++i) {
         auto item = dock_item(dock, i);
         if (active[i] || i == hover)
             round_rect(item.x, item.y, item.w, item.h, 10, 0x60A5FA, active[i] ? 65 : 42);
         app_icon(item.x+12, item.y+(i == hover ? 3 : 5), icons[i], 32);
-        if (active[i]) round_rect(item.x+20, dock.y+46, 16, 3, 1, 0x7DD3FC);
+        if (active[i] || running[i]) round_rect(item.x+20, dock.y+46, 16, 3, 1, active[i]?0x7DD3FC:0x64748B);
         if (i == hover) {
             int w = glyph_count(labels[i]) * CW + 18;
             int x = item.x + (item.w-w)/2;
@@ -720,11 +759,18 @@ void paint_desktop() {
     paint_shortcuts();
     // Keep the license notice on the desktop, outside the terminal contents.
     blend_watermark(0, 0, fb_w, fb_h);
-    if (active_overlay == console::Overlay::Start) paint_start();
-    else if (active_overlay == console::Overlay::Settings) paint_settings();
-    else if(active_overlay==console::Overlay::Files)paint_files();
-    else if(active_overlay==console::Overlay::Browser) paint_browser();
-    else paint_terminal();
+    // Compose back to front; only the focused terminal may update cells
+    // directly outside this full repaint.
+    unsigned saved_selection=selection;
+    for(unsigned i=0;i<windows.count();i++) switch(windows.at(i)) {
+    case Window::Terminal: paint_terminal(); break;
+    case Window::Files: paint_files(); break;
+    case Window::Browser: paint_browser(); break;
+    case Window::Settings:
+        selection=settings_selection; paint_settings(); selection=saved_selection; break;
+    default: break;
+    }
+    if (active_overlay == Overlay::Start) paint_start();
     paint_memory_widget();
     paint_dock();
     paint_status();
@@ -741,7 +787,7 @@ void init(const enoa::Framebuffer& f) {
     backdrop_scale_y = (768u << 10) / (fb_h ? fb_h : 1);
     files_x=fb_w>=800?80:16;files_y=48;drag=0;pointer_drawn=false;pointer_on=false;
     desktop = false; visible = true;
-    buttons=0; selection=0; launcher_return=Overlay::None;
+    buttons=0; selection=settings_selection=0; windows.reset(); composing_terminal=false;
     wrap_pending=false; cursor_hidden=false;
     active_overlay = Overlay::None;
     layout();
@@ -791,7 +837,7 @@ void set_desktop(bool enabled) {
     // The desktop requires enough room for the title, panel and two text rows.
     enabled = enabled && fb_w >= 400 && fb_h >= 300;
     if (desktop == enabled) { show_terminal(true); return; }
-    desktop = enabled; visible = true; active_overlay = Overlay::None;
+    desktop = enabled; windows.reset(); open_window(Window::Terminal);
     layout();
     clear();
 }
@@ -800,9 +846,27 @@ bool desktop_enabled() { return desktop; }
 bool terminal_visible() { return !desktop || (visible && active_overlay == Overlay::None); }
 
 void show_terminal(bool show) {
-    if (!desktop || (visible == show && active_overlay == Overlay::None)) return;
-    visible = show; active_overlay = Overlay::None;
-    repaint(); // retained grid: hiding never destroys terminal output
+    if (!desktop) return;
+    if(show) open_window(Window::Terminal);
+    else { windows.minimize_all(); sync_focus(); }
+    repaint();
+}
+
+bool activate_window(Overlay app) {
+    if(!desktop || modal() || !windows.activate(window_for(app))) return false;
+    sync_focus(); repaint(); return true;
+}
+
+void minimize_focused() {
+    if(!desktop || modal()) return;
+    if(active_overlay!=Overlay::Start) windows.minimize(windows.focused());
+    sync_focus(); repaint();
+}
+
+void close_focused() {
+    if(!desktop || modal()) return;
+    if(active_overlay!=Overlay::Start) windows.close(windows.focused());
+    sync_focus(); repaint();
 }
 
 Overlay overlay() { return active_overlay; }
@@ -810,6 +874,8 @@ unsigned selected_item() { return selection; }
 
 void show_login(const char* username, unsigned chars, bool secret, const char* message) {
     bool existing = desktop && active_overlay == Overlay::Login;
+    // Never expose the previous account's retained windows after login.
+    if(!existing) { windows.reset(); sync_focus(); settings_selection=0; drag=0; }
     unsigned i = 0; for (; username[i] && i < sizeof(login_name) - 1; i++) login_name[i] = username[i]; login_name[i] = 0;
     i = 0; for (; message[i] && i < sizeof(auth_message) - 1; i++) auth_message[i] = message[i]; auth_message[i] = 0;
     password_chars = chars; password_field = secret;
@@ -824,10 +890,9 @@ void show_update(const char* message) {
 }
 
 void toggle_start() {
-    if (!desktop) return;
-    if(active_overlay==Overlay::Start)active_overlay=launcher_return;
-    else {launcher_return=active_overlay;active_overlay=Overlay::Start;}
-    selection = 0;
+    if (!desktop || modal()) return;
+    if(active_overlay==Overlay::Start)sync_focus();
+    else {active_overlay=Overlay::Start; selection=0;}
     repaint();
 }
 
@@ -837,15 +902,15 @@ void show_settings(const char* layout, const char* wallpaper, const char* editio
         unsigned i = 0; for (; src[i] && i < 31; i++) dst[i] = src[i]; dst[i] = 0;
     };
     copy(settings_layout, layout); copy(settings_wallpaper, wallpaper); copy(settings_edition, edition);
-    bool entering = active_overlay != Overlay::Settings;
-    active_overlay = Overlay::Settings;
-    if (entering) selection = 0;
+    if(!windows.opened(Window::Settings)) settings_selection=0;
+    open_window(Window::Settings);
     repaint();
 }
 
 void select_item(unsigned index) {
     if (active_overlay == Overlay::None) return;
     selection = index % (active_overlay == Overlay::Start ? 6 : 2);
+    if(active_overlay==Overlay::Settings) settings_selection=selection;
     repaint();
 }
 
@@ -882,8 +947,10 @@ void set_status(const char* left, const char* right) {
 void draw_cursor(bool on) {
     if (!ready) return;
     if (!terminal_visible()) return;
+    hide_pointer();
     if (on && !cursor_hidden) fill_rect(view_x + cx * CW, view_y + cy * CH + CH - 3, CW, 2, fg);
     else draw_cell(cx, cy);
+    draw_pointer();
 }
 
 } // namespace console
@@ -1060,7 +1127,7 @@ void set_indicators(const char* net,const char* clock) {
 void show_browser(const char* address,const char* body,const char* footer,bool editing,unsigned scroll) {
     if(!desktop) return;
     browser_address=address;browser_body=body;browser_footer=footer;
-    browser_edit=editing;browser_scroll=scroll;active_overlay=Overlay::Browser;
+    browser_edit=editing;browser_scroll=scroll;open_window(Window::Browser);
     repaint();
 }
 void set_input_layout(bool cz){if(input_cz==cz)return;input_cz=cz;if(ready&&active_overlay==Overlay::Login){hide_pointer();paint_auth();draw_pointer();}}
@@ -1071,7 +1138,7 @@ void show_files(const char* path,const FileRow* rows,unsigned count,unsigned sel
  file_editing=input!=nullptr;copy(file_input,input?input:"",sizeof(file_input));
  copy(file_path,path,sizeof(file_path));copy(file_preview,preview,sizeof(file_preview));copy(file_message,message,sizeof(file_message));
  file_count=count>128?128:count;for(unsigned i=0;i<file_count;i++)file_rows[i]=rows[i];file_selected=selected;
- unsigned page=(files_height()-150)/28;if(!page)page=1;file_offset=(selected/page)*page;active_overlay=Overlay::Files;repaint();}
+ unsigned page=(files_height()-150)/28;if(!page)page=1;file_offset=(selected/page)*page;open_window(Window::Files);repaint();}
 int pointer_event(int dx,int dy,uint8_t b){
  if(!desktop||!pointer_on)return 0;
  int old_hover = dock_hit(mx,my);
@@ -1105,11 +1172,14 @@ int pointer_event(int dx,int dy,uint8_t b){
     else if(mx>=int(fb_w)-145 && mx<int(fb_w)-110) key=30;
  }
  else if(dock.contains(mx,my)){int cell=dock_hit(mx,my);const int keys[]={31,20,28,30};if(cell>=0)key=keys[cell];}
+ else if(active_overlay!=Overlay::Start && window_at(mx,my)!=Window::None && window_at(mx,my)!=windows.focused()) {
+    open_window(window_at(mx,my)); repaint(); return 0; // first click raises the background window
+ }
  else if((key=exposed_shortcut(mx,my))!=0) { /* launch on uncovered desktop */ }
  else if(active_overlay==Overlay::Files){
  int x=files_x,y=files_y,w=files_width(),h=files_height();
  if(mx>=x&&mx<x+w&&my>=y&&my<y+h){
- if(my<y+32){if(mx>x+w-80)show_terminal(false);else{drag=2;grab_x=mx-x;grab_y=my-y;}}
+ if(my<y+32){if(mx>=x+w-32)close_focused();else if(mx>=x+w-80)minimize_focused();else{drag=2;grab_x=mx-x;grab_y=my-y;}}
  else if(my>=y+36&&my<y+68){int xx=mx-x;if(xx<112)key='\b';else if(xx<216)key=18;else if(w>=600){if(xx<320)key=15;else if(xx<432)key=3;else if(xx<528)key=22;}}
  else if(files_sidebar_width()&&mx<x+int(files_sidebar_width())&&my>=y+108){
     if(my>=y+int(PLACE_TOP)){
@@ -1122,21 +1192,21 @@ int pointer_event(int dx,int dy,uint8_t b){
  }else if(active_overlay==Overlay::Start){auto b=launcher_box();int cy=b.y+(b.h>200?84:48),cw=(b.w-56)/4,ch=b.h>200?92:66;
  if(b.contains(mx,my)){if(my>=cy&&my<cy+ch){for(unsigned i=0;i<4;i++)if(mx>=b.x+16+int(i)*(cw+8)&&mx<b.x+16+int(i)*(cw+8)+cw){unsigned order[]={0,4,5,1};selection=order[i];key='\n';}}
  else if(my>=b.y+b.h-44&&my<b.y+b.h-16){selection=mx<b.x+b.w/2?2:3;key='\n';}}
- else {active_overlay=launcher_return;repaint();}}
+ else {sync_focus();repaint();}}
  else if(active_overlay==Overlay::Settings){
     unsigned w=fb_w>=800?640:fb_w-32,x=(fb_w-w)/2,y=fb_h>=320?44:36;
     if(mx>=int(x)&&mx<int(x+w)){
-        if(mx>=int(x+w-36)&&mx<int(x+w-8)&&my>=int(y+4)&&my<int(y+28)) show_terminal(false);
-        else if(my>=int(y+72)&&my<int(y+100)){selection=0;key='\n';}
-        else if(my>=int(y+136)&&my<int(y+164)){selection=1;key='\n';}
+        if(mx>=int(x+w-36)&&mx<int(x+w-8)&&my>=int(y+4)&&my<int(y+28)) close_focused();
+        else if(my>=int(y+72)&&my<int(y+100)){selection=settings_selection=0;key='\n';}
+        else if(my>=int(y+136)&&my<int(y+164)){selection=settings_selection=1;key='\n';}
     }
  }
  else if(active_overlay==Overlay::None&&visible&&my>=int(win_y)&&my<int(win_y+32)&&mx>=int(win_x)&&mx<int(win_x+win_w)){
- if(mx>int(win_x+win_w)-80)show_terminal(false);else{drag=1;grab_x=mx-win_x;grab_y=my-win_y;}}
+ if(mx>=int(win_x+win_w)-32)close_focused();else if(mx>=int(win_x+win_w)-80)minimize_focused();else{drag=1;grab_x=mx-win_x;grab_y=my-win_y;}}
  else if(active_overlay==Overlay::Browser) {
     auto w=browser_box();
     if(w.contains(mx,my)) {
-        if(my<w.y+30 && mx>w.x+w.w-44) show_terminal(false);
+        if(my<w.y+30 && mx>w.x+w.w-44) close_focused();
         else if(my>=w.y+36 && my<w.y+72) key=mx<w.x+56?6:mx>=w.x+w.w-62?7:12;
         else if(my>=w.y+w.h-34) key=mx<w.x+w.w/2?'\t':'\n';
     }
