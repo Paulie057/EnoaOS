@@ -50,6 +50,9 @@ static void check_mode(uint32_t w, uint32_t h, uint32_t format) {
         assert(console::overlay() == console::Overlay::Settings);
         console::select_item(1); assert(console::selected_item() == 1);
         console::show_settings("US QWERTY", "aurora", "EnoaSoft");
+        auto before_version=pixels;
+        console::show_settings("US QWERTY", "aurora", "EnoaSoft", "0.8.0 Genesis");
+        if(w>=532) assert(pixels!=before_version);
         assert(console::selected_item() == 1); // refresh keeps keyboard focus
         console::close_focused(); assert(console::terminal_visible());
         assert(pixels == visible);
