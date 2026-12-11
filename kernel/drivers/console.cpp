@@ -435,7 +435,7 @@ void paint_status() {
             case console::Overlay::Files: title="Soubory"; break;
             case console::Overlay::Browser: title="Web"; break;
             case console::Overlay::Settings: title="Nastavení"; break;
-            case console::Overlay::Assistant: title="Asistent"; break;
+            case console::Overlay::Assistant: title="EnoaK"; break;
             case console::Overlay::Start: title="Aplikace"; break;
             default: if(visible) title="Terminál"; break;
             }
@@ -690,7 +690,7 @@ void paint_assistant(){
     shadow(b.x,b.y,b.w,b.h);
     round_rect(b.x,b.y,b.w,b.h,12,bg);
     console::fill_rect(b.x,b.y,b.w,32,0x203D4E);
-    text(b.x+12,b.y+8,"Enoa Assistant",0x8DE8D6,0x203D4E);
+    text(b.x+12,b.y+8,"EnoaK",0x8DE8D6,0x203D4E);
     title_controls(b.x,b.y,b.w,Window::Assistant);
     scaled_text(b.x+16,b.y+40,"Offline | Asistent EnoaOS",0x8DE8D6,1);
     round_rect(b.x+16,b.y+62,b.w-32,30,7,0x2A495D);
@@ -709,7 +709,7 @@ void paint_start() {
  auto b=launcher_box();unsigned x=b.x,y=b.y,w=b.w;bool large=b.h>200;
  shadow(x,y,w,b.h);round_rect(x,y,w,b.h,18,0x31435E);round_rect(x+1,y+1,w-2,b.h-2,17,0x121E32);
  scaled_text(x+24,y+16,"EnoaOS",0xF1F6FF,large?2:1);
- menu_item(x+w-112,y+12,96,"Asistent",6);
+ menu_item(x+w-112,y+12,96,"EnoaK",6);
  menu_item(x+w-216,y+12,96,"Studio",7);
  if(large)text(x+24,y+52,"Aplikace",0x91A7C6,0x121E32);
  unsigned cy=y+(large?84:48),cw=(w-56)/4,ch=large?92:66;
@@ -1058,7 +1058,7 @@ void paint_startup(){
         if(n<=w-16)scaled_text((w-n)/2,y,label,color,scale);
     };
     scaled_text(16,16,"ENOA SYSTEMS",0x74B6C7,1);
-    centered(cy+radius+12,startup_welcome?"Enoa Assistant":"EnoaOS",teal,2);
+    centered(cy+radius+12,startup_welcome?"EnoaK":"EnoaOS",teal,2);
     centered(cy+radius+48,startup_welcome?"Welcome to EnoaOS.":"System ready",0xE2F4FA,1);
     centered(h-42,startup_welcome?"SESSION AUTHENTICATED":"LOCAL STARTUP",0x6593A7,1);
     int bw=w/3;
