@@ -46,6 +46,7 @@ jobs:
           path: |
             build/desktop-current.png
             build/desktop-current-plain.png
+            build/desktop-current-welcome.png
             build/desktop-current.serial.txt
           if-no-files-found: warn
           retention-days: 30
