@@ -604,7 +604,7 @@ void draw() {
     // status bar
     const char* base = ed.path[0] ? base_name(ed.path) : "(zadny soubor)";
     snprintf(l, sizeof l, " %s%s  %d:%d  %s", base, ed.dirty ? " \xe2\x97\x8f" : "", ed.line() + 1, ed.column() + 1, ed.language());
-    snprintf(rt, sizeof rt, "^E soubory ^R build ^Y Jarvis ^S ulozit ^Q konec ");
+    snprintf(rt, sizeof rt, "^E soubory ^R build ^Y Asistent ^S ulozit ^Q konec ");
     row.clear(); bar(row, l, rt, "\x1b[30;47m"); emit(rows - 2);
     row.clear(); row.append("\x1b[K"); row.append(message[0] ? message : ed.message); emit(rows - 1);
     write_all(1, frame.c_str(), frame.len);
@@ -859,7 +859,7 @@ int main() {
             focus = focus == F_PREVIEW ? F_EDITOR : F_PREVIEW;
             continue;
         case 12: refresh_preview(); invalidate(); snprintf(message, sizeof message, "Nahled obnoven"); continue;   // Ctrl+L
-        case 25: snprintf(message,sizeof message,"Jarvis: %s | %s:%d | %s",base_name(ed.path),ed.language(),ed.line()+1,last_build); continue;
+        case 25: snprintf(message,sizeof message,"Asistent: %s | %s:%d | %s",base_name(ed.path),ed.language(),ed.line()+1,last_build); continue;
         case 18: run_current(); continue;                        // Ctrl+R
         case 14: new_file(); continue;                           // Ctrl+N
         case 19:                                                 // Ctrl+S
