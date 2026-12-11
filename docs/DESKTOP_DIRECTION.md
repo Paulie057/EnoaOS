@@ -1,0 +1,40 @@
+# EnoaOS developer desktop
+
+EnoaOS is a developer-first operating system, combining familiar Windows-style file organization and window controls with a clean macOS-inspired desktop, while retaining its own identity and native toolchain.
+
+## User profiles
+
+New accounts are provisioned under `/Users/<username>`. The following actual directories are created on disk, not just displayed as shortcuts:
+
+| Directory | Czech display name | Purpose |
+| --- | --- | --- |
+| Desktop | Plocha | Desktop files (future desktop integration) |
+| Documents | Dokumenty | Documents |
+| Downloads | Stažené | Downloaded files |
+| Projects | Projekty | Source repositories and development work |
+| Pictures | Obrázky | Images |
+| Music | Hudba | Audio |
+| Videos | Videa | Videos |
+| AppData | AppData | Future application-specific configuration and data |
+
+Paths remain language-independent for scripts and tooling. Existing accounts retain their recorded `/home/<username>` directories and receive the same standard folders at login. No automatic migration, deletion, or copying of old user files is performed. A separate migration with validation and recovery is needed before changing legacy account paths.
+
+The file manager exposes Home, Computer and standard profile folders in a responsive quick-access sidebar. On compact windows only the entries that fit are displayed; the physical directories can still be opened from Home. Live/emergency sessions retain their root home.
+
+The account-management policy protects the `/Users` and `/home` parent directories. This is not yet a per-user filesystem access-control implementation; account isolation, permissions, and application sandboxing remain separate work.
+
+## Desktop evolution
+
+1. **Foundation:** user profiles, file-manager navigation, Czech labels, reliable input and a coherent icon family.
+2. **Window manager:** retained windows, focus and z-order, minimize/maximize/restore, resizing, clipping and keyboard navigation. Establish a compositor boundary rather than creating further independent drawing overlays.
+3. **Desktop integration:** real Desktop folder contents, shortcuts, context menus, task indicators and a dock; accessible keyboard and mouse controls. Keep the existing Enoa color identity rather than copying platform branding.
+4. **Developer workspace:** Enoa Studio, project folders, native C compiler, terminal, build output, version control and debugging tools; add project-aware workflows without abandoning the native shell.
+5. **System integration:** configuration, updates, network settings, user permissions, system monitoring and graphical installation.
+
+## Validation
+
+- `make test-desktop test-windows test-dock` for framebuffer and input regressions.
+- `make test-install` for first-boot profile provisioning and installation/update integration.
+- Boot a newly built ISO in a disposable VM and verify login, quick access, profile folders, old-account compatibility and compact resolutions.
+
+These are validation targets, not a claim that the tests have been executed for this branch.
