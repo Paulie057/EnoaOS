@@ -489,6 +489,24 @@ void cmd_mem(const char*) {
             h.mapped >> 10, h.used, h.free, h.blocks, h.allocations);
 }
 
+void cmd_perf(const char* arg){
+    unsigned seconds=5;
+    if(*arg){
+        uint64_t n=parse_u64(arg);
+        if(n<1||n>30){kprintf("  pouziti: perf [1..30]\n");return;}
+        seconds=unsigned(n);
+    }
+    auto before=sched::cpu_sample();
+    uint64_t switches=sched::context_switches(),start=timer::uptime_ms();
+    uint64_t ram_start=pmm::used_bytes();
+    sched::sleep_ms(seconds*1000u);
+    auto after=sched::cpu_sample();
+    uint64_t total=after.total-before.total,busy=after.busy-before.busy;
+    unsigned pct=total?unsigned(busy*1000/total):0;
+    kprintf("PERF ms=%lu cpu_samples=%lu busy_samples=%lu cpu_permille=%u ram_start_kib=%lu ram_used_kib=%lu ram_total_kib=%lu switches=%lu\n",
+        timer::uptime_ms()-start,total,busy,pct,ram_start>>10,pmm::used_bytes()>>10,
+        pmm::total_bytes()>>10,sched::context_switches()-switches);
+}
 void cmd_memmap(const char*) {
     static const char* names[] = {"?", "usable", "reserved", "acpi-reclaim", "acpi-nvs", "kernel"};
     auto* r = (const enoa::MemRegion*)boot->mem_regions;
@@ -1508,6 +1526,7 @@ const Cmd CMDS[] = {
     {"ps",       cmd_ps,       "bezici thready a procesy"},
     {"kill",     cmd_kill,     "ukonci proces podle PID"},
     {"mem",      cmd_mem,      "vyuziti pameti a heapu"},
+    {"perf",     cmd_perf,     "mereni CPU/RAM za 1..30 sekund"},
     {"memmap",   cmd_memmap,   "mapa pameti od bootloaderu"},
     {"cpu",      cmd_cpu,      "informace o procesoru"},
     {"acpi",     cmd_acpi,     "ACPI tabulky, APIC, IRQ"},
