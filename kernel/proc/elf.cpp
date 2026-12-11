@@ -1,20 +1,13 @@
 // SPDX-License-Identifier: LicenseRef-EnoaSoft-Source-Available
 // Copyright (c) 2026 EnoaSoft. All rights reserved.
 #include "elf.h"
+#include "../../common/elf_image.h"
 #include "../mm/pmm.h"
 #include "../lib/string.h"
 
 namespace {
 
-struct Ehdr {
-    uint8_t  ident[16]; uint16_t type, machine; uint32_t version;
-    uint64_t entry, phoff, shoff; uint32_t flags;
-    uint16_t ehsize, phentsize, phnum, shentsize, shnum, shstrndx;
-};
-struct Phdr { uint32_t type, flags; uint64_t offset, vaddr, paddr, filesz, memsz, align; };
-
-constexpr uint32_t PT_LOAD = 1, PF_X = 1, PF_W = 2;
-constexpr uint64_t USER_MIN = 0x10000;
+constexpr uint32_t PT_LOAD=1, PF_X=1, PF_W=2;
 
 } // namespace
 
@@ -23,20 +16,15 @@ namespace elf {
 bool load(vmm::AddressSpace* as, const uint8_t* data, uint64_t size, uint64_t* entry, const char** error,
           uint64_t* image_end) {
     uint64_t top = 0;
-    auto fail = [&](const char* m) { *error = m; return false; };
-    if (size < sizeof(Ehdr)) return fail("soubor je prilis maly");
-    auto* eh = (const Ehdr*)data;
-    if (memcmp(eh->ident, "\x7f" "ELF", 4) || eh->ident[4] != 2 || eh->machine != 0x3E)
-        return fail("neni x86_64 ELF64");
-    if (eh->type != 2) return fail("neni spustitelny ELF (ET_EXEC)");
-    if (eh->phoff + (uint64_t)eh->phnum * eh->phentsize > size) return fail("poskozene program headers");
-
-    for (int i = 0; i < eh->phnum; i++) {
-        auto* ph = (const Phdr*)(data + eh->phoff + i * eh->phentsize);
-        if (ph->type != PT_LOAD || !ph->memsz) continue;
-        if (ph->vaddr < USER_MIN || ph->vaddr + ph->memsz > vmm::USER_TOP || ph->vaddr + ph->memsz < ph->vaddr)
-            return fail("segment mimo uzivatelsky prostor");
-        if (ph->offset + ph->filesz > size || ph->filesz > ph->memsz) return fail("poskozeny segment");
+    auto fail = [&](const char* m) { if(error)*error=m; return false; };
+    elf_image::Image img;
+    // Validate the entire header table before the first page allocation.
+    if(!elf_image::validate(data,size,img,error))return false;
+    if(img.abi!=elf_image::Abi::X86_64)return fail("ELF32: 32bitovy runtime zatim neni podporovan");
+    for(unsigned i=0;i<img.phnum;i++){
+        auto segment=elf_image::segment(data,img,i);
+        const auto* ph=&segment;
+        if(ph->type!=PT_LOAD||!ph->memsz)continue;
 
         uint64_t flags = vmm::USER | ((ph->flags & PF_W) ? vmm::WRITE : 0) | ((ph->flags & PF_X) ? 0 : vmm::NX);
         uint64_t start = ph->vaddr & ~0xFFFULL;
@@ -59,7 +47,7 @@ bool load(vmm::AddressSpace* as, const uint8_t* data, uint64_t size, uint64_t* e
             if (lo < hi) memcpy((uint8_t*)pmm::phys_to_virt(phys) + (lo - v), data + ph->offset + (lo - ph->vaddr), hi - lo);
         }
     }
-    *entry = eh->entry;
+    *entry = img.entry;
     if (image_end) *image_end = top;
     return true;
 }
