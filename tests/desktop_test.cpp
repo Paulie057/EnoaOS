@@ -189,9 +189,28 @@ static void check_window_composition() {
     assert(console::selected_item()==1);
     console::toggle_start();console::toggle_start();
     assert(console::overlay()==console::Overlay::Settings && console::selected_item()==1);
-    console::close_focused();
+    // Move Settings, then use its relocated controls.
+    console::pointer_event(-2000,-2000,0);
+    console::pointer_event(350,58,1);
+    console::pointer_event(80,50,1);
+    console::pointer_event(0,0,0);
+    assert(click(420,94+82)=='\n');
+    assert(console::selected_item()==0);
+    assert(click(400+640-22,94+16)==0);
     assert(console::overlay()==console::Overlay::Files);
     assert(!console::activate_window(console::Overlay::Settings));
+
+    console::show_browser("enoa:start","Test","",false,0);
+    console::pointer_event(-2000,-2000,0);
+    console::pointer_event(250,56,1);
+    console::pointer_event(60,10,1);
+    console::pointer_event(0,0,0);
+    assert(click(380,96)==12); // relocated browser address bar
+    assert(click(280+840-56,52+16)==0); // minimize via title button
+    assert(console::overlay()==console::Overlay::Files);
+    assert(console::activate_window(console::Overlay::Browser));
+    assert(click(280+840-22,52+16)==0);
+    assert(console::overlay()==console::Overlay::Files);
     console::show_terminal(false);
     assert(!console::terminal_visible());
     assert(console::activate_window(console::Overlay::Files));
