@@ -132,6 +132,43 @@ int ensure_layout(){
     return vfs::OK;
 }
 
+// Install a developer-built native executable as its own application.
+// The source is read before acquiring the maintenance grant. No automatic
+// execution; the regular ELF loader remains the final execution gate.
+int install_local(const char* name,const char* source){
+    if(!app_layout::valid_id(name)||!source||source[0]!='/')return vfs::E_INVAL;
+    char dir[vfs::PATH_MAX],dst[vfs::PATH_MAX],reserved[vfs::PATH_MAX];
+    ksnprintf(dir,sizeof(dir),"%s/%s",app_layout::NATIVE,name);
+    ksnprintf(dst,sizeof(dst),"%s/%s",dir,name);
+    ksnprintf(reserved,sizeof(reserved),"/system/bundles/%s",name);
+    vfs::Inode node;
+    if(vfs::lookup(reserved,node)||vfs::lookup(dir,node))return vfs::E_EXIST;
+    ksnprintf(reserved,sizeof(reserved),"%s/%s",app_layout::LEGACY,name);
+    if(vfs::lookup(reserved,node))return vfs::E_EXIST;
+    if(!vfs::lookup(source,node)||node.dir)return vfs::E_NOENT;
+    if(node.size<64||node.size>16*1024*1024)return vfs::E_INVAL;
+    uint8_t* bytes;uint64_t size;
+    if(!vfs::read_all(source,&bytes,&size))return vfs::E_IO;
+    bool native=size>=64&&!memcmp(bytes,"\x7f" "ELF",4)&&bytes[4]==2&&bytes[5]==1&&bytes[6]==1&&
+        bytes[16]==2&&bytes[17]==0&&bytes[18]==0x3e&&bytes[19]==0;
+    if(!native){kfree(bytes);return vfs::E_INVAL;}
+    fs_policy::Grant g(fs_policy::SYSTEM);
+    int e=ensure_layout();
+    bool created=false;
+    if(!e){e=vfs::mkdir(dir);created=!e;}
+    if(!e){
+        int error=0;auto* f=vfs::open(dst,vfs::O_WRITE|vfs::O_CREATE|vfs::O_EXCL,&error);
+        if(!f)e=error?error:vfs::E_IO;
+        else {
+            if(vfs::write(f,bytes,size)!=(int64_t)size)e=vfs::E_IO;
+            vfs::close(f);
+            if(e)vfs::unlink(dst);
+        }
+    }
+    if(e&&created)vfs::unlink(dir);
+    kfree(bytes);return e;
+}
+
 int install(const char* name) {
     if(!app_layout::valid_id(name))return vfs::E_INVAL;
     fs_policy::Grant grant_(fs_policy::SYSTEM);   // maintenance scope for this operation only
