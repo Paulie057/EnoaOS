@@ -489,6 +489,12 @@ test-elf-image:
 	$(CXX) -std=c++20 -O2 -Wall -Wextra -Werror tests/elf_image_test.cpp -o $(BUILD)/tests/elf_image_test
 	$(BUILD)/tests/elf_image_test
 
+.PHONY: test-security-scan
+test-security-scan:
+	@mkdir -p $(BUILD)/tests
+	$(CXX) -std=c++20 -O2 -Wall -Wextra tests/security_scan_test.cpp kernel/lib/ed25519.cpp -o $(BUILD)/tests/security_scan_test
+	$(BUILD)/tests/security_scan_test
+
 .PHONY: test-pe-image
 test-pe-image:
 	@mkdir -p $(BUILD)/tests
@@ -502,7 +508,7 @@ test-wav:
 	$(BUILD)/tests/wav_pcm_test
 
 # Host-side desktop rendering tests (no QEMU needed).
-test-desktop: $(FONT_INC) test-window-stack test-window-geometry test-jarvis test-elf-image test-pe-image test-wav
+test-desktop: $(FONT_INC) test-window-stack test-window-geometry test-jarvis test-elf-image test-pe-image test-wav test-security-scan
 	@mkdir -p $(BUILD)/tests
 	$(CXX) -std=c++20 -O2 -Wall -Wextra -I$(BUILD)/gen tests/desktop_test.cpp kernel/drivers/console.cpp -o $(BUILD)/tests/desktop_test
 	$(BUILD)/tests/desktop_test
