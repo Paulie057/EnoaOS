@@ -66,7 +66,7 @@ time.sleep(a.boot_wait)
 def mon(c):
     s = socket.socket(socket.AF_UNIX); s.connect(sock); time.sleep(0.05); s.recv(4096)
     s.send((c + "\n").encode()); time.sleep(0.08); s.close()
-KEY = {'"': 'shift-apostrophe', "'": 'apostrophe', ' ': 'spc', '\n': 'ret', '-': 'minus', '.': 'dot', '/': 'slash', ',': 'comma', ';': 'semicolon', '=': 'equal',
+KEY = {'(': 'shift-9', ')': 'shift-0', '"': 'shift-apostrophe', "'": 'apostrophe', ' ': 'spc', '\n': 'ret', '-': 'minus', '.': 'dot', '/': 'slash', ',': 'comma', ';': 'semicolon', '=': 'equal',
        '>': 'shift-dot', '<': 'shift-comma', ':': 'shift-semicolon', '_': 'shift-minus', '!': 'shift-1', '?': 'shift-slash'}
 # Scancode injection below uses US key positions. Select US explicitly even
 # during first-boot setup, where the normal default is Czech QWERTZ.

@@ -403,7 +403,21 @@ static void compat_dispatch(InterruptFrame* f){
     switch(uint32_t(f->rax)){
     case sys::EXIT:process::exit_current(int32_t(a));
     case sys::WRITE:
-        result=(a==1||a==2)?sys_write_console(b,c):sys::E_BADF;break;
+        result=(a==1||a==2)?sys_write_console(b,c):
+            (a>=FD_BASE&&a<FD_BASE+process::MAX_FDS)?sys_write(p,a,b,c):sys::E_BADF;break;
+    case sys::OPEN:
+        result=(b&~31u)?sys::E_INVAL:sys_open(p,a,b);break;
+    case sys::READ:
+        result=(a>=FD_BASE&&a<FD_BASE+process::MAX_FDS)?sys_read(p,a,b,c):sys::E_BADF;break;
+    case sys::CLOSE:
+        result=(a>=FD_BASE&&a<FD_BASE+process::MAX_FDS)?sys_close(p,a):sys::E_BADF;break;
+    case sys::GETCWD:{
+        unsigned n=strlen(p->cwd);
+        if(b<n+1)result=sys::E_INVAL;
+        else if(!user_ok(a,n+1,true))result=sys::E_FAULT;
+        else{memcpy((void*)(uintptr_t)a,p->cwd,n+1);result=n;}
+        break;
+    }
     case sys::GETPID:result=p->pid;break;
     case sys::YIELD:sched::yield();result=0;break;
     case sys::SLEEP_MS:sched::sleep_ms(a>60000?60000:a);result=0;break;

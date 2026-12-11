@@ -136,23 +136,34 @@ int ensure_layout(){
 // Install a developer-built native executable as its own application.
 // The source is read before acquiring the maintenance grant. No automatic
 // execution; the regular ELF loader remains the final execution gate.
-int install_local(const char* name,const char* source){
+int install_local(const char* name,const char* source,bool* installed32){
+    if(installed32)*installed32=false;
     if(!app_layout::valid_id(name)||!source||source[0]!='/')return vfs::E_INVAL;
     char dir[vfs::PATH_MAX],dst[vfs::PATH_MAX],reserved[vfs::PATH_MAX];
-    ksnprintf(dir,sizeof(dir),"%s/%s",app_layout::NATIVE,name);
-    ksnprintf(dst,sizeof(dst),"%s/%s",dir,name);
-    ksnprintf(reserved,sizeof(reserved),"/system/bundles/%s",name);
     vfs::Inode node;
-    if(vfs::lookup(reserved,node)||vfs::lookup(dir,node))return vfs::E_EXIST;
-    ksnprintf(reserved,sizeof(reserved),"%s/%s",app_layout::LEGACY,name);
-    if(vfs::lookup(reserved,node))return vfs::E_EXIST;
+    // Keep package IDs unique across both architectures and legacy bundles.
+    const char* roots[]={app_layout::NATIVE,app_layout::X86,app_layout::LEGACY,"/system/bundles"};
+    for(auto root:roots){
+        ksnprintf(reserved,sizeof(reserved),"%s/%s",root,name);
+        if(vfs::lookup(reserved,node))return vfs::E_EXIST;
+    }
     if(!vfs::lookup(source,node)||node.dir)return vfs::E_NOENT;
-    if(node.size<64||node.size>16*1024*1024)return vfs::E_INVAL;
+    if(node.size<52||node.size>16*1024*1024)return vfs::E_INVAL;
     uint8_t* bytes;uint64_t size;
     if(!vfs::read_all(source,&bytes,&size))return vfs::E_IO;
     elf_image::Image image;
-    bool native=elf_image::validate(bytes,size,image)&&image.abi==elf_image::Abi::X86_64;
-    if(!native){kfree(bytes);return vfs::E_INVAL;}
+    if(!elf_image::validate(bytes,size,image)){kfree(bytes);return vfs::E_INVAL;}
+    bool x86=image.abi==elf_image::Abi::I386;
+    if(x86){
+        for(unsigned i=0;i<image.phnum;i++){
+            auto segment=elf_image::segment(bytes,image,i);
+            if(segment.type==1&&segment.memsz&&segment.vaddr+segment.memsz>=0xBFEFF000ULL){
+                kfree(bytes);return vfs::E_INVAL;
+            }
+        }
+    }
+    ksnprintf(dir,sizeof(dir),"%s/%s",x86?app_layout::X86:app_layout::NATIVE,name);
+    ksnprintf(dst,sizeof(dst),"%s/%s",dir,name);
     fs_policy::Grant g(fs_policy::SYSTEM);
     int e=ensure_layout();
     bool created=false;
@@ -167,7 +178,7 @@ int install_local(const char* name,const char* source){
         }
     }
     if(e&&created)vfs::unlink(dir);
-    kfree(bytes);return e;
+    kfree(bytes);if(!e&&installed32)*installed32=x86;return e;
 }
 
 int install(const char* name) {

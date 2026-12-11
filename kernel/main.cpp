@@ -107,8 +107,14 @@ static void statusd(void*) {
 // Render animation frames from a regular kernel thread, never the timer IRQ.
 static void desktopd(void*) {
     for (;;) {
-        { IrqGuard guard; console::animation_tick(); }
-        sched::sleep_ms(40);
+        bool active;
+        {
+            IrqGuard guard;
+            console::animation_tick();
+            active=console::animation_pending();
+        }
+        // Keep 25 Hz during movement; at rest poll only ~8 times/sec.
+        sched::sleep_ms(active?40:120);
     }
 }
 

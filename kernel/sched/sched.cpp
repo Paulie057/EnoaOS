@@ -43,6 +43,7 @@ Thread*  rq_tail;
 uint64_t next_id = 1;
 bool     started;
 uint64_t switches;
+uint64_t sample_total,sample_busy;
 volatile uint32_t dead_threads;                   // exited, not yet reaped (hint for the idle loop)
 
 inline Thread* me() { return this_thread(); }
@@ -243,6 +244,7 @@ Thread* build_kthread(const char* name, void (*fn)(void*), void* arg);
 Thread* current() { return started ? me() : nullptr; }
 bool running() { return started; }
 uint64_t context_switches() { return switches; }
+CpuSample cpu_sample(){SpinGuard g(rq_lock);return {sample_total,sample_busy};}
 
 void init() {
     Cpu* c = &cpus[0];
@@ -355,6 +357,8 @@ void on_tick(uint64_t tick) {
     Cpu* c = this_cpu();
     SpinGuard g(rq_lock);
     c->cur->cpu_ticks++;
+    ++sample_total;
+    if(c->cur!=c->idle)++sample_busy;
     if (c->index == 0)                            // global time and sleepers: bootstrap CPU only
         for (Thread* t = all_threads; t; t = t->all_next)
             if (t->state == ThreadState::Sleeping && t->wake_tick <= tick) make_ready(t);

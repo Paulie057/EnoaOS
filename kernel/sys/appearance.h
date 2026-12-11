@@ -21,5 +21,5 @@ struct Bundle { char name[32]; bool installed; bool allowed; const char* require
 int  list(Bundle* out, int max);
 int ensure_layout();                // provision protected application roots
 int install(const char* name);      // install trusted native bundle in /Program Files/NAME
-int install_local(const char* name,const char* source); // local native ELF64, no overwrite
+int install_local(const char* name,const char* source,bool* installed32=nullptr); // native ELF64/ELF32, no overwrite
 }

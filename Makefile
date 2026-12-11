@@ -79,7 +79,7 @@ USER_CFLAGS   := -std=gnu11 -target x86_64-unknown-none-elf -ffreestanding -nost
 LIBC_OBJ      := $(BUILD)/user/libc/libc.o $(BUILD)/user/libc/stdio.o $(BUILD)/user/libc/math.o $(BUILD)/user/libc/posix.o \
                  $(BUILD)/user/libc/setjmp.o $(BUILD)/user/libc/check.o
 USER_LIB_OBJ  := $(BUILD)/user/lib/enoa.o $(BUILD)/user/lib/malloc.o $(BUILD)/user/lib/format.o $(BUILD)/user/lib/crt0.o
-USER_ELFS     := $(USER_ALL:%=$(BUILD)/user/%.elf) $(BUILD)/user/hello32.elf
+USER_ELFS     := $(USER_ALL:%=$(BUILD)/user/%.elf) $(BUILD)/user/hello32.elf $(BUILD)/user/demo32.elf
 
 # ---- license verification key (32-byte raw Ed25519 public key) ----
 LICENSE_PUBKEY ?= keys/dev/public.key
@@ -314,6 +314,17 @@ $(KERNEL_ELF): $(KERNEL_OBJ) $(BEARSSL_LIB) kernel/linker.ld
 
 # ---- system tree: everything that ends up on a disk, in the live image and in updates
 STAGE := $(BUILD)/stage
+$(BUILD)/user/compat32/crt0.o: user/compat32/crt0.asm
+	@mkdir -p $(dir $@)
+	$(NASM) -f elf32 $< -o $@
+
+$(BUILD)/user/compat32/demo.o: user/compat32/demo.c user/compat32/enoa32.h
+	@mkdir -p $(dir $@)
+	$(CC_USER) -target i386-unknown-none-elf -std=c11 -O2 -Wall -Wextra -Werror -ffreestanding -fno-stack-protector -fno-pic -fno-pie -c $< -o $@
+
+$(BUILD)/user/demo32.elf: $(BUILD)/user/compat32/crt0.o $(BUILD)/user/compat32/demo.o
+	$(LD) -m elf_i386 -nostdlib -static -z max-page-size=4096 -o $@ $^
+
 $(BUILD)/user/hello32.elf: user/compat32/hello.asm
 	@mkdir -p $(dir $@)
 	$(NASM) -f elf32 $< -o $(BUILD)/user/hello32.o
@@ -335,6 +346,7 @@ $(STAGE)/.done: tools/mk-welcome.py $(BOOT_EFI) $(KERNEL_ELF) $(BOOT_KEY) tools/
 	python3 tools/enoa-boot-sign.py sign --key $(BOOT_KEY) --kind kernel $(STAGE)/EnoaOS/kernel.elf
 	for p in $(USER_PROGS); do $(STRIP) --strip-debug -o $(STAGE)/bin/$$p $(BUILD)/user/$$p.elf; done
 	cp $(BUILD)/user/hello32.elf $(STAGE)/bin/hello32
+	cp $(BUILD)/user/demo32.elf $(STAGE)/bin/demo32
 	cp $(BUILD)/user/enoa.elf $(STAGE)/system/bundles/enoasoft/enoa
 	printf 'NAME="EnoaOS"\nID=enoaos\nVERSION="%s"\nVERSION_CODENAME=Genesis\nPRETTY_NAME="EnoaOS %s"\nHOME_URL="https://github.com/Paulie057/EnoaOS"\n' $(VERSION) $(VERSION) > $(STAGE)/etc/os-release
 	touch $@
@@ -477,6 +489,12 @@ test-elf-image:
 	$(CXX) -std=c++20 -O2 -Wall -Wextra -Werror tests/elf_image_test.cpp -o $(BUILD)/tests/elf_image_test
 	$(BUILD)/tests/elf_image_test
 
+.PHONY: test-pe-image
+test-pe-image:
+	@mkdir -p $(BUILD)/tests
+	$(CXX) -std=c++20 -O2 -Wall -Wextra -Werror tests/pe_image_test.cpp -o $(BUILD)/tests/pe_image_test
+	$(BUILD)/tests/pe_image_test
+
 .PHONY: test-wav
 test-wav:
 	@mkdir -p $(BUILD)/tests
@@ -484,7 +502,7 @@ test-wav:
 	$(BUILD)/tests/wav_pcm_test
 
 # Host-side desktop rendering tests (no QEMU needed).
-test-desktop: $(FONT_INC) test-window-stack test-window-geometry test-jarvis test-elf-image test-wav
+test-desktop: $(FONT_INC) test-window-stack test-window-geometry test-jarvis test-elf-image test-pe-image test-wav
 	@mkdir -p $(BUILD)/tests
 	$(CXX) -std=c++20 -O2 -Wall -Wextra -I$(BUILD)/gen tests/desktop_test.cpp kernel/drivers/console.cpp -o $(BUILD)/tests/desktop_test
 	$(BUILD)/tests/desktop_test

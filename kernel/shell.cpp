@@ -7,6 +7,8 @@
 #include "../common/utf8.h"
 #include "../common/profile.h"
 #include "../common/app_layout.h"
+#include "../common/elf_image.h"
+#include "../common/pe_image.h"
 #include "../common/jarvis_intent.h"
 #include "version.h"
 #include "net/network.h"
@@ -487,6 +489,24 @@ void cmd_mem(const char*) {
             h.mapped >> 10, h.used, h.free, h.blocks, h.allocations);
 }
 
+void cmd_perf(const char* arg){
+    unsigned seconds=5;
+    if(*arg){
+        uint64_t n=parse_u64(arg);
+        if(n<1||n>30){kprintf("  pouziti: perf [1..30]\n");return;}
+        seconds=unsigned(n);
+    }
+    auto before=sched::cpu_sample();
+    uint64_t switches=sched::context_switches(),start=timer::uptime_ms();
+    uint64_t ram_start=pmm::used_bytes();
+    sched::sleep_ms(seconds*1000u);
+    auto after=sched::cpu_sample();
+    uint64_t total=after.total-before.total,busy=after.busy-before.busy;
+    unsigned pct=total?unsigned(busy*1000/total):0;
+    kprintf("PERF ms=%lu cpu_samples=%lu busy_samples=%lu cpu_permille=%u ram_start_kib=%lu ram_used_kib=%lu ram_total_kib=%lu switches=%lu\n",
+        timer::uptime_ms()-start,total,busy,pct,ram_start>>10,pmm::used_bytes()>>10,
+        pmm::total_bytes()>>10,sched::context_switches()-switches);
+}
 void cmd_memmap(const char*) {
     static const char* names[] = {"?", "usable", "reserved", "acpi-reclaim", "acpi-nvs", "kernel"};
     auto* r = (const enoa::MemRegion*)boot->mem_regions;
@@ -517,12 +537,10 @@ void cmd_cpu(const char*) {
     kprintf("  jader: %d bezi z %u v ACPI, LAPIC timer %u tiku/ms\n", cpu_count, acpi::info().cpu_count,
             lapic::timer_ticks_per_ms());
     for (int i = 0; i < cpu_count; i++) {
-        uint64_t t = cpus[i].ticks ? cpus[i].ticks : 1;
-        uint64_t busy = cpus[i].idle_ticks >= t ? 0 : 100 - cpus[i].idle_ticks * 100 / t;
-        kprintf("  CPU %d  APIC %-3u %s  vytizeni od startu ~%lu %%, probuzeni IPI %lu\n", i, cpus[i].apic_id,
-                i ? "AP " : "BSP", busy, cpus[i].wakeups);
+        kprintf("  CPU %d  APIC %-3u %s  timer %lu, idle wakeups %lu, IPI %lu\n",
+            i,cpus[i].apic_id,i?"AP ":"BSP",cpus[i].ticks,cpus[i].idle_ticks,cpus[i].wakeups);
     }
-    kprintf("  zamek jadra: %lu cekani\n", bkl::contention());
+    kprintf("  zamek jadra: %lu cekani (perf 5: vzorkovane vytizeni CPU)\n", bkl::contention());
 }
 
 void cmd_acpi(const char*) {
@@ -1031,6 +1049,41 @@ void cmd_wallpaper(const char* arg) {
     else if (e) report(e, "wallpaper", arg);
 }
 
+void cmd_exeinfo(const char* arg){
+    char path[vfs::PATH_MAX];vfs::Inode node;
+    if(!*arg||!resolve(arg,path)){kprintf("  pouziti: exeinfo SOUBOR\n");return;}
+    if(!vfs::lookup(path,node)||node.dir||node.size>16*1024*1024){
+        err("  exeinfo: soubor nenalezen nebo vetsi nez 16 MiB\n");return;
+    }
+    uint8_t* bytes;uint64_t size;
+    if(!vfs::read_all(path,&bytes,&size)){err("  exeinfo: nelze cist\n");return;}
+    const char* reason=nullptr;
+    if(size>=2&&bytes[0]=='M'&&bytes[1]=='Z'){
+        pe_image::Image image;
+        if(pe_image::validate(bytes,size,image,&reason)){
+            kprintf("  Windows %s | %s | sekce %u | subsystem %u\n",
+                image.abi==pe_image::Abi::I386?"PE32":"PE32+",image.abi==pe_image::Abi::I386?"i386":"x86-64",
+                unsigned(image.count),unsigned(image.subsystem));
+            kprintf("  Image base: 0x%lx | entry RVA: 0x%x | velikost obrazu: %u B\n",
+                image.base,image.entry,image.image_size);
+            unsigned count=0;
+            bool complete=pe_image::import_names(bytes,size,image,[&](const char* dll){
+                kprintf("  Import DLL: %s\n",dll);++count;
+            });
+            kprintf("  PE imports: %u DLL (%s)\n",count,complete?"static inventory":"incomplete or unsupported");
+            kprintf("  Pouze inspekce, Windows runtime zatim neni podporovan.\n");
+        }else kprintf("  exeinfo: %s\n",reason);
+    }else{
+        elf_image::Image image;
+        if(elf_image::validate(bytes,size,image,&reason)){
+            kprintf("  %s | %s | entry 0x%lx\n",
+                image.abi==elf_image::Abi::I386?"ELF32":"ELF64",
+                image.abi==elf_image::Abi::I386?"i386":"x86-64",image.entry);
+            kprintf("  Format overen; kompatibilita ABI neni zarucena.\n");
+        }else kprintf("  exeinfo: %s\n",reason);
+    }
+    kfree(bytes);
+}
 void cmd_appinstall(const char* arg){
     const auto* user=users::current();
     if(!user||!user->admin){err("  jen administrator\n");return;}
@@ -1041,9 +1094,10 @@ void cmd_appinstall(const char* arg){
     const char* source=arg+i;while(*source==' ')++source;
     char path[vfs::PATH_MAX];
     if(!*source||!resolve(source,path))return;
-    int e=bundles::install_local(id,path);
+    bool x86=false;
+    int e=bundles::install_local(id,path,&x86);
     if(e)report(e,"appinstall",id);
-    else kprintf("  appinstall: %s/%s/%s\n",app_layout::NATIVE,id,id);
+    else kprintf("  appinstall: %s/%s/%s\n",x86?app_layout::X86:app_layout::NATIVE,id,id);
 }
 void cmd_apps(const char*){
     kprintf("  Nativni aplikace: %s\n",app_layout::NATIVE);
@@ -1052,7 +1106,12 @@ void cmd_apps(const char*){
         return true;
     },nullptr);
     kprintf("  Systemove nastroje: /bin (ls /bin)\n");
-    kprintf("  Stare aplikace: /apps | x86: zatim nepodporovano\n");
+    kprintf("  Nativni x86 aplikace (run32): %s\n",app_layout::X86);
+    vfs::list(app_layout::X86,[](const vfs::DirEntry& e,void*){
+        if(e.dir&&strcmp(e.name,".")&&strcmp(e.name,".."))kprintf("    %s\n",e.name);
+        return true;
+    },nullptr);
+    kprintf("  Stare aplikace: /apps\n");
 }
 void cmd_bundles(const char* arg) {
     bundles::Bundle list[16];
@@ -1451,7 +1510,8 @@ const Cmd CMDS[] = {
     {"wallpaper",cmd_wallpaper,"tapeta plochy (od edice Osobni)"},
     {"bundles",  cmd_bundles,  "baliky aplikaci (bundles install JMENO)"},
     {"apps",     cmd_apps,     "seznam nainstalovanych aplikaci"},
-    {"appinstall",cmd_appinstall,"instaluj vlastni ELF64 (JMENO SOUBOR; admin)"},
+    {"exeinfo",  cmd_exeinfo,  "inspekce ELF a Windows PE bez spusteni"},
+    {"appinstall",cmd_appinstall,"instaluj vlastni ELF64/ELF32 (JMENO SOUBOR; admin)"},
     {"studio",cmd_studio,"Enoa Studio IDE (new c|lua|web|empty JMENO; open JMENO; web)"},
     {"install",  cmd_install,  "instalace z ISO na disk (live rezim)"},
     {"update",   cmd_update,   "aktualizace systemu (status, apply, rollback)"},
@@ -1469,6 +1529,7 @@ const Cmd CMDS[] = {
     {"ps",       cmd_ps,       "bezici thready a procesy"},
     {"kill",     cmd_kill,     "ukonci proces podle PID"},
     {"mem",      cmd_mem,      "vyuziti pameti a heapu"},
+    {"perf",     cmd_perf,     "mereni CPU/RAM za 1..30 sekund"},
     {"memmap",   cmd_memmap,   "mapa pameti od bootloaderu"},
     {"cpu",      cmd_cpu,      "informace o procesoru"},
     {"acpi",     cmd_acpi,     "ACPI tabulky, APIC, IRQ"},

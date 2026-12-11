@@ -59,6 +59,8 @@ void on_tick(uint64_t tick);              // timer IRQ (every CPU)
 void preempt_point();                     // tail of every interrupt
 [[noreturn]] void kill_current_on_fault(InterruptFrame* f);
 
+struct CpuSample { uint64_t total, busy; };
+CpuSample cpu_sample(); // aggregate timer samples across online CPUs
 uint64_t context_switches();
 void     for_each(void (*fn)(Thread*, void*), void* ctx);
 const char* state_name(ThreadState s);
