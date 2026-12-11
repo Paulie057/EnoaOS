@@ -80,6 +80,21 @@ Surface window_box(Window id){
     return placements[unsigned(id)].box(workspace());
 }
 Window drag=Window::None;int grab_x,grab_y;
+Window resize_window=Window::None;
+unsigned resize_mask=0;
+int resize_x,resize_y;
+Surface resize_origin{},resize_preview{};
+void cancel_resize(){resize_window=Window::None;resize_mask=0;}
+int minimum_width(Window id){return id==Window::Terminal?240:368;}
+int minimum_height(Window id){
+    switch(id){
+    case Window::Terminal:return 96;
+    case Window::Files:return 216;
+    case Window::Browser:return 180;
+    case Window::Settings:return 196;
+    default:return 96;
+    }
+}
 unsigned files_width(){return unsigned(window_box(Window::Files).w);}
 unsigned files_height(){return unsigned(window_box(Window::Files).h);}
 char file_input[64];bool file_editing;
@@ -828,6 +843,14 @@ void paint_desktop() {
         selection=settings_selection; paint_settings(); selection=saved_selection; break;
     default: break;
     }
+    if(resize_window!=Window::None){
+        auto b=resize_preview;
+        constexpr unsigned c=0x8ADBE8;
+        console::fill_rect(b.x,b.y,b.w,2,c);
+        console::fill_rect(b.x,b.y+b.h-2,b.w,2,c);
+        console::fill_rect(b.x,b.y,2,b.h,c);
+        console::fill_rect(b.x+b.w-2,b.y,2,b.h,c);
+    }
     if (active_overlay == Overlay::Start) paint_start();
     paint_memory_widget();
     paint_dock();
@@ -843,7 +866,7 @@ void init(const enoa::Framebuffer& f) {
     rgbx = f.format == enoa::FB_RGBX;
     backdrop_scale_x = (1024u << 10) / (fb_w ? fb_w : 1);
     backdrop_scale_y = (768u << 10) / (fb_h ? fb_h : 1);
-    drag=Window::None;pointer_drawn=false;pointer_on=false;
+    drag=Window::None;cancel_resize();pointer_drawn=false;pointer_on=false;
     desktop = false; visible = true;
     buttons=0; selection=settings_selection=0; windows.reset(); composing_terminal=false;
     wrap_pending=false; cursor_hidden=false;
@@ -895,7 +918,7 @@ void set_desktop(bool enabled) {
     // The desktop requires enough room for the title, panel and two text rows.
     enabled = enabled && fb_w >= 400 && fb_h >= 300;
     if (desktop == enabled) { show_terminal(true); return; }
-    desktop = enabled; windows.reset(); open_window(Window::Terminal);
+    desktop = enabled; cancel_resize(); windows.reset(); open_window(Window::Terminal);
     layout();
     clear();
 }
@@ -925,7 +948,7 @@ void toggle_maximize_focused() {
     if(!desktop || modal() || active_overlay==Overlay::Start) return;
     auto id=windows.focused();
     if(id==Window::None)return;
-    placements[unsigned(id)].toggle();drag=Window::None;
+    placements[unsigned(id)].toggle();drag=Window::None;cancel_resize();
     if(id==Window::Terminal)terminal_geometry(true);
     if(id==Window::Files)update_file_page();
     repaint();
@@ -943,7 +966,7 @@ unsigned selected_item() { return selection; }
 void show_login(const char* username, unsigned chars, bool secret, const char* message) {
     bool existing = desktop && active_overlay == Overlay::Login;
     // Never expose the previous account's retained windows after login.
-    if(!existing) { windows.reset(); sync_focus(); settings_selection=0; drag=Window::None;
+    if(!existing) { windows.reset(); sync_focus(); settings_selection=0; drag=Window::None;cancel_resize();
         if(desktop){reset_placements();terminal_geometry(true);}
     }
     unsigned i = 0; for (; username[i] && i < sizeof(login_name) - 1; i++) login_name[i] = username[i]; login_name[i] = 0;
@@ -1214,6 +1237,25 @@ int pointer_event(int dx,int dy,uint8_t b){
  int old_hover = dock_hit(mx,my);
  hide_pointer();mx+=dx;my+=dy;if(mx<0)mx=0;if(my<0)my=0;if(mx>=int(fb_w))mx=fb_w-1;if(my>=int(fb_h))my=fb_h-1;
  bool click=(b&1)&&!(buttons&1);buttons=b;int key=0;
+ if(resize_window!=Window::None){
+    if(modal()||active_overlay==Overlay::Start||windows.focused()!=resize_window){
+        cancel_resize();repaint();return 0;
+    }
+    auto id=resize_window;
+    resize_preview=wm::resized(resize_origin,workspace(),resize_mask,mx-resize_x,my-resize_y,
+                               minimum_width(id),minimum_height(id));
+    if(!(b&1)){
+        // Commit once, so dragging the terminal smaller and larger does not
+        // discard text on every intermediate mouse movement.
+        if(mx!=resize_x||my!=resize_y){
+            placements[unsigned(id)].normal=resize_preview;
+            if(id==Window::Terminal)terminal_geometry(true);
+            if(id==Window::Files)update_file_page();
+        }
+        cancel_resize();
+    }
+    repaint();return 0;
+ }
  if(!(b&1)||modal()||active_overlay==Overlay::Start)drag=Window::None;
  if(drag!=Window::None){
     placements[unsigned(drag)].move(mx-grab_x,my-grab_y,workspace());
@@ -1248,6 +1290,14 @@ int pointer_event(int dx,int dy,uint8_t b){
     open_window(window_at(mx,my)); repaint(); return 0; // first click raises the background window
  }
  else if((key=exposed_shortcut(mx,my))!=0) { /* launch on uncovered desktop */ }
+ else if(active_overlay!=Overlay::Start && window_at(mx,my)!=Window::None &&
+         !placements[unsigned(windows.focused())].maximized &&
+         wm::resize_edges(window_box(windows.focused()),mx,my)){
+    resize_window=windows.focused();
+    resize_origin=resize_preview=window_box(resize_window);
+    resize_mask=wm::resize_edges(resize_origin,mx,my);
+    resize_x=mx;resize_y=my;repaint();return 0;
+ }
  else if(active_overlay!=Overlay::Start && window_at(mx,my)!=Window::None &&
          my<window_box(windows.focused()).y+int(TITLE_H)) {
     auto id=windows.focused(); auto box=window_box(id);
