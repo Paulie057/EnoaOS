@@ -5,6 +5,7 @@
 #include "../common/pe_imports.h"
 #include "../common/ewcl_console.h"
 #include "../common/ewcl_file.h"
+#include "../common/ewcl_vm.h"
 #include <cassert>
 #include <cstdio>
 #include <cstring>
@@ -180,5 +181,27 @@ int main(){
     assert(!translate("Temp\\")&&!translate("*.txt"));
     assert(!translate("\xc4\x8d.txt"));
     assert(error(-13)==5&&error(-17)==80&&error(-14)==998);
-    std::puts("PASS: PE mapping/imports, stdcall bridge, bounded file plans, paths and stale-handle rejection");
+    ewcl_vm::Regions regions;
+    bool pages[(ewcl_vm::TOP-ewcl_vm::BASE)/ewcl_vm::PAGE]{};
+    auto index=[](uint32_t va){assert(va>=ewcl_vm::BASE&&va<ewcl_vm::TOP);return (va-ewcl_vm::BASE)/ewcl_vm::PAGE;};
+    auto available=[&](uint32_t va){return !pages[index(va)];};
+    auto map=[&](uint32_t va,uint32_t protect){assert(protect==ewcl_vm::READWRITE);assert(available(va));pages[index(va)]=true;return true;};
+    auto unmap=[&](uint32_t va){assert(pages[index(va)]);pages[index(va)]=false;};
+    auto a=regions.allocate(4097,ewcl_vm::READWRITE,available,map,unmap);
+    auto b=regions.allocate(1,ewcl_vm::READWRITE,available,map,unmap);
+    assert(a==ewcl_vm::BASE&&b==a+ewcl_vm::GRANULARITY&&regions.used==12288);
+    assert(!regions.release(a+4096,unmap));
+    assert(regions.release(a,unmap)&&!regions.release(a,unmap));
+    unsigned attempts=0;
+    assert(!regions.allocate(8192,ewcl_vm::READWRITE,available,[&](uint32_t va,uint32_t p){return ++attempts==1&&map(va,p);},unmap));
+    assert(regions.used==4096&&available(a)&&available(a+4096));
+    assert(!regions.allocate(0xffffffffu,ewcl_vm::READWRITE,available,map,unmap));
+    assert(!regions.allocate(4096,0x40,available,map,unmap));
+    assert(regions.release(b,unmap));
+    uint32_t blocks[4]{};
+    for(auto& block:blocks){block=regions.allocate(ewcl_vm::MAX_BLOCK,ewcl_vm::READWRITE,available,map,unmap);assert(block);}
+    assert(regions.used==ewcl_vm::MAX_BYTES&&!regions.allocate(1,ewcl_vm::READWRITE,available,map,unmap));
+    for(auto block:blocks)assert(regions.release(block,unmap));
+    assert(!regions.used);
+    std::puts("PASS: PE mapping/imports, file APIs and bounded virtual memory allocation/rollback");
 }
