@@ -6,6 +6,7 @@
 #include "../mm/vmm.h"
 #include "../fs/vfs.h"
 #include "../../common/ewcl_file.h"
+#include "../../common/ewcl_vm.h"
 
 namespace net { struct Socket; }
 
@@ -17,6 +18,7 @@ struct Process {
     bool              ewcl_console=false;
     uint32_t          ewcl_error=0;
     ewcl_file::Handles ewcl_handles{};
+    ewcl_vm::Regions ewcl_regions{};
     int               pid;
     char              name[24];
     vmm::AddressSpace* as;
