@@ -2,6 +2,7 @@
 // Copyright (c) 2026 EnoaSoft. All rights reserved.
 #include "../sys/fs_policy.h"
 #include "syscall.h"
+#include "../../common/ewcl_console.h"
 #include "../lib/bkl.h"
 #include "process.h"
 #include "../../common/syscalls.h"
@@ -392,12 +393,52 @@ static void dispatch_locked(SyscallFrame* f) {
 // INT 0x80 uses EAX=number, EBX/ECX/EDX=arguments, EAX=result.
 // A deliberately small native ABI, not Linux i386 syscall numbers.
 // The interrupt dispatcher already holds the big kernel lock.
+// The PE32 bridge uses stdcall stack arguments. It deliberately exposes no
+// native file descriptors, arbitrary kernel objects or Windows kernel calls.
+static void ewcl_dispatch(Process* p,InterruptFrame* f){
+    uint32_t call=uint32_t(f->rax);
+    unsigned n=ewcl::argc(call);
+    if(n>5){p->ewcl_error=120;f->rax=0;return;}
+    uint32_t a[5]{};
+    uint64_t sp=uint32_t(f->rsp);
+    if(n&&!user_ok(sp+4,n*4,false)){p->ewcl_error=998;f->rax=0;return;}
+    if(n)memcpy(a,(const void*)(uintptr_t)(sp+4),n*4);
+    uint32_t result=0;
+    switch(call){
+    case ewcl::ExitProcess:process::exit_current(int32_t(a[0]));
+    case ewcl::GetStdHandle:
+        if(a[0]==uint32_t(-11))result=1;
+        else if(a[0]==uint32_t(-12))result=2;
+        else if(a[0]==uint32_t(-10))result=0; // no input stream yet
+        else{p->ewcl_error=87;result=0xffffffffu;}
+        break;
+    case ewcl::WriteFile:{
+        // Only synchronous writes to the two synthetic console handles.
+        if(a[3]&&!user_ok(a[3],4,true)){p->ewcl_error=998;break;}
+        if(a[3]){uint32_t zero=0;memcpy((void*)(uintptr_t)a[3],&zero,4);}
+        if(a[0]!=1&&a[0]!=2){p->ewcl_error=6;break;}
+        if(!a[3]||a[4]||a[2]>65536){p->ewcl_error=87;break;}
+        if(a[2]&&!user_ok(a[1],a[2],false)){p->ewcl_error=998;break;}
+        int64_t written=a[2]?sys_write_console(a[1],a[2]):0;
+        if(written<0){p->ewcl_error=998;break;}
+        uint32_t bytes=uint32_t(written);
+        memcpy((void*)(uintptr_t)a[3],&bytes,4);result=1;break;
+    }
+    case ewcl::GetLastError:result=p->ewcl_error;break;
+    case ewcl::SetLastError:p->ewcl_error=a[0];break;
+    case ewcl::GetCurrentProcessId:result=uint32_t(p->pid);break;
+    case ewcl::Sleep:if(!a[0])sched::yield();else sched::sleep_ms(a[0]>60000?60000:a[0]);break;
+    }
+    if(p->kill_requested)process::exit_current(-130);
+    f->rax=result;
+}
 static void compat_dispatch(InterruptFrame* f){
     Process* p=process::current();
     if(f->cs!=gdt::USER_CODE32||!p||p->abi!=ProcessAbi::Native32){
         f->rax=uint64_t(sys::E_NOSYS);return;
     }
     __atomic_add_fetch(&calls,1,__ATOMIC_RELAXED);
+    if(p->ewcl_console){ewcl_dispatch(p,f);return;}
     uint32_t a=uint32_t(f->rbx),b=uint32_t(f->rcx),c=uint32_t(f->rdx);
     int64_t result=sys::E_NOSYS;
     switch(uint32_t(f->rax)){
