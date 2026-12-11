@@ -10,6 +10,7 @@
 #include "arch/x86_64/gdt.h"
 #include "arch/x86_64/idt.h"
 #include "drivers/ahci.h"
+#include "drivers/audio.h"
 #include "drivers/block.h"
 #include "drivers/console.h"
 #include "drivers/pci.h"
@@ -162,6 +163,7 @@ extern "C" [[noreturn]] void kmain(enoa::BootInfo* bi) {
 
     pci::init();
     ok("PCI: %d zarizeni", pci::count());
+    audio::init();
     int usb = xhci::init();
     ok("USB: %d xHCI radic(u)%s", usb, usb ? ", klavesnice a mysi se pripojuji na pozadi" : "");
     int disks = ahci::init();
