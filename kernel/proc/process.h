@@ -24,7 +24,7 @@ struct Process {
     WaitQueue         waiters;
     vfs::File*        fds[16];
     net::Socket*      sockets[8];  // fds 32..39 (sys::SOCKET_FD_BASE)
-    char              path[64];
+    char              path[vfs::PATH_MAX];
     char              cwd[64];
     uint64_t          heap_start, heap_end;   // brk area right after the program image
 };
@@ -42,7 +42,9 @@ uint64_t brk(Process* p, uint64_t new_end);
 constexpr int MAX_FDS = 16;
 constexpr int ARGS_MAX = 200;
 
-// program: absolute path, or a bare name looked up in /bin
+// Resolve a native executable: explicit path, /bin, Program Files, legacy /apps.
+bool resolve_program(const char* program,const char* cwd,char* path,unsigned capacity);
+// program: absolute path, relative path containing '/', or bare executable name
 // cwd: working directory for relative paths (nullptr = inherit from the caller, or "/")
 Process* spawn(const char* program, const char* args, const char* cwd, bool detached, const char** error);
 int      wait(Process* p);              // blocks until exit, releases the slot
