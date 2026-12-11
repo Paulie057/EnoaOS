@@ -7,6 +7,8 @@
 #include "../common/utf8.h"
 #include "../common/profile.h"
 #include "../common/app_layout.h"
+#include "../common/elf_image.h"
+#include "../common/pe_image.h"
 #include "../common/jarvis_intent.h"
 #include "version.h"
 #include "net/network.h"
@@ -1031,6 +1033,36 @@ void cmd_wallpaper(const char* arg) {
     else if (e) report(e, "wallpaper", arg);
 }
 
+void cmd_exeinfo(const char* arg){
+    char path[vfs::PATH_MAX];vfs::Inode node;
+    if(!*arg||!resolve(arg,path)){kprintf("  pouziti: exeinfo SOUBOR\n");return;}
+    if(!vfs::lookup(path,node)||node.dir||node.size>16*1024*1024){
+        err("  exeinfo: soubor nenalezen nebo vetsi nez 16 MiB\n");return;
+    }
+    uint8_t* bytes;uint64_t size;
+    if(!vfs::read_all(path,&bytes,&size)){err("  exeinfo: nelze cist\n");return;}
+    const char* reason=nullptr;
+    if(size>=2&&bytes[0]=='M'&&bytes[1]=='Z'){
+        pe_image::Image image;
+        if(pe_image::validate(bytes,size,image,&reason)){
+            kprintf("  Windows %s | %s | sekce %u | subsystem %u\n",
+                image.abi==pe_image::Abi::I386?"PE32":"PE32+",image.abi==pe_image::Abi::I386?"i386":"x86-64",
+                unsigned(image.count),unsigned(image.subsystem));
+            kprintf("  Image base: 0x%lx | entry RVA: 0x%x | velikost obrazu: %u B\n",
+                image.base,image.entry,image.image_size);
+            kprintf("  Pouze inspekce, Windows runtime zatim neni podporovan.\n");
+        }else kprintf("  exeinfo: %s\n",reason);
+    }else{
+        elf_image::Image image;
+        if(elf_image::validate(bytes,size,image,&reason)){
+            kprintf("  %s | %s | entry 0x%lx\n",
+                image.abi==elf_image::Abi::I386?"ELF32":"ELF64",
+                image.abi==elf_image::Abi::I386?"i386":"x86-64",image.entry);
+            kprintf("  Format overen; kompatibilita ABI neni zarucena.\n");
+        }else kprintf("  exeinfo: %s\n",reason);
+    }
+    kfree(bytes);
+}
 void cmd_appinstall(const char* arg){
     const auto* user=users::current();
     if(!user||!user->admin){err("  jen administrator\n");return;}
@@ -1457,6 +1489,7 @@ const Cmd CMDS[] = {
     {"wallpaper",cmd_wallpaper,"tapeta plochy (od edice Osobni)"},
     {"bundles",  cmd_bundles,  "baliky aplikaci (bundles install JMENO)"},
     {"apps",     cmd_apps,     "seznam nainstalovanych aplikaci"},
+    {"exeinfo",  cmd_exeinfo,  "inspekce ELF a Windows PE bez spusteni"},
     {"appinstall",cmd_appinstall,"instaluj vlastni ELF64/ELF32 (JMENO SOUBOR; admin)"},
     {"studio",cmd_studio,"Enoa Studio IDE (new c|lua|web|empty JMENO; open JMENO; web)"},
     {"install",  cmd_install,  "instalace z ISO na disk (live rezim)"},
