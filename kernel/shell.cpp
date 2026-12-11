@@ -2,6 +2,7 @@
 // Copyright (c) 2026 EnoaSoft. All rights reserved.
 #include "sys/slots.h"
 #include "sys/fs_policy.h"
+#include "sys/trash.h"
 #include "shell.h"
 #include "../common/utf8.h"
 #include "../common/profile.h"
@@ -101,21 +102,44 @@ void refresh_desktop(){
 console::FileRow browse_rows[128]; unsigned browse_count,browse_selected;
 char browse_path[256]="/",browse_preview[2048],browse_message[96]="Enter otevrit | Backspace nahoru | Ctrl+R obnovit";
 bool browse_editing=false;char browse_entry[64],browse_clipboard[256];
+int browse_confirmation=0;char browse_delete_name[128],browse_delete_path[vfs::PATH_MAX];
 bool browse_collect(const vfs::DirEntry& e,void*){
  if(!strcmp(e.name,".")||!strcmp(e.name,".."))return true;
  if(browse_count==128)return false;auto& row=browse_rows[browse_count++];
  memcpy(row.name,e.name,sizeof(row.name));row.name[127]=0;row.dir=e.dir;return true;
 }
+bool browse_special(const char* folder,bool descendants=false){
+    const auto* u=users::current();char path[vfs::PATH_MAX];
+    return u&&strcmp(u->home,"/")&&trash::join(u->home,folder,path)&&
+        (trash::equal(path,browse_path)||(descendants&&trash::within(path,browse_path)));
+}
 void browse_paint(){
  const auto* u=users::current();
  bool profile_home=u&&strcmp(u->home,"/")&&!strcmp(browse_path,u->home);
- IrqGuard g;console::show_files(browse_path,browse_rows,browse_count,browse_selected,browse_preview,browse_message,browse_editing?browse_entry:nullptr,profile_home);
+ IrqGuard g;console::show_files(browse_path,browse_rows,browse_count,browse_selected,browse_preview,browse_message,browse_editing?browse_entry:nullptr,profile_home,browse_special("Trash"),browse_special("Temp",true));
 }
-void browse_refresh(){browse_editing=false;ksnprintf(browse_message,sizeof(browse_message),"Ctrl+O slozka | Ctrl+C kopie | Ctrl+V vlozit");browse_count=0;browse_selected=0;browse_preview[0]=0;
+void browse_refresh(){browse_editing=false;browse_confirmation=0;ksnprintf(browse_message,sizeof(browse_message),"Ctrl+O slozka | Ctrl+C kopie | Ctrl+V vlozit");browse_count=0;browse_selected=0;browse_preview[0]=0;
  if(!vfs::list(browse_path,browse_collect,nullptr)&&browse_count<128)memcpy(browse_message,"Slozku nelze precist",21);
  refresh_desktop();browse_paint();}
 void cmd_files(const char*){const auto* u=users::current();const char* path=u?u->home:"/";memcpy(browse_path,path,strlen(path)+1);browse_refresh();}
 bool browse_key(uint8_t c){
+ if(browse_confirmation){
+    if(c!='\n'&&c!=27)return true;
+    int action=browse_confirmation;browse_confirmation=0;
+    if(c==27){browse_refresh();return true;}
+    const auto* u=users::current();int e=vfs::E_ACCES;
+    if(u&&strcmp(u->home,"/")){
+        if(action==console::FileTrash)e=trash::put(u->home,browse_delete_path);
+        if(action==console::FileDelete){
+            if(browse_special("Trash"))e=trash::purge(u->home,browse_delete_name);
+            else if(browse_special("Temp",true)&&trash::allowed(u->home,browse_delete_path))
+                e=vfs::unlink(browse_delete_path);
+        }
+    }
+    browse_refresh();
+    ksnprintf(browse_message,sizeof(browse_message),e?"Operace selhala: %s":"Hotovo.",vfs::strerror(e));
+    browse_paint();return true;
+ }
  if(browse_editing){unsigned n=strlen(browse_entry);
  if(c==27){browse_editing=false;browse_paint();return true;}
  if(c=='\b'){if(n)browse_entry[n-1]=0;browse_paint();return true;}
@@ -134,6 +158,7 @@ bool browse_key(uint8_t c){
     }
     memcpy(browse_path,path,strlen(path)+1);browse_refresh();return true;
  }
+ if(browse_special("Trash") && (c==15||c==22||c==3||c=='\n'))return true;
  if(c==15){browse_editing=true;browse_entry[0]=0;browse_paint();return true;}
  if(c==3){if(browse_selected<browse_count&&!browse_rows[browse_selected].dir&&vfs::normalize(browse_path,browse_rows[browse_selected].name,browse_clipboard,sizeof(browse_clipboard)))ksnprintf(browse_message,sizeof(browse_message),"Soubor pripraven ke kopirovani.");else browse_clipboard[0]=0;browse_paint();return true;}
  if(c==22){
@@ -162,6 +187,30 @@ bool browse_key(uint8_t c){
 }
 
 void desktop_action(int action){
+    if(action==console::FileTrash||action==console::FileRestore||action==console::FileDelete){
+        if(console::overlay()!=console::Overlay::Files||browse_selected>=browse_count||browse_editing||browse_confirmation)return;
+        const auto* u=users::current();if(!u||!strcmp(u->home,"/"))return;
+        const auto& row=browse_rows[browse_selected];
+        if(action==console::FileRestore){
+            if(!browse_special("Trash"))return;
+            int e=trash::restore(u->home,row.name);
+            browse_refresh();ksnprintf(browse_message,sizeof(browse_message),e?"Obnova selhala: %s":"Obnoveno.",vfs::strerror(e));browse_paint();return;
+        }
+        if(!trash::join(browse_path,row.name,browse_delete_path))return;
+        if(action==console::FileTrash&&(!trash::allowed(u->home,browse_delete_path)||row.dir)){
+            ksnprintf(browse_message,sizeof(browse_message),"Do koše lze nyní přesunout jen vlastní soubory.");browse_paint();return;
+        }
+        if(action==console::FileDelete&&!browse_special("Trash")&&!browse_special("Temp",true))return;
+        memcpy(browse_delete_name,row.name,sizeof(browse_delete_name));
+        browse_confirmation=action;
+        ksnprintf(browse_message,sizeof(browse_message),action==console::FileTrash?"Přesunout do koše? Enter / Esc":"Trvale odstranit? Enter / Esc");
+        browse_paint();return;
+    }
+    if(action==console::DesktopTrash||action==console::DesktopTemp){
+        const auto* u=users::current();char path[vfs::PATH_MAX];vfs::Inode node;
+        if(!u||!strcmp(u->home,"/")||!trash::join(u->home,action==console::DesktopTrash?"Trash":"Temp",path)||!vfs::lookup(path,node)||!node.dir)return;
+        memcpy(browse_path,path,strlen(path)+1);browse_refresh();return;
+    }
     if(action==console::DesktopRefresh){refresh_desktop();return;}
     console::FileRow picked{};
     if(action==console::DesktopOpen){
@@ -629,6 +678,22 @@ void cmd_rm(const char* arg) {
     if (path_arg(arg, p, "rm SOUBOR|PRAZDNY_ADRESAR")) report(vfs::unlink(p), "rm", p);
 }
 
+void cmd_trash(const char* arg){
+    char path[vfs::PATH_MAX];const auto* u=users::current();
+    if(!u||!*arg||!resolve(arg,path)){kprintf("  pouziti: trash SOUBOR\n");return;}
+    int e=trash::put(u->home,path);
+    kprintf("  trash: %s\n",vfs::strerror(e));
+}
+void cmd_restore(const char* arg){
+    const auto* u=users::current();
+    int e=u&&*arg?trash::restore(u->home,arg):vfs::E_INVAL;
+    kprintf("  restore: %s\n",vfs::strerror(e));
+}
+void cmd_purge(const char* arg){
+    const auto* u=users::current();
+    int e=u&&*arg?trash::purge(u->home,arg):vfs::E_INVAL;
+    kprintf("  purge: %s\n",vfs::strerror(e));
+}
 void cmd_touch(const char* arg) {
     char p[vfs::PATH_MAX];
     if (!path_arg(arg, p, "touch SOUBOR")) return;
@@ -1149,6 +1214,9 @@ const Cmd CMDS[] = {
     {"cat",      cmd_cat,      "vypis textovy soubor"},
     {"mkdir",    cmd_mkdir,    "vytvor adresar"},
     {"rm",       cmd_rm,       "smaz soubor nebo prazdny adresar"},
+    {"trash",    cmd_trash,    "presun vlastni soubor do kose"},
+    {"restore",  cmd_restore,  "obnov soubor z kose podle jmena"},
+    {"purge",    cmd_purge,    "trvale smaz polozku kose podle jmena"},
     {"touch",    cmd_touch,    "vytvor prazdny soubor"},
     {"cp",       cmd_cp,       "zkopiruj soubor"},
     {"date",     cmd_date,     "datum a cas (RTC)"},
