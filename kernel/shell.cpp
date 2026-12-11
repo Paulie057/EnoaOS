@@ -100,6 +100,32 @@ void settings_window(const char* wallpaper_note = nullptr, bool saved = true) {
                            license::edition_name(license::current().edition), ENOA_VERSION " " ENOA_CODENAME);
 }
 
+bool wallpaper_entry=false,wallpaper_login=false;
+char wallpaper_path[vfs::PATH_MAX]{};
+utf8::Decoder wallpaper_decoder;
+void personalization_window(const char* msg=""){
+    IrqGuard g;
+    console::show_personalization(appearance::current_theme(),appearance::current_login_theme(),msg,wallpaper_entry?wallpaper_path:nullptr);
+}
+void wallpaper_input(int c){
+    unsigned n=strlen(wallpaper_path);
+    if(c==27){wallpaper_entry=false;wallpaper_decoder.reset();personalization_window();return;}
+    if(c=='\n'){
+        if(!n)return;
+        char path[vfs::PATH_MAX];int e=resolve(wallpaper_path,path)?appearance::import_wallpaper(wallpaper_login,path):vfs::E_INVAL;
+        wallpaper_entry=false;wallpaper_decoder.reset();
+        personalization_window(e==vfs::E_INVAL?"Neplatný BMP nebo rozměry":e?vfs::strerror(e):"Tapeta uložena");
+        return;
+    }
+    if(c==8){wallpaper_path[utf8::previous_start(wallpaper_path,n)]=0;wallpaper_decoder.reset();}
+    else if(c>=32&&c<=255){
+        uint32_t cp;if(!wallpaper_decoder.feed(uint8_t(c),cp)||cp<32||cp==127)return;
+        char bytes[4];unsigned m=utf8::encode(cp,bytes);
+        if(n+m>=sizeof wallpaper_path)return;
+        memcpy(wallpaper_path+n,bytes,m);wallpaper_path[n+m]=0;
+    }else return;
+    personalization_window();
+}
 console::FileRow desktop_rows[console::DESKTOP_ITEMS_MAX];
 unsigned desktop_row_count;
 bool desktop_path(char* path) {
@@ -352,6 +378,8 @@ void browser_key(uint8_t c) {
 // 0 = ordinary shell input, 1 = handled by desktop, 2 = logout requested.
 int desktop_input(int c) {
     if(c==27){IrqGuard g;if(console::dismiss_context_menu())return 1;}
+    if(wallpaper_entry&&!console::personalization_open()){wallpaper_entry=false;wallpaper_decoder.reset();}
+    if(wallpaper_entry&&c<256&&c!=4&&c!=20&&c!=30&&c!=31){wallpaper_input(c);return 1;}
     if(c>=256){desktop_action(c);return 1;}
     if(c==5){cmd_studio("");return 1;}
     if(c==11 && sys_info::live()){guides::install();return 1;}
@@ -368,10 +396,11 @@ int desktop_input(int c) {
     if(view==console::Overlay::Assistant&&c!=4&&c!=20){assistant_key(c);return 1;}
     if(view==console::Overlay::Security&&c!=4&&c!=20){security_key(c);return 1;}
     if (view == console::Overlay::None || c == 4 || c == 20) {assistant_confirm=false;return 0;}
+    if(c==27&&console::personalization_open()){settings_window();return 1;}
     if (c == 27) { IrqGuard g; console::minimize_focused(); return 1; }
     unsigned index = console::selected_item();
     if(view==console::Overlay::Tasks)return 1;
-    unsigned count = view == console::Overlay::Start ? (console::width()>=640&&console::height()>=500?10:9) : 2;
+    unsigned count = view == console::Overlay::Start ? (console::width()>=640&&console::height()>=500?10:9) : (console::personalization_open()?4:2);
     if (c == 16 || c == 14 || c == '\t') {
         IrqGuard g;
         console::select_item((index + (c == 16 ? count - 1 : 1)) % count);
@@ -391,21 +420,23 @@ int desktop_input(int c) {
         case 8: cmd_security("open"); return 1;
         case 9: {IrqGuard g;console::show_tasks();return 1;}
         }
+    } else if(console::personalization_open()){
+        bool login=index==1||index==3;
+        if(login&&(!users::current()||!users::current()->admin)){personalization_window("Přihlášení: pouze správce");return 1;}
+        if(!license::custom_wallpaper()){personalization_window("Vyžaduje edici Osobní");return 1;}
+        if(index>=2){wallpaper_entry=true;wallpaper_login=login;wallpaper_path[0]=0;wallpaper_decoder.reset();personalization_window();return 1;}
+        int n;auto* themes=appearance::themes(&n);int next=0;
+        const char* current=login?appearance::current_login_theme():appearance::current_theme();
+        for(int i=0;i<n;i++)if(!strcmp(current,themes[i].name))next=(i+1)%n;
+        int e=login?appearance::set_login_theme(themes[next].name):appearance::set_theme(themes[next].name);
+        personalization_window(e?vfs::strerror(e):"Tapeta uložena");
     } else if (index == 0) {
         bool cz = keyboard::layout() != keyboard::Layout::CZ;
         keyboard::set_layout(cz ? keyboard::Layout::CZ : keyboard::Layout::US);
         fs_policy::Grant grant(fs_policy::SETTINGS);          // the settings window may store the layout
         int e = vfs::write_all("/etc/keymap", cz ? "cz" : "us", 2);
         settings_window(nullptr, !e);
-    } else {
-        if (!license::custom_wallpaper()) { settings_window("Free: vyzaduje edici Osobni"); return 1; }
-        int n;
-        const appearance::Theme* themes = appearance::themes(&n);
-        int current = 0;
-        for (int i = 0; i < n; i++) if (!strcmp(themes[i].name, appearance::current_theme())) current = i;
-        int e = appearance::set_theme(themes[(current + 1) % n].name);
-        settings_window(e ? "Tapeta zmenena, ulozeni selhalo" : nullptr);
-    }
+    } else personalization_window();
     return 1;
 }
 
@@ -1932,6 +1963,7 @@ void session() {
     web_url[0]=0; back_count=0; browse_clipboard[0]=0;
     logout_requested = false;
     last_security_result=console::SecurityResult::NotScanned;
+    wallpaper_entry=false;wallpaper_path[0]=0;wallpaper_decoder.reset();
     security_input[0]=0;security_decoder.reset();
     studio_project[0]=0;assistant_input[0]=assistant_reply[0]=0;assistant_confirm=false;assistant_decoder.reset();
     refresh_desktop();

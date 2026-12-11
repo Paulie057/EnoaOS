@@ -3,6 +3,7 @@
 #pragma once
 #include <stdint.h>
 #include "../../common/bootinfo.h"
+#include "../../common/wallpaper_bmp.h"
 
 // Text console drawn on the linear framebuffer with an 8x16 bitmap font.
 // Row 0 is a status bar; rows 1..N scroll. The console keeps a cell grid so it
@@ -21,6 +22,8 @@ uint32_t rows();
 
 // Background ("wallpaper"): vertical gradient from top to bottom colour.
 void set_wallpaper(uint32_t top, uint32_t bottom);
+void set_login_wallpaper(uint32_t top,uint32_t bottom);
+void set_wallpaper_image(bool login,const wallpaper_bmp::Image& image);
 void repaint();
 bool animation_pending(); // true only while a visual transition needs frames
 void animation_tick(); // bounded GUI animation step; call from kernel thread under guard
@@ -59,6 +62,8 @@ void show_tasks();
 void set_tasks(const TaskSnapshot& snapshot);
 void show_assistant(const char* question,const char* answer);
 void show_settings(const char* layout, const char* wallpaper, const char* edition, const char* version="");
+void show_personalization(const char* desktop_theme,const char* login_theme,const char* message,const char* path=nullptr);
+bool personalization_open();
 void select_item(unsigned index);
 unsigned selected_item();
 void show_login(const char* username, unsigned password_chars, bool password_field, const char* message);

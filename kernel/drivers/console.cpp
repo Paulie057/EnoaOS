@@ -134,6 +134,10 @@ bool browser_edit=false,more_lines=false;
 unsigned browser_scroll=0;
 
 char settings_layout[32], settings_wallpaper[32], settings_edition[32], settings_version[32];
+bool personalization=false,wallpaper_edit=false;
+char personal_desktop[32],personal_login[32],personal_message[96],personal_path[256];
+wallpaper_bmp::Image desktop_image{},login_image{};
+uint32_t login_top=0x0B3059,login_bottom=0x07192F;
 char login_name[32], auth_message[128];
 unsigned password_chars;
 bool password_field;
@@ -313,6 +317,19 @@ uint32_t desktop_pixel(uint32_t x, uint32_t y, uint32_t base) {
     return rgb;
 }
 
+uint32_t wallpaper_pixel(unsigned x,unsigned y,bool login){
+    const auto& im=login?login_image:desktop_image;
+    if(im.pixels){
+        // Aspect-cover, centered; use 64-bit arithmetic for the source mapping.
+        unsigned sw=im.width,sh=im.height;
+        if(uint64_t(sw)*fb_h>uint64_t(sh)*fb_w)sw=unsigned(uint64_t(sh)*fb_w/fb_h);
+        else sh=unsigned(uint64_t(sw)*fb_h/fb_w);
+        if(!sw)sw=1;if(!sh)sh=1;
+        auto rgb=wallpaper_bmp::sample(im,(im.width-sw)/2+uint64_t(x)*sw/fb_w,(im.height-sh)/2+uint64_t(y)*sh/fb_h);
+        return login?mix(rgb,0x102840,55,255):rgb;
+    }
+    return desktop_pixel(x,y,login?mix(login_top,login_bottom,y,fb_h>1?fb_h-1:1):bg_at(y));
+}
 void round_rect(uint32_t x, uint32_t y, uint32_t w, uint32_t h, uint32_t radius, uint32_t color, unsigned alpha = 255) {
     if (radius > w / 2) radius = w / 2;
     if (radius > h / 2) radius = h / 2;
@@ -433,9 +450,8 @@ void paint_status() {
         constexpr unsigned bg=0x141E2A, chip=0x243343;
         for (unsigned y = 0; y < 31; y++) {
             auto* line = line_ptr(y);
-            uint32_t base = bg_at(y);
             for (unsigned x = 0; x < fb_w; x++)
-                line[x] = px(mix(desktop_pixel(x, y, base), bg, 205, 255));
+                line[x] = px(mix(wallpaper_pixel(x,y,false), bg, 205, 255));
         }
         console::fill_rect(0,31,fb_w,1,0x435769);
         app_icon(10,4,3,23);
@@ -939,7 +955,32 @@ void paint_browser() {
     while(browser_footer[n]&&n<limit&&n+1<sizeof(footer)){footer[n]=browser_footer[n];n++;}
     footer[n]=0;text(x+16,y+h-26,footer,0x4C6881,bg);
 }
+void paint_personalization(){
+    auto b=window_box(Window::Settings);
+    constexpr unsigned bg=0xE9F3FB,header=0xBFD9EE,ink=0x183A56,muted=0x4C6881;
+    shadow(b.x,b.y,b.w,b.h);round_rect(b.x,b.y,b.w,b.h,12,bg);
+    console::fill_rect(b.x,b.y,b.w,32,header);
+    text(b.x+16,b.y+8,"Personalizace",ink,header);title_controls(b.x,b.y,b.w,Window::Settings);
+    if(wallpaper_edit){
+        text(b.x+16,b.y+42,"Cesta k obrázku BMP",ink,bg);
+        round_rect(b.x+12,b.y+70,b.w-24,34,7,0xF9FCFF);
+        const char* p=personal_path;unsigned n=strlen(p),cap=(b.w-48)/8;
+        if(n>cap){p+=n-cap;while((uint8_t(*p)&0xc0)==0x80)++p;}
+        assistant_text(b.x+24,b.y+79,b.w-48,1,p,ink,0xF9FCFF);
+        assistant_text(b.x+16,b.y+116,b.w-32,2,"24bit BMP | max. 1920 × 1080 | Enter uložit",muted,bg);
+    }else{
+        const char* labels[]={"Plocha: další motiv","Přihlášení: další motiv","Plocha: vlastní BMP","Přihlášení: vlastní BMP"};
+        for(unsigned i=0;i<4;i++){
+            int y=b.y+36+i*30;unsigned fill=selection==i?0xB3D8F5:0xF9FCFF;
+            round_rect(b.x+12,y,b.w-24,27,6,fill);
+            text(b.x+22,y+5,labels[i],ink,fill);
+            if(i<2&&b.w>=520)assistant_text(b.x+b.w-168,y+5,148,1,i?personal_login:personal_desktop,0x175B91,fill);
+        }
+    }
+    assistant_text(b.x+16,b.y+b.h-23,b.w-32,1,personal_message[0]?personal_message:"Esc zpět | šipky a Enter",muted,bg);
+}
 void paint_settings() {
+    if(personalization){paint_personalization();return;}
     auto box=window_box(Window::Settings);
     uint32_t x=box.x,y=box.y,w=box.w,h=box.h;
     constexpr unsigned APP_BG=0xE9F3FB;
@@ -963,7 +1004,7 @@ void paint_settings() {
     text(x+24,y+first+6,"Klávesnice: přepnout CZ / US",0x234760,selection==0?0xB3D8F5:0xF9FCFF);
     text(x+28,y+first+30,settings_layout,0x175B91,APP_BG);
     round_rect(x+12,y+second,w-24,28,7,selection==1?0xB3D8F5:0xF9FCFF);
-    text(x+24,y+second+6,"Vzhled: další tapeta",0x234760,selection==1?0xB3D8F5:0xF9FCFF);
+    text(x+24,y+second+6,"Personalizace: tapety",0x234760,selection==1?0xB3D8F5:0xF9FCFF);
     text(x+28,y+second+30,settings_wallpaper,0x175B91,APP_BG);
     text(x+16,y+(compact?170:204),"Šipky / Enter | Esc zpět",0x4C6881,APP_BG);
 }
@@ -1261,8 +1302,7 @@ void paint_desktop() {
     if(active_overlay==Overlay::Startup){paint_startup();return;}
     for (uint32_t y = 0; y < fb_h; y++) {
         auto* line = line_ptr(y);
-        uint32_t base = bg_at(y);
-        for (uint32_t x = 0; x < fb_w; x++) line[x] = px(desktop_pixel(x, y, base));
+        for (uint32_t x = 0; x < fb_w; x++) line[x] = px(wallpaper_pixel(x,y,active_overlay==Overlay::Login));
     }
     if (active_overlay == console::Overlay::Login || active_overlay == console::Overlay::Update) {
         paint_auth();
@@ -1422,14 +1462,14 @@ unsigned selected_item() { return selection; }
 void show_login(const char* username, unsigned chars, bool secret, const char* message) {
     bool existing = desktop && active_overlay == Overlay::Login;
     // Never expose the previous account's retained windows after login.
-    if(!existing) { windows.reset(); sync_focus(); settings_selection=0; assistant_question[0]=assistant_answer[0]=0;file_icon_view=false;cancel_drag();cancel_resize();reset_desktop_items();
+    if(!existing) { windows.reset(); sync_focus(); settings_selection=0;personalization=wallpaper_edit=false;personal_path[0]=0; assistant_question[0]=assistant_answer[0]=0;file_icon_view=false;cancel_drag();cancel_resize();reset_desktop_items();
         if(desktop){reset_placements();terminal_geometry(true);}
     }
     unsigned i = 0; for (; username[i] && i < sizeof(login_name) - 1; i++) login_name[i] = username[i]; login_name[i] = 0;
     i = 0; for (; message[i] && i < sizeof(auth_message) - 1; i++) auth_message[i] = message[i]; auth_message[i] = 0;
     password_chars = chars; password_field = secret;
     active_overlay = Overlay::Login;
-    hide_pointer(); if (existing) {paint_auth();draw_pointer();} else repaint();
+    repaint();
 }
 
 void show_startup(bool welcome,unsigned frame){
@@ -1488,6 +1528,7 @@ void show_assistant(const char* question,const char* answer){
     open_window(Window::Assistant);repaint();
 }
 void show_settings(const char* layout, const char* wallpaper, const char* edition, const char* version) {
+    if(personalization){personalization=false;wallpaper_edit=false;settings_selection=1;}
     if (!desktop) return;
     auto copy = [](char* dst, const char* src) {
         unsigned i = 0; for (; src[i] && i < 31; i++) dst[i] = src[i]; dst[i] = 0;
@@ -1498,9 +1539,21 @@ void show_settings(const char* layout, const char* wallpaper, const char* editio
     repaint();
 }
 
+void show_personalization(const char* desktop_theme,const char* login_theme,const char* message,const char* path){
+    if(!desktop||modal())return;
+    if(!personalization)settings_selection=0;
+    personalization=true;wallpaper_edit=path!=nullptr;
+    auto copy=[](char* d,unsigned cap,const char* s){unsigned n=0;for(;s&&s[n]&&n+1<cap;n++)d[n]=s[n];d[n]=0;};
+    copy(personal_desktop,sizeof personal_desktop,desktop_theme);
+    copy(personal_login,sizeof personal_login,login_theme);
+    copy(personal_message,sizeof personal_message,message);
+    copy(personal_path,sizeof personal_path,path);
+    open_window(Window::Settings);repaint();
+}
+bool personalization_open(){return active_overlay==Overlay::Settings&&personalization;}
 void select_item(unsigned index) {
     if (active_overlay == Overlay::None) return;
-    selection = index % (active_overlay == Overlay::Start ? (launcher_spacious()?10:9) : 2);
+    selection = index % (active_overlay == Overlay::Start ? (launcher_spacious()?10:9) : (personalization_open()?4:2));
     if(active_overlay==Overlay::Settings) settings_selection=selection;
     repaint();
 }
@@ -1529,6 +1582,10 @@ void set_wallpaper(uint32_t top, uint32_t bottom) {
     repaint();
 }
 
+void set_login_wallpaper(uint32_t top,uint32_t bottom){login_top=top;login_bottom=bottom;if(active_overlay==Overlay::Login)repaint();}
+void set_wallpaper_image(bool login,const wallpaper_bmp::Image& image){
+    (login?login_image:desktop_image)=image;repaint();
+}
 void set_watermark(const char* l1, const char* l2) {
     watermark_lines[0] = l1; watermark_lines[1] = l2;
     uint32_t old = wm_row0;
@@ -1741,7 +1798,7 @@ void show_browser(const char* address,const char* body,const char* footer,bool e
     browser_edit=editing;browser_scroll=scroll;open_window(Window::Browser);
     repaint();
 }
-void set_input_layout(bool cz){if(input_cz==cz)return;input_cz=cz;if(ready&&active_overlay==Overlay::Login){hide_pointer();paint_auth();draw_pointer();}}
+void set_input_layout(bool cz){if(input_cz==cz)return;input_cz=cz;if(ready&&active_overlay==Overlay::Login){repaint();}}
 void pointer_enable(){pointer_on=true;mx=fb_w/2;my=fb_h/2;draw_pointer();}
 unsigned picked_file(){return file_selected;}
 void set_file_icon_view(bool enabled){file_icon_view=enabled;update_file_page();if(desktop)repaint();}
@@ -2002,6 +2059,10 @@ int pointer_event(int dx,int dy,uint8_t b){
     auto box=window_box(Window::Settings);
     if(box.contains(mx,my)){
         int yy=my-box.y;
+        if(personalization){
+            if(!wallpaper_edit&&yy>=36&&yy<156&&(yy-36)%30<27){selection=settings_selection=(yy-36)/30;key='\n';}
+            draw_pointer();return key;
+        }
         int first=box.h<232?62:72,second=box.h<232?112:136;
         if(yy>=first&&yy<first+28){selection=settings_selection=0;key='\n';}
         else if(yy>=second&&yy<second+28){selection=settings_selection=1;key='\n';}

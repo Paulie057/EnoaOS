@@ -10,6 +10,9 @@ struct Theme { const char* name; const char* desc; uint32_t top, bottom; };
 
 const Theme* themes(int* count);
 const char*  current_theme();
+const char* current_login_theme();
+int set_login_theme(const char* name);
+int import_wallpaper(bool login,const char* path);
 int  set_theme(const char* name);   // vfs error, vfs::E_PERM when the edition does not allow it
 void apply_at_boot();               // saved theme (if allowed) + watermark
 void refresh_watermark();           // call after the license changes
