@@ -455,6 +455,34 @@ static void check_maximize(unsigned w,unsigned h,unsigned format) {
     for(unsigned i=0;i<16;i++){assert(p[i]==guard);assert(p[16+pitch*h+i]==guard);}
 }
 
+static void check_jarvis(unsigned w,unsigned h){
+    unsigned pitch=w+8;constexpr uint32_t guard=0xDEADBEEF;
+    std::vector<uint32_t> p(pitch*h+32,guard);
+    enoa::Framebuffer fb{};
+    fb.virt=(uint64_t)(p.data()+16);fb.width=w;fb.height=h;fb.pitch=pitch*4;fb.bpp=32;fb.format=enoa::FB_BGRX;
+    console::init(fb);console::set_watermark(nullptr,nullptr);console::set_desktop(true);
+    console::write("terminal background");
+    console::show_jarvis("Jak dopadl build?","Projekt: demo\nC build 0 | run 0");
+    assert(console::overlay()==console::Overlay::Jarvis);
+    auto previous=p;
+    console::show_jarvis("paměť","Volná paměť");
+    assert(p!=previous);
+    console::minimize_focused();assert(console::terminal_visible());
+    assert(console::activate_window(console::Overlay::Jarvis));
+    console::toggle_maximize_focused();console::toggle_maximize_focused();
+    console::pointer_enable();
+    int jw=w>=800?640:w-32,jh=int(h)-104>=340?340:int(h)-104;
+    int x=(int(w)-jw)/2,y=32+(int(h)-104-jh)/2;
+    console::pointer_event(-2000,-2000,0);
+    assert(console::pointer_event(x+16+10,y+jh-30,1)==console::JarvisVersion);
+    console::pointer_event(0,0,0);
+    console::close_focused();assert(!console::activate_window(console::Overlay::Jarvis));
+    console::toggle_start();console::select_item(7);assert(console::selected_item()==7);
+    console::toggle_start();
+    for(unsigned yy=0;yy<h;yy++)for(unsigned xx=w;xx<pitch;xx++)assert(p[16+yy*pitch+xx]==guard);
+    for(unsigned i=0;i<16;i++){assert(p[i]==guard);assert(p[16+pitch*h+i]==guard);}
+}
+
 int main() {
     for (auto format : {enoa::FB_BGRX, enoa::FB_RGBX}) {
         check_mode(1280, 800, format);
@@ -472,5 +500,7 @@ int main() {
     check_snap();
     check_desktop_items();
     check_files_grid_and_animation();
+    check_jarvis(400,300);
+    check_jarvis(1280,800);
     std::puts("PASS: desktop restore, hidden output, scroll clipping, framebuffer bounds, RGB/BGR, pointer and Unicode previews");
 }
