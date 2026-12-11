@@ -76,17 +76,29 @@ inline bool entry_paths(const char* home,const char* name,char* entry,char* data
     return home&&!equal(home,"/")&&leaf(name)&&join(home,"Trash",bin)&&join(bin,name,entry)&&
            join(entry,"data",data)&&join(entry,"origin",origin);
 }
+inline bool empty_directory(const char* path){
+    bool empty=true;
+    bool ok=vfs::list(path,[](const vfs::DirEntry& e,void* ctx){
+        if(!strcmp(e.name,".")||!strcmp(e.name,".."))return true;
+        *static_cast<bool*>(ctx)=false;return false;
+    },&empty);
+    return ok&&empty;
+}
 inline int put(const char* home,const char* path){
     if(!allowed(home,path)||fs_policy::check(path,fs_policy::REMOVE))return vfs::E_ACCES;
     vfs::Inode node;if(!vfs::lookup(path,node))return vfs::E_NOENT;
     // No atomic rename in current VFS. Never emulate moving a nonempty tree.
-    if(node.dir)return vfs::E_ISDIR;
+    if(node.dir&&!empty_directory(path))return vfs::E_NOTEMPTY;
     char entry[N],data[N],origin[N];
     if(!entry_paths(home,basename(path),entry,data,origin))return vfs::E_INVAL;
     int e=vfs::mkdir(entry);if(e)return e; // collision refuses, never overwrites
-    e=copy_verified(path,data);
+    e=node.dir?vfs::mkdir(data):copy_verified(path,data);
     if(!e)e=vfs::write_all(origin,path,strlen(path));
     if(e){vfs::unlink(data);vfs::unlink(origin);vfs::unlink(entry);return e;}
+    vfs::Inode current;
+    if(!vfs::lookup(path,current)||current.fs!=node.fs||current.id!=node.id||
+       current.loc!=node.loc||current.size!=node.size||current.mtime!=node.mtime)
+        return vfs::E_IO;
     e=vfs::unlink(path);
     // If source removal fails retain both copies rather than risking data loss.
     return e;
@@ -102,7 +114,9 @@ inline int origin_path(const char* home,const char* origin,char* path){
 inline int purge(const char* home,const char* name){
     char entry[N],data[N],origin[N];vfs::Inode node;
     if(!entry_paths(home,name,entry,data,origin))return vfs::E_INVAL;
-    if(!vfs::lookup(data,node)||node.dir)return vfs::E_INVAL;
+    char original[N];int valid=origin_path(home,origin,original);
+    if(valid||!equal(basename(original),name)||!vfs::lookup(data,node))return vfs::E_INVAL;
+    if(node.dir&&!empty_directory(data))return vfs::E_NOTEMPTY;
     int e=vfs::unlink(data);
     if(!e)e=vfs::unlink(origin);
     if(!e)e=vfs::unlink(entry);
@@ -114,8 +128,28 @@ inline int restore(const char* home,const char* name){
     int e=origin_path(home,origin,dst);
     if(e)return e;
     if(!equal(basename(dst),name))return vfs::E_INVAL;
-    e=copy_verified(data,dst); // O_EXCL refuses overwriting
+    vfs::Inode node;if(!vfs::lookup(data,node))return vfs::E_NOENT;
+    if(node.dir&&!empty_directory(data))return vfs::E_NOTEMPTY;
+    e=node.dir?vfs::mkdir(dst):copy_verified(data,dst); // both refuse overwriting
     if(e)return e;
     return purge(home,name);
+}
+
+// Explicit cleanup only; never recurse into nested trees or mount points.
+inline int clear(const char* home,bool bin){
+    char root[N];if(!home||equal(home,"/")||!join(home,bin?"Trash":"Temp",root))return vfs::E_ACCES;
+    for(unsigned i=0;i<1024;i++){
+        char name[128]{};
+        bool ok=vfs::list(root,[](const vfs::DirEntry& e,void* ctx){
+            if(!strcmp(e.name,".")||!strcmp(e.name,".."))return true;
+            memcpy(ctx,e.name,sizeof(e.name));static_cast<char*>(ctx)[127]=0;return false;
+        },name);
+        if(!name[0])return ok?vfs::OK:vfs::E_IO;
+        if(!leaf(name))return vfs::E_INVAL;
+        char path[N];if(!join(root,name,path))return vfs::E_INVAL;
+        int e=bin?purge(home,name):vfs::unlink(path);
+        if(e)return e;
+    }
+    return vfs::E_IO;
 }
 }
