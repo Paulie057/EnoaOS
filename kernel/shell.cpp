@@ -1368,7 +1368,40 @@ void jarvis_key(int c){
     memcpy(jarvis_input+n,bytes,m);jarvis_input[n+m]=0;jarvis_repaint();
 }
 
+// The introductory screen does not read or discard keyboard input.
+void intro_animation(bool welcome){
+    if(!console::desktop_enabled())return;
+    for(unsigned frame=0;frame<console::STARTUP_FRAMES;frame++){
+        {IrqGuard g;console::show_startup(welcome,frame);}
+        sched::sleep_ms(welcome?80:40);
+    }
+    {IrqGuard g;console::show_terminal(true);}
+}
+bool intro_preference(char* path){
+    const auto* user=users::current();
+    return user&&strcmp(user->home,"/")&&vfs::normalize(user->home,"AppData/intro.conf",path,vfs::PATH_MAX);
+}
+bool welcome_enabled(){
+    char path[vfs::PATH_MAX],value[4]{};
+    if(!intro_preference(path))return false;
+    auto* f=vfs::open(path);
+    if(!f)return true;
+    auto n=vfs::read(f,value,3);vfs::close(f);
+    return n!=3||strcmp(value,"off");
+}
+void cmd_intro(const char* arg){
+    if(!strcmp(arg,"preview")){intro_animation(true);return;}
+    if(!*arg){kprintf("  intro: %s (intro on|off|preview)\n",welcome_enabled()?"on":"off");return;}
+    char path[vfs::PATH_MAX];
+    if((strcmp(arg,"on")&&strcmp(arg,"off"))||!intro_preference(path)){
+        kprintf("  pouziti: intro on|off|preview\n");return;
+    }
+    int e=vfs::write_all(path,arg,strlen(arg));
+    if(e)kprintf("  intro: %s\n",vfs::strerror(e));
+    else kprintf("  intro: %s\n",arg);
+}
 const Cmd CMDS[] = {
+    {"intro",    cmd_intro,    "uvitaci animace (on|off|preview)"},
     {"jarvis",   cmd_jarvis,   "offline asistent EnoaOS (jarvis pomoc)"},
     {"help",     cmd_help,     "tento seznam"},
     {"web",cmd_web,"Enoa Web [http://server/cesta]"},
@@ -1578,6 +1611,7 @@ bool login_prompt() {
     } else if (const char* v = update_channel::available()) {
         kset_color(color::CYAN); kprintf("\nK dispozici je EnoaOS %s - update online", v); kreset_color();
     }
+    if(welcome_enabled())intro_animation(true);
     return true;
 }
 
@@ -1615,6 +1649,7 @@ void run(const enoa::BootInfo* bi) {
     }
     prelogin_update();
     slots::confirm_if_trial();               // the system came up: an update that was started is kept
+    intro_animation(false);                  // no personal greeting before authentication
     if (!users::configured()) { { IrqGuard g; console::show_terminal(true); } first_boot_setup(); }
     for (;;) {
         if (!users::configured()) {                  // read-only disk: emergency session
