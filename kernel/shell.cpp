@@ -212,8 +212,9 @@ bool browse_key(uint8_t c){
 }
 
 void desktop_action(int action){
+    if(action==console::SecurityOpen){cmd_security("open");return;}
     if(action==console::SecurityScan){if(console::overlay()==console::Overlay::Security)security_key('\n');return;}
-    if(action==console::AssistantOpen){cmd_assistant("");return;}
+    if(action==console::AssistantOpen){{IrqGuard g;if(console::activate_window(console::Overlay::Assistant))return;}cmd_assistant("");return;}
     if(action==console::AssistantVersion||action==console::AssistantMemory||action==console::AssistantProject){
         if(console::overlay()==console::Overlay::Assistant)
             cmd_assistant(action==console::AssistantVersion?"verze":action==console::AssistantMemory?"pamet":"projekt");

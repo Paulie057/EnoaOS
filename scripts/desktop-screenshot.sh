@@ -11,7 +11,9 @@ tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 cp --reflink=auto "$disk" "$tmp/desktop.img"
 mkdir -p "$(dirname "$out")"
-scenario=$'demo\nlocalpass\nlocalpass\nenoa-dev\n\n{w:3}demo\nlocalpass\n{w:3}'
+scenario=$'demo\nlocalpass\nlocalpass\nenoa-dev\n\n{w:3}'
+scenario+="{!screendump $tmp/login.ppm}{w:1}"
+scenario+=$'demo\nlocalpass\n{w:3}'
 scenario+=$'{!sendkey ctrl-t}{w:1}mkdir Desktop/Workspace\n{w:1}echo EnoaOS developer notes > Desktop/notes.txt\n{w:1}ls Desktop\n{w:1}desktop\n{w:2}'
 scenario+="{!screendump $tmp/plain.ppm}{w:1}"
 scenario+=$'{!sendkey f1}{w:2}'
@@ -42,7 +44,7 @@ import sys
 with Image.open(f"{sys.argv[1]}/plain.ppm") as im:
     plain = im.convert("RGB")
 previous = plain
-for name in ("start", "settings"):
+for name in ("login", "start", "settings"):
     with Image.open(f"{sys.argv[1]}/{name}.ppm") as im:
         frame = im.convert("RGB")
         frame.save(f"{sys.argv[2]}-{name}.png")

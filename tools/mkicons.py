@@ -8,7 +8,7 @@ from PIL import Image, ImageDraw
 S = 4
 palettes = [
     ("4d668f", "283654"), ("ecaa46", "965230"), ("9d8bd6", "5a4895"),
-    ("46aeb7", "216971"), ("559fe8", "404896"), ("4f9a94", "2c526b"), ("758d9f", "34475c"),
+    ("46aeb7", "216971"), ("559fe8", "404896"), ("4f9a94", "2c526b"), ("758d9f", "34475c"), ("9c9bff", "4b3b96"), ("37bf9c", "176c63"),
 ]
 
 def icon(index):
@@ -59,6 +59,16 @@ def icon(index):
         line((35,30,29,36,35,42),3,"#a5f4dd")
         line((44,30,50,36,44,42),3,"#a5f4dd")
         line((41,28,38,44),2,"#eaf6ff")
+    elif index == 7:  # EnoaK: original dialogue and spark symbol
+        rect((10,12,54,46),10,"#e8e8ff")
+        poly((20,43,20,53,32,44),"#e8e8ff")
+        for x in (22,32,42): d.ellipse(points((x-2,27,x+2,31)),fill="#544da6")
+        poly((46,7,49,15,57,18,49,21,46,29,43,21,35,18,43,15),"#fff5ce")
+    elif index == 8:  # Enoa Security: shield, no check mark implying active protection
+        poly((32,8,52,16,50,37,44,47,32,56,20,47,14,37,12,16),"#ddfff4")
+        poly((32,13,47,19,45,36,39,45,32,50,25,45,19,36,17,19),"#238879")
+        line((32,22,32,35),4,"#e4fff8")
+        d.ellipse(points((30,40,34,44)),fill="#e4fff8")
     else:  # Recycle bin
         rect((15,18,49,53),5,"#273c50")
         poly((18,20,46,20,43,50,21,50),"#c9dce6")
