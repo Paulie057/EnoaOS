@@ -31,6 +31,18 @@ int main() {
         assert(fitted.contains(area.x,area.y));
         assert(!fitted.contains(area.x+area.w,area.y));
         assert(!fitted.contains(area.x,area.y+area.h));
+        Rect start=fit({16,48,w/2,h/2},area);
+        assert(resize_edges(start,start.x+start.w-1,start.y+start.h-1)==(Right|Bottom));
+        assert(resize_edges(start,start.x+start.w/2,start.y+8)==0);
+        auto large=resized(start,area,Right|Bottom,10000,10000,240,96);
+        assert(large.x==start.x && large.y==start.y);
+        assert(large.x+large.w==area.x+area.w && large.y+large.h==area.y+area.h);
+        auto small=resized(start,area,Right|Bottom,-10000,-10000,240,96);
+        assert(small.w==240 && small.h==96);
+        auto horizontal=resized(start,area,Right,40,40,240,96);
+        assert(horizontal.h==start.h && horizontal.y==start.y);
+        auto vertical=resized(start,area,Bottom,40,40,240,96);
+        assert(vertical.w==start.w && vertical.x==start.x);
     }
-    std::puts("PASS: window geometry, work area, drag bounds and maximize/restore");
+    std::puts("PASS: window geometry, work area, drag bounds, resize and maximize/restore");
 }
