@@ -62,6 +62,10 @@ char studio_project[vfs::PATH_MAX]{};
 void cmd_studio(const char*);
 void cmd_assistant(const char*);
 void cmd_security(const char*);
+void cmd_secscan(const char*);
+void security_key(int);
+char security_input[256]{};
+utf8::Decoder security_decoder;
 console::SecurityResult last_security_result=console::SecurityResult::NotScanned;
 void assistant_key(int);
 char assistant_input[160]{},assistant_reply[640]{};
@@ -208,6 +212,7 @@ bool browse_key(uint8_t c){
 }
 
 void desktop_action(int action){
+    if(action==console::SecurityScan){if(console::overlay()==console::Overlay::Security)security_key('\n');return;}
     if(action==console::AssistantOpen){cmd_assistant("");return;}
     if(action==console::AssistantVersion||action==console::AssistantMemory||action==console::AssistantProject){
         if(console::overlay()==console::Overlay::Assistant)
@@ -358,9 +363,9 @@ int desktop_input(int c) {
     if (c == 30) { settings_window(); return 1; }
     console::Overlay view = console::overlay();
     if(view==console::Overlay::Assistant&&c!=4&&c!=20){assistant_key(c);return 1;}
+    if(view==console::Overlay::Security&&c!=4&&c!=20){security_key(c);return 1;}
     if (view == console::Overlay::None || c == 4 || c == 20) {assistant_confirm=false;return 0;}
     if (c == 27) { IrqGuard g; console::minimize_focused(); return 1; }
-    if(view==console::Overlay::Security)return 1;
     unsigned index = console::selected_item();
     unsigned count = view == console::Overlay::Start ? 9 : 2;
     if (c == 16 || c == 14 || c == '\t') {
@@ -1081,7 +1086,7 @@ void cmd_security(const char* arg){
     if(!strcmp(arg,"open")||(!*arg&&console::desktop_enabled())){
         kprintf("  Enoa Security: opening desktop center\n");
         IrqGuard g;console::set_desktop(true);
-        if(console::desktop_enabled()){console::show_security(last_security_result);return;}
+        if(console::desktop_enabled()){console::show_security(last_security_result,security_input);return;}
     }
     if(*arg&&strcmp(arg,"status")&&strcmp(arg,"open")){
         kprintf("  Pouziti: security open|status | secscan SOUBOR\n");return;
@@ -1119,6 +1124,27 @@ void cmd_secscan(const char* arg){
         result.verdict==security_scan::Verdict::TestMatch?"TEST_SIGNATURE_MATCH":"NO_KNOWN_MATCH",result.bytes);
     kprintf("  SHA-512: %s\n",hex);
     kprintf("  Pouze testovaci signatura; zadna zaruka cistoty ani karantena.\n");
+}
+void security_key(int c){
+    unsigned n=strlen(security_input);
+    if(c==27){security_decoder.reset();IrqGuard g;console::minimize_focused();return;}
+    if(c=='\n'){
+        if(!n)return;
+        {IrqGuard g;console::show_security(console::SecurityResult::Scanning,security_input);}
+        // Scan runs in the shell context, never under the framebuffer IRQ guard.
+        cmd_secscan(security_input);
+        {IrqGuard g;console::show_security(last_security_result,security_input);}
+        return;
+    }
+    if(c==8){security_input[utf8::previous_start(security_input,n)]=0;security_decoder.reset();}
+    else{
+        if(c<32||c>255)return;
+        uint32_t cp;if(!security_decoder.feed(uint8_t(c),cp)||cp<32||cp==127)return;
+        char bytes[4];unsigned m=utf8::encode(cp,bytes);
+        if(n+m>=sizeof security_input)return;
+        memcpy(security_input+n,bytes,m);security_input[n+m]=0;
+    }
+    IrqGuard g;console::show_security(last_security_result,security_input);
 }
 void cmd_peimports(const char* arg){
     char path[vfs::PATH_MAX];vfs::Inode node;
@@ -1900,6 +1926,7 @@ void session() {
     web_url[0]=0; back_count=0; browse_clipboard[0]=0;
     logout_requested = false;
     last_security_result=console::SecurityResult::NotScanned;
+    security_input[0]=0;security_decoder.reset();
     studio_project[0]=0;assistant_input[0]=assistant_reply[0]=0;assistant_confirm=false;assistant_decoder.reset();
     refresh_desktop();
     kprintf("\nEnoa Terminal - vlastni prikazovy radek EnoaOS\n");

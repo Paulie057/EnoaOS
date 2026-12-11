@@ -61,6 +61,11 @@ static void check_mode(uint32_t w, uint32_t h, uint32_t format) {
         auto security_frame=pixels;
         console::show_security(console::SecurityResult::TestMatch);
         assert(pixels!=security_frame);
+        auto result_frame=pixels;
+        console::show_security(console::SecurityResult::TestMatch,"/match.txt");
+        assert(pixels!=result_frame);
+        console::show_security(console::SecurityResult::Scanning,"/match.txt");
+        assert(console::overlay()==console::Overlay::Security);
         console::minimize_focused();
         assert(console::activate_window(console::Overlay::Security));
         console::close_focused();
