@@ -48,7 +48,7 @@ constexpr int MAX_FDS = 16;
 constexpr int ARGS_MAX = 200;
 
 // Resolve a native executable: explicit path, /bin, Program Files, legacy /apps.
-bool resolve_program(const char* program,const char* cwd,char* path,unsigned capacity);
+bool resolve_program(const char* program,const char* cwd,char* path,unsigned capacity,bool allow32=false);
 // program: absolute path, relative path containing '/', or bare executable name
 // cwd: working directory for relative paths (nullptr = inherit from the caller, or "/")
 Process* spawn(const char* program, const char* args, const char* cwd, bool detached, const char** error,bool allow32=false);
