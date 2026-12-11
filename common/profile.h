@@ -16,8 +16,10 @@ inline constexpr Folder FOLDERS[] = {
     {"Pictures",  "Obrázky",   17},  // Ctrl+Q
     {"Music",     "Hudba",     19},  // Ctrl+S
     {"Videos",    "Videa",     21},  // Ctrl+U
+    {"Trash",     "Koš",        0},
+    {"Temp",      "Dočasné",    0},
     {"AppData",   "AppData",    0},  // application data, not pinned
 };
 constexpr unsigned FOLDER_COUNT = sizeof(FOLDERS)/sizeof(FOLDERS[0]);
-constexpr unsigned QUICK_COUNT = FOLDER_COUNT-1;
+constexpr unsigned QUICK_COUNT = 7;
 }
