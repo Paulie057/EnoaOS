@@ -8,7 +8,7 @@ New accounts are provisioned under `/Users/<username>`. The following actual dir
 
 | Directory | Czech display name | Purpose |
 | --- | --- | --- |
-| Desktop | Plocha | Desktop files (future desktop integration) |
+| Desktop | Plocha | Desktop files (shown as live desktop icons) |
 | Documents | Dokumenty | Documents |
 | Downloads | Stažené | Downloaded files |
 | Projects | Projekty | Source repositories and development work |
@@ -60,3 +60,9 @@ Drag a normal window by its title bar near the left or right screen edge to prev
 The standalone geometry test passed with Clang C++20, ASan and UBSan across 1,209 resolution combinations (committed file hashes matched). An integrated pointer gesture test covers side-by-side Terminal and Files focus and top-edge maximize; CI must verify it.
 
 Baseline runtime evidence before Snap: commit `a0a012057048bb7ba8ec4b0247ac0950463bcd32`, [CI run 48750630561](https://github.com/Paulie057/EnoaOS/actions/runs/48750630561), artifact `enoaos-desktop-current` (two 1280x800 PNGs). Build, boot smoke test and desktop/keyboard tests succeeded in that run before subsequent work. Remaining suite was not yet complete when checked.
+
+## Desktop folder integration
+
+The shell enumerates the current account's `Desktop` directory outside the framebuffer interrupt guard, publishes a bounded snapshot of up to 32 entries, and refreshes it at session entry, after shell commands, and after file-manager refreshes. The renderer shows real folders and files in available grid slots after application shortcuts; labels are clipped at complete UTF-8 codepoints. A second click on a selected entry opens it in Files, after revalidating it against the current directory. Right-click on the exposed desktop opens a context menu for opening the Desktop directory, creating a folder in it, or refreshing the snapshot. No VFS I/O is performed in pointer rendering. Desktop actions use distinct integer event values outside the keyboard UTF-8 byte stream and are filtered from raw user-program keyboard reads. Login clears retained icons, selection and pending actions.
+
+Physical profile folder names remain English; Files displays localized labels only at the current user's home directory. No rename or migration of on-disk folders is performed. Icon placement is currently automatic; free dragging, timed double-click detection, filesystem event notifications and arbitrary file-type handlers are future work. The screenshot scenario now creates a real Workspace folder and notes.txt in the disposable demo profile before capturing the desktop. Integrated tests cover icon selection, one-shot events, context menu actions, and reset at login. New CI must verify these changes.
