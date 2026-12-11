@@ -28,6 +28,8 @@ EXPORTS
  GetFileSize
  SetFilePointer
  GetFileType
+ VirtualAlloc
+ VirtualFree
 DEF
 lld-link /lib "/def:$tmp/kernel32.def" /machine:x86 "/out:$tmp/kernel32.lib"
 cat > "$tmp/hello.c" <<'C'
@@ -106,13 +108,40 @@ int entry(void){
     return 43;
 }
 C
-for name in hello missing return fault files; do
+cat > "$tmp/memory.c" <<'C'
+typedef unsigned long DWORD;
+__declspec(dllimport) void* __stdcall VirtualAlloc(void*,DWORD,DWORD,DWORD) __asm__("_VirtualAlloc");
+__declspec(dllimport) int __stdcall VirtualFree(void*,DWORD,DWORD) __asm__("_VirtualFree");
+__declspec(dllimport) DWORD __stdcall GetLastError(void) __asm__("_GetLastError");
+__declspec(dllimport) void* __stdcall GetStdHandle(DWORD) __asm__("_GetStdHandle");
+__declspec(dllimport) int __stdcall WriteFile(void*,const void*,DWORD,DWORD*,void*) __asm__("_WriteFile");
+static const char ok[]="EWCL PE32 virtual memory OK\n";
+int entry(void){
+    volatile unsigned char* p=VirtualAlloc(0,4097,0x3000,4);
+    if(!p||((DWORD)p&65535))return 121;
+    for(unsigned i=0;i<8192;i++)if(p[i])return 122;
+    p[0]=23;p[8191]=91;
+    void* q=VirtualAlloc(0,1,0x3000,2);
+    if(!q||q==(void*)p||*(volatile unsigned char*)q)return 123;
+    if(VirtualFree((void*)(p+4096),0,0x8000)||GetLastError()!=487)return 124;
+    if(VirtualFree((void*)p,4096,0x8000)||GetLastError()!=87)return 125;
+    if(VirtualAlloc(0,4096,0x3000,0x40)||GetLastError()!=87)return 126;
+    if(!VirtualFree((void*)p,0,0x8000)||VirtualFree((void*)p,0,0x8000))return 127;
+    volatile unsigned char* r=VirtualAlloc(0,4097,0x3000,4);
+    if(!r||r[0]||r[8191])return 128;
+    if(!VirtualFree((void*)r,0,0x8000)||!VirtualFree(q,0,0x8000))return 129;
+    DWORD n=0;
+    if(!WriteFile(GetStdHandle((DWORD)-11),ok,sizeof ok-1,&n,0)||n!=sizeof ok-1)return 130;
+    return 44;
+}
+C
+for name in hello missing return fault files memory; do
     clang -target i686-pc-windows-msvc -ffreestanding -fno-stack-protector -mno-sse -mno-sse2 -mno-mmx -O2 -c "$tmp/$name.c" -o "$tmp/$name.obj"
     lld-link /entry:entry /subsystem:console /nodefaultlib /fixed /safeseh:no "/out:$tmp/$name.exe" "$tmp/$name.obj" "$tmp/kernel32.lib"
     mcopy -i "$disk@@1M" "$tmp/$name.exe" "::/$name.exe"
 done
 scenario=$'ci\nheslo1\nheslo1\nwin-pc\n\n{w:3}ci\nheslo1\n{w:4}{!sendkey ctrl-t}{w:1}'
-scenario+=$'peimports /hello.exe\n{w:2}run /hello.exe\n{w:1}runwin /missing.exe\n{w:1}runwin /bin/hello\n{w:1}runwin /hello.exe\n{w:2}runwin /return.exe\n{w:1}runwin /fault.exe\n{w:2}runwin /hello.exe\n{w:2}runwin /files.exe\n{w:3}run32 hello32\n{w:2}hello\n{w:1}native64\n{w:2}'
+scenario+=$'peimports /hello.exe\n{w:2}run /hello.exe\n{w:1}runwin /missing.exe\n{w:1}runwin /bin/hello\n{w:1}runwin /hello.exe\n{w:2}runwin /return.exe\n{w:1}runwin /fault.exe\n{w:2}runwin /hello.exe\n{w:2}runwin /files.exe\n{w:3}runwin /memory.exe\n{w:3}run32 hello32\n{w:2}hello\n{w:1}native64\n{w:2}'
 python3 scripts/qemu-scenario.py "$tmp/session" --disk "$disk" \
     --ovmf-code "$2" --ovmf-vars "$3" --nic none --boot-wait 20 --end-wait 3 -- "$scenario"
 cp "$tmp/session.serial.txt" "$out.serial.txt"
@@ -123,7 +152,7 @@ for label in ("EWCL imports: 7 symbols, 7 shown (inspection only)",
               "neplatna ELF signatura","EWCL: nepodporovany import nebo IAT",
               "neplatna DOS hlavicka","[/return.exe skoncil s kodem 17]",
               "[/fault.exe skoncil s kodem -134]","[hello32 skoncil s kodem 32]",
-              "Vitej v EnoaOS, native64!","EWCL PE32 file operations OK","[/files.exe skoncil s kodem 43]"):
+              "Vitej v EnoaOS, native64!","EWCL PE32 file operations OK","[/files.exe skoncil s kodem 43]","EWCL PE32 virtual memory OK","[/memory.exe skoncil s kodem 44]"):
     assert label in log,(label,log)
 assert log.count("EWCL PE32: Hello from Windows!")==2,log
 assert log.count("[/hello.exe skoncil s kodem 42]")==2,log
