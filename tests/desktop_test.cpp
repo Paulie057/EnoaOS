@@ -247,6 +247,48 @@ static void check_resize() {
     for(unsigned i=0;i<16;i++){assert(p[i]==guard);assert(p[16+pitch*h+i]==guard);}
 }
 
+static void check_snap() {
+    constexpr unsigned w=1280,h=800,pitch=w+8;
+    constexpr uint32_t guard=0xDEADBEEF;
+    std::vector<uint32_t> p(pitch*h+32,guard);
+    enoa::Framebuffer fb{};
+    fb.virt=(uint64_t)(p.data()+16);fb.width=w;fb.height=h;fb.pitch=pitch*4;fb.bpp=32;fb.format=enoa::FB_BGRX;
+    console::init(fb);console::set_watermark(nullptr,nullptr);console::set_desktop(true);
+    console::write("developer workspace");
+    console::pointer_enable();
+    auto gesture=[](int x,int y,int dest_x,int dest_y) {
+        console::pointer_event(-2000,-2000,0);
+        console::pointer_event(x,y,1);
+        console::pointer_event(dest_x-x,dest_y-y,1);
+        console::pointer_event(0,0,0);
+    };
+    unsigned cols=console::cols(),rows=console::rows();
+    gesture(140,80,0,200);
+    assert(console::cols()==(w/2-16)/8 && console::rows()>=rows);
+    console::FileRow entry{};
+    entry.name[0]='A';entry.dir=true;
+    console::show_files("/Users/demo/Projects",&entry,1,0,"","test");
+    gesture(140,64,w-1,200);
+    assert(console::overlay()==console::Overlay::Files);
+    // Each half can be focused independently.
+    gesture(100,160,100,160);
+    assert(console::terminal_visible());
+    gesture(900,160,900,160);
+    assert(console::overlay()==console::Overlay::Files);
+    console::toggle_maximize_focused(); // restore snapped Files
+    console::close_focused();
+    assert(console::terminal_visible());
+    console::toggle_maximize_focused();
+    assert(console::cols()==cols && console::rows()==rows);
+    // A top-edge drag maximizes, then restores normal geometry.
+    gesture(140,80,640,12);
+    assert(console::cols()==(w-16)/8);
+    console::toggle_maximize_focused();
+    assert(console::cols()==cols && console::rows()==rows);
+    for(unsigned y=0;y<h;y++)for(unsigned x=w;x<pitch;x++)assert(p[16+y*pitch+x]==guard);
+    for(unsigned i=0;i<16;i++){assert(p[i]==guard);assert(p[16+pitch*h+i]==guard);}
+}
+
 static void check_maximize(unsigned w,unsigned h,unsigned format) {
     constexpr uint32_t guard=0xDEADBEEF;
     unsigned pitch=w+8;
@@ -324,5 +366,6 @@ int main() {
     check_interaction(1280,800);
     check_window_composition();
     check_resize();
+    check_snap();
     std::puts("PASS: desktop restore, hidden output, scroll clipping, framebuffer bounds, RGB/BGR, pointer and Unicode previews");
 }
