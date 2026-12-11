@@ -20,8 +20,9 @@ inline bool equal(const char* a,const char* b){
 inline bool join(const char* base,const char* name,char* out){
     return vfs::normalize(base,name,out,N);
 }
+inline bool has(const char* s,char c){for(;*s;s++)if(*s==c)return true;return false;}
 inline bool leaf(const char* name){
-    return *name&&strcmp(name,".")&&strcmp(name,"..")&&!strchr(name,'/')&&!strchr(name,'\\');
+    return *name&&strcmp(name,".")&&strcmp(name,"..")&&!has(name,'/')&&!has(name,'\\');
 }
 inline const char* basename(const char* path){
     const char* b=path;for(;*path;path++)if(*path=='/')b=path+1;return b;
@@ -33,7 +34,7 @@ inline bool allowed(const char* home,const char* path){
     if(equal(bin,path)||within(bin,path)||equal(meta,path)||within(meta,path))return false;
     // Do not move standard profile directories themselves.
     const char* tail=path+strlen(home)+1;
-    if(!strchr(tail,'/')){
+    if(!has(tail,'/')){
         const char* reserved[]={"Desktop","Documents","Downloads","Projects","Pictures","Music","Videos","Temp"};
         for(auto name:reserved)if(equal(tail,name))return false;
     }
