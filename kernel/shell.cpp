@@ -171,7 +171,18 @@ void browse_refresh(){browse_editing=false;browse_confirmation=0;ksnprintf(brows
  refresh_desktop();browse_paint();}
 void cmd_files(const char* arg){
  if(!strcmp(arg,"icons")||!strcmp(arg,"list")){IrqGuard g;console::set_file_icon_view(!strcmp(arg,"icons"));}
- const auto* u=users::current();const char* path=u?u->home:"/";memcpy(browse_path,path,strlen(path)+1);browse_refresh();}
+ const auto* u=users::current();const char* path=u?u->home:"/";memcpy(browse_path,path,strlen(path)+1);browse_refresh();
+ if(u&&strcmp(u->home,"/")&&(!*arg||!strcmp(arg,"home"))){
+    console::FilesHome info{};
+    for(unsigned i=0;i<profile::QUICK_COUNT;i++)
+        for(unsigned j=0;j<browse_count;j++)if(browse_rows[j].dir&&!strcmp(browse_rows[j].name,profile::FOLDERS[i].name))info.folders|=1u<<i;
+    if(auto* fs=vfs::root_fs()){info.total=fs->total_bytes();info.free=fs->free_bytes();}
+    if(info.total)ksnprintf(info.capacity,sizeof(info.capacity),"%lu MiB volných z %lu MiB",info.free>>20,info.total>>20);
+    else ksnprintf(info.capacity,sizeof(info.capacity),"Kapacita nedostupná");
+    kprintf("  Files home: opening\n");
+    IrqGuard g;console::show_files_home(info);
+ }
+}
 bool browse_key(uint8_t c){
  if(browse_confirmation){
     if(c!='\n'&&c!=27)return true;
@@ -197,6 +208,11 @@ bool browse_key(uint8_t c){
  if(c=='\n'){char path[256];int e=vfs::E_INVAL;if(n&&strcmp(browse_entry,".")&&strcmp(browse_entry,"..")&&vfs::normalize(browse_path,browse_entry,path,sizeof(path)))e=vfs::mkdir(path);
  if(!e)browse_refresh();else{ksnprintf(browse_message,sizeof(browse_message),"Slozka: %s",vfs::strerror(e));browse_paint();}return true;}
  if(c>=32&&c<127&&c!='/'&&c!='\\'&&c!=':'&&c!='*'&&c!='?'&&c!='"'&&c!='<'&&c!='>'&&c!='|'&&n+1<sizeof(browse_entry)){browse_entry[n]=c;browse_entry[n+1]=0;browse_paint();}return true;
+ }
+ if(console::files_home_visible()){
+    bool allowed=c==23||c==24||c==27||c=='\\b'||c==18;
+    for(const auto& folder:profile::FOLDERS)if(folder.key&&c==folder.key)allowed=true;
+    if(!allowed)return true;
  }
  if(c==23){cmd_files("");return true;}
  if(c==24){memcpy(browse_path,"/",2);browse_refresh();return true;}
@@ -238,6 +254,7 @@ bool browse_key(uint8_t c){
 }
 
 void desktop_action(int action){
+    if(action==console::FilesList){cmd_files("list");return;}
     if(action==console::TasksOpen){IrqGuard g;console::show_tasks();return;}
     if(action==console::SecurityOpen){cmd_security("open");return;}
     if(action==console::SecurityScan){if(console::overlay()==console::Overlay::Security)security_key('\n');return;}

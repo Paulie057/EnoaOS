@@ -120,6 +120,8 @@ char file_input[64];bool file_editing,file_profile_home,file_trash_view,file_tem
 
 console::FileRow file_rows[128];unsigned file_count,file_selected,file_offset;
 char file_path[256],file_preview[2048],file_message[96];
+bool files_home=false;
+console::FilesHome home_info{};
 bool pointer_on=false,pointer_drawn=false,input_cz=true;int mx,my,oldx,oldy;uint8_t buttons;
 uint32_t saved_pointer[16*22],painted_pointer[16*22];
 void hide_pointer();void draw_pointer();void paint_files();
@@ -1028,7 +1030,62 @@ int files_place_key(unsigned i) {
     if(i==5+profile::QUICK_COUNT)return console::DesktopProgramData;
     return i==0?23:i==1?24:int(profile::FOLDERS[i-2].key);
 }
+bool home_layout(){return files_home&&files_width()>=780&&files_height()>=420;}
+constexpr unsigned home_order[]={0,1,4,6,5};
+Surface home_tile(Surface b,unsigned i){
+    int side=192,step=(b.w-side-40)/5;
+    return {b.x+side+16+int(i)*step,b.y+192,step-8,78};
+}
+Surface home_volume(Surface b){return {b.x+208,b.y+302,b.w-224,64};}
+Surface home_security(Surface b){return {b.x+208,b.y+376,b.w-224,32};}
+void paint_files_home(){
+    auto b=window_box(Window::Files);
+    constexpr unsigned bg=0xE9F3FB,bar=0xC8DFEF,ink=0x183A56,muted=0x4C6881,card=0xF9FCFF;
+    shadow(b.x,b.y,b.w,b.h);round_rect(b.x,b.y,b.w,b.h,16,bg);
+    console::fill_rect(b.x,b.y,b.w,32,bar);
+    app_icon(b.x+12,b.y+4,1,24);text(b.x+44,b.y+8,"Soubory",ink,bar);
+    title_controls(b.x,b.y,b.w,Window::Files);
+    round_rect(b.x+12,b.y+42,b.w-24,36,9,card);
+    text(b.x+24,b.y+51,"Domů  /  Tento počítač",ink,card);
+    round_rect(b.x+8,b.y+88,184,b.h-100,10,0xD5E7F5);
+    round_rect(b.x+16,b.y+98,168,32,7,0xB3D8F5);
+    text(b.x+28,b.y+106,"Domů",ink,0xB3D8F5);
+    text(b.x+24,b.y+142,"RYCHLÝ PŘÍSTUP",muted,0xD5E7F5);
+    for(unsigned i=0;i<profile::QUICK_COUNT;i++){
+        unsigned y=b.y+166+i*28;
+        app_icon(b.x+24,y+2,1,20);
+        text(b.x+54,y+4,profile::FOLDERS[i].label,ink,0xD5E7F5);
+    }
+    text(b.x+24,b.y+374,"Všechny soubory",ink,0xD5E7F5);
+    int x=b.x+208,w=b.w-224;
+    round_rect(x,b.y+88,w,76,10,0xCDE5F4);
+    app_icon(x+12,b.y+103,3,44);
+    scaled_text(x+68,b.y+98,"Vítejte v EnoaOS",ink,2);
+    text(x+68,b.y+137,"Vaše soubory a projekty na jednom místě.",muted,0xCDE5F4);
+    text(x,b.y+173,"Rychlý přístup",ink,bg);
+    for(unsigned i=0;i<5;i++){
+        auto t=home_tile(b,i);unsigned id=home_order[i];
+        bool exists=home_info.folders&(1u<<id);
+        round_rect(t.x,t.y,t.w,t.h,9,exists?card:0xDAE6EE);
+        app_icon(t.x+(t.w-32)/2,t.y+8,1,32);
+        assistant_text(t.x+6,t.y+48,t.w-12,1,profile::FOLDERS[id].label,exists?ink:muted,exists?card:0xDAE6EE);
+    }
+    text(x,b.y+281,"Systémová jednotka",ink,bg);
+    auto v=home_volume(b);round_rect(v.x,v.y,v.w,v.h,9,card);
+    text(v.x+12,v.y+7,"EnoaOS /",ink,card);
+    text(v.x+12,v.y+26,home_info.capacity,muted,card);
+    if(home_info.total){
+        uint64_t free=home_info.free>home_info.total?home_info.total:home_info.free;
+        unsigned pct=unsigned((home_info.total-free)/(home_info.total/100+1));if(pct>100)pct=100;
+        round_rect(v.x+12,v.y+48,v.w-24,6,3,0xD4E5F0);
+        if(pct)round_rect(v.x+12,v.y+48,(v.w-24)*pct/100,6,3,0x3989CA);
+    }
+    auto sec=home_security(b);round_rect(sec.x,sec.y,sec.w,sec.h,8,0xC9E9E8);
+    app_icon(sec.x+8,sec.y+4,8,24);
+    text(sec.x+40,sec.y+8,"Enoa Security | Ruční kontrola",0x235C60,0xC9E9E8);
+}
 void paint_files(){
+ if(home_layout()){paint_files_home();return;}
  auto box=window_box(Window::Files);unsigned x=box.x,y=box.y,w=box.w,h=box.h;
  unsigned side=files_sidebar_width();
  constexpr unsigned APP_BG=0xE9F3FB;
@@ -1804,11 +1861,16 @@ unsigned picked_file(){return file_selected;}
 void set_file_icon_view(bool enabled){file_icon_view=enabled;update_file_page();if(desktop)repaint();}
 void show_files(const char* path,const FileRow* rows,unsigned count,unsigned selected,const char* preview,const char* message,const char* input,bool profile_home,bool trash_view,bool temp_view){
  auto copy=[](char* d,const char* src,unsigned cap){unsigned i=0;for(;src[i]&&i+1<cap;i++)d[i]=src[i];d[i]=0;};
- file_profile_home=profile_home;file_trash_view=trash_view;file_temp_view=temp_view;
+ files_home=false;file_profile_home=profile_home;file_trash_view=trash_view;file_temp_view=temp_view;
  file_editing=input!=nullptr;copy(file_input,input?input:"",sizeof(file_input));
  copy(file_path,path,sizeof(file_path));copy(file_preview,preview,sizeof(file_preview));copy(file_message,message,sizeof(file_message));
  file_count=count>128?128:count;for(unsigned i=0;i<file_count;i++)file_rows[i]=rows[i];file_selected=selected;
  update_file_page();open_window(Window::Files);repaint();}
+void show_files_home(const FilesHome& info){
+    if(!desktop||modal())return;
+    home_info=info;files_home=true;open_window(Window::Files);repaint();
+}
+bool files_home_visible(){return active_overlay==Overlay::Files&&home_layout();}
 void set_desktop_items(const FileRow* rows,unsigned count){
     if(count>DESKTOP_ITEMS_MAX)count=DESKTOP_ITEMS_MAX;
     bool same=count==desktop_count;
@@ -2017,6 +2079,15 @@ int pointer_event(int dx,int dy,uint8_t b){
  }
  else if(active_overlay==Overlay::Files){
  auto box=window_box(Window::Files);int x=box.x,y=box.y,w=box.w,h=box.h;
+ if(home_layout()){
+    if(mx>=x+16&&mx<x+184&&my>=y+166&&my<y+166+int(profile::QUICK_COUNT)*28){
+        unsigned i=(my-y-166)/28;if(home_info.folders&(1u<<i))key=profile::FOLDERS[i].key;
+    }else if(mx>=x+16&&mx<x+184&&my>=y+366&&my<y+404)key=FilesList;
+    else if(home_volume(box).contains(mx,my))key=24;
+    else if(home_security(box).contains(mx,my))key=SecurityOpen;
+    else for(unsigned i=0;i<5;i++)if(home_tile(box,i).contains(mx,my)&&(home_info.folders&(1u<<home_order[i]))){key=profile::FOLDERS[home_order[i]].key;break;}
+    draw_pointer();return key;
+ }
  if(mx>=x&&mx<x+w&&my>=y&&my<y+h){
  if(my>=y+36&&my<y+68){int xx=mx-x;if(xx<112)key='\b';else if(xx<216)key=18;else if(file_trash_view||file_temp_view){if(file_trash_view&&xx<300)key=FileRestore;else if(xx<(file_trash_view?368:300))key=FileDelete;else if(w>=600&&xx>=392&&xx<504)key=FileClear;}else if(w>=600){if(xx<320)key=15;else if(xx<432)key=3;else if(xx<512)key=22;else if(xx<600)key=FileTrash;}else if(xx<304)key=FileTrash;}
  else if(!file_editing&&!file_preview[0]&&w>=600&&h>=242&&my>=y+72&&my<y+100&&mx>=x+w-64){file_icon_view=!file_icon_view;update_file_page();repaint();return 0;}
