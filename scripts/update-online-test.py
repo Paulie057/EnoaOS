@@ -96,7 +96,7 @@ def set_channel(url):
 log = run("u1", "ci\nheslo1\nheslo1\nci-vm\n\n{w:3}ci\nheslo1\n{w:5}update online\n{log:90:SHA-256 nesouhlasi s kanalem}")
 expect(log, "SHA-256 nesouhlasi s kanalem", "package with a wrong channel hash refused")
 set_channel(base + "/foreign.json")
-log = run("u2", "ci\nheslo1\n{w:5}update online\n{w:25}")
+log = run("u2", "ci\nheslo1\n{w:5}update online\n{log:90:neplatny podpis}")
 expect(log, "neplatny podpis", "package signed with a foreign key refused")
 set_channel(base + "/channel.json")
 log = run("u3", "ci\nheslo1\n{w:5}update check\n{w:3}update online\n{log:90:stazen a overen}{w:2}update\n{w:2}reboot\n", end=6)
