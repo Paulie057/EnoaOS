@@ -33,11 +33,11 @@ The account-management policy protects the `/Users` and `/home` parent directori
 
 ## Window Manager — first implementation
 
-The desktop now has a fixed-capacity, allocation-free window stack for Terminal, Files, Browser and Settings. Existing application state remains in the legacy desktop adapter; the stack maintains open/minimized state and back-to-front order. A full desktop repaint composes all visible windows, and only the focused terminal writes directly to the framebuffer. A first click on an exposed background window raises it without activating its controls. Title bars share minimize, maximize/restore and close buttons; all four normal windows can be moved by dragging their title bars. Maximization uses the workspace between the top panel and dock and retains the normal rectangle. File selection stays visible after the page capacity changes; compact Settings layouts fit the smaller work area.
+The desktop now has a fixed-capacity, allocation-free window stack for Terminal, Files, Browser and Settings. Existing application state remains in the legacy desktop adapter; the stack maintains open/minimized state and back-to-front order. A full desktop repaint composes all visible windows, and only the focused terminal writes directly to the framebuffer. A first click on an exposed background window raises it without activating its controls. Title bars share minimize, maximize/restore and close buttons; all four normal windows can be moved by dragging their title bars. Maximization uses the workspace between the top panel and dock and retains the normal rectangle. Resizing uses an outline preview and commits on release, avoiding repeated intermediate truncation of terminal cells. File selection stays visible after the page capacity changes; compact Settings layouts fit the smaller work area.
 
 The Files launcher restores the existing window and its navigation state instead of always returning to Home. The launcher overlays the current workspace and returns to the previous focus. Starting a new login clears retained window registrations. Closing or minimizing an app returns focus to the next visible window.
 
-This is a first compositor adapter, not yet an independent graphics server: one instance per built-in app, synchronous full-screen redraw, fixed normal sizes with maximize/restore, no arbitrary resize or snapping yet, no generic user-space window API, and no new OS screenshot yet. Background terminal output is retained but only appears in a repaint or on focus. Maximizing the terminal increases its logical grid within the existing fixed backing store. Restoring preserves the overlapping cells and keeps the cursor visible; cells outside the smaller grid can be discarded because there is no scrollback or text reflow yet.
+This is a first compositor adapter, not yet an independent graphics server: one instance per built-in app, synchronous full-screen redraw, right/bottom edge resize and maximize/restore, no edge snapping yet, no generic user-space window API, and no new OS screenshot yet. Background terminal output is retained but only appears in a repaint or on focus. Maximizing the terminal increases its logical grid within the existing fixed backing store. Restoring preserves the overlapping cells and keeps the cursor visible; cells outside the smaller grid can be discarded because there is no scrollback or text reflow yet.
 
 ## Validation
 
@@ -48,3 +48,7 @@ This is a first compositor adapter, not yet an independent graphics server: one 
 - Boot a newly built ISO in a disposable VM and verify login, quick access, profile folders, old-account compatibility and compact resolutions.
 
 The standalone stack and geometry tests have been executed as described. Integrated framebuffer and VM results remain unverified locally: the environment cannot resolve github.com to clone the repository. GitHub CI is the next validation gate.
+
+## Runtime desktop screenshots
+
+The CI workflow runs `scripts/desktop-screenshot.sh` on a disposable disk-image copy after the build. It checks login and the new profile layout, captures the desktop and open file manager via QEMU, and publishes them in the `enoaos-desktop-current` artifact with the serial log. Screenshots are diagnostic artifacts, not proof that the complete CI suite passed.
