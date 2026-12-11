@@ -24,7 +24,7 @@ if curl --fail --location --proto '=https' --proto-redir '=https' \
     wc -c < "$tmp/SteamSetup.exe" | awk '{print "Steam installer bytes:",$1}' >> "$report"
     mcopy -i "$disk@@1M" "$tmp/SteamSetup.exe" ::/SteamSetup.exe
     steam=true
-    scenario+=$'exeinfo /SteamSetup.exe\n{w:4}appinstall steam-probe /SteamSetup.exe\n{w:2}run /SteamSetup.exe\n{w:2}apps\n{w:2}'
+    scenario+=$'exeinfo /SteamSetup.exe\n{w:4}peimports /SteamSetup.exe\n{w:6}appinstall steam-probe /SteamSetup.exe\n{w:2}run /SteamSetup.exe\n{w:2}apps\n{w:2}'
 else
     echo "Steam probe: vendor download unavailable or not a bounded MZ file." >> "$report"
 fi
@@ -52,7 +52,7 @@ if "$steam"; then
        mdir -i "$disk@@1M" "::/Program Files (x86)/steam-probe" >/dev/null 2>&1; then
         echo "Unexpected PE package installed"; exit 1
     fi
-    grep -E 'Windows PE|Import DLL:|PE imports:|exeinfo:|appinstall steam-probe:|neplatna ELF signatura' "$out.serial.txt" >> "$report" || true
+    grep -E 'Windows PE|Import DLL:|PE imports:|Import:|EWCL imports:|peimports:|exeinfo:|appinstall steam-probe:|neplatna ELF signatura' "$out.serial.txt" >> "$report" || true
     echo "Steam installation/launch blocked by native ELF-only runtime (expected); no Steam client executed." >> "$report"
 fi
 cat "$report"
