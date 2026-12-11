@@ -18,6 +18,7 @@
 #include "../sched/sched.h"
 #include "../sched/timer.h"
 #include "../fs/vfs.h"
+#include "../mm/pmm.h"
 #include "../lib/string.h"
 #include "../drivers/rtc.h"
 #include "../sys/license.h"
