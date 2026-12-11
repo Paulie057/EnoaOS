@@ -2,6 +2,7 @@
 // Copyright (c) 2026 EnoaSoft. All rights reserved.
 #include "process.h"
 #include "../../common/app_layout.h"
+#include "../../common/elf_image.h"
 #include "../net/socket.h"
 #include "elf.h"
 #include "../lib/print.h"
@@ -71,13 +72,17 @@ bool resolve_program(const char* program,const char* cwd,char* path,unsigned cap
            search_packages(app_layout::LEGACY,program,path,capacity);
 }
 
-Process* spawn(const char* program, const char* args, const char* cwd, bool detached, const char** error) {
+Process* spawn(const char* program, const char* args, const char* cwd, bool detached, const char** error,bool allow32) {
     if (!cwd) cwd = current() ? current()->cwd : "/";
     char path[vfs::PATH_MAX]{};
     uint8_t* image; uint64_t image_size;
     if(!resolve_program(program,cwd,path,sizeof(path))||!vfs::read_all(path,&image,&image_size)){
         if(error)*error="program nenalezen";return nullptr;
     }
+    elf_image::Image format;
+    if(!elf_image::validate(image,image_size,format,error)){kfree(image);return nullptr;}
+    if(format.abi==elf_image::Abi::I386&&!allow32){if(error)*error="ELF32: pouzij experimentalni run32";kfree(image);return nullptr;}
+    if(allow32&&format.abi!=elf_image::Abi::I386){if(error)*error="run32 vyzaduje ELF32";kfree(image);return nullptr;}
     const char* name = path;
     for (const char* c = path; *c; c++) if (*c == '/') name = c + 1;
 
@@ -88,6 +93,7 @@ Process* spawn(const char* program, const char* args, const char* cwd, bool deta
         if (!p) { if (error) *error = "tabulka procesu je plna"; kfree(image); return nullptr; }
         *p = Process{};
         p->used = true;
+        p->abi=format.abi==elf_image::Abi::I386?ProcessAbi::Native32:ProcessAbi::Native64;
         p->pid = next_pid++;
     }
     size_t n = strlen(name); if (n > sizeof(p->name) - 1) n = sizeof(p->name) - 1;
@@ -102,7 +108,7 @@ Process* spawn(const char* program, const char* args, const char* cwd, bool deta
     uint64_t entry = 0;
     const char* err = nullptr;
     if (!p->as) err = "nedostatek pameti";
-    else if (!elf::load(p->as, image, image_size, &entry, &err, &p->heap_start)) {}
+    else if (!elf::load(p->as, image, image_size, &entry, &err, &p->heap_start,allow32)) {}
     else if(p->heap_start>=stack_top(p->abi)-USER_STACK_SIZE)err="ELF koliduje se zasobnikem";
     else if (!map_user_stack(p->as,stack_top(p->abi))) err = "nelze alokovat zasobnik";
     p->heap_end = p->heap_start;
