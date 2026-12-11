@@ -111,7 +111,7 @@ void paint_desktop();
 void paint_status();
 void paint_terminal();
 
-const char* wm[2];           // watermark lines
+const char* watermark_lines[2];           // watermark lines
 uint32_t  wm_x[2], wm_y[2];  // pixel positions
 uint32_t  wm_row0;           // first text row touched by the watermark
 
@@ -161,10 +161,10 @@ void blend_watermark(uint32_t rx, uint32_t ry, uint32_t rw, uint32_t rh) {
     static const uint32_t colors[2] = {0xC8CCD4, 0x8A8F98};
     static const uint32_t alpha[2]  = {150, 110};          // of 255
     for (int l = 0; l < 2; l++) {
-        if (!wm[l]) continue;
+        if (!watermark_lines[l]) continue;
         utf8::Decoder decoder;
         unsigned i = 0;
-        for (const char* c = wm[l]; *c; ++c) {
+        for (const char* c = watermark_lines[l]; *c; ++c) {
             uint32_t cp;
             if (!decoder.feed((uint8_t)*c, cp)) continue;
             uint32_t gx = wm_x[l] + i++ * CW, gy = wm_y[l];
@@ -223,8 +223,8 @@ void layout_watermark() {
     uint32_t reserve = desktop ? PANEL_H + 16 : 24;
     uint32_t y = fb_h > reserve + 2 * CH + 4 ? fb_h - reserve - 2 * CH - 4 : 0;
     for (int l = 0; l < 2; l++) {
-        if (!wm[l]) continue;
-        uint32_t w = glyph_count(wm[l]) * CW;
+        if (!watermark_lines[l]) continue;
+        uint32_t w = glyph_count(watermark_lines[l]) * CW;
         wm_x[l] = fb_w > w + 24 ? fb_w - w - 24 : 0;
         wm_y[l] = y + l * (CH + 4);
         uint32_t row = wm_y[l] / CH;
@@ -990,7 +990,7 @@ void set_wallpaper(uint32_t top, uint32_t bottom) {
 }
 
 void set_watermark(const char* l1, const char* l2) {
-    wm[0] = l1; wm[1] = l2;
+    watermark_lines[0] = l1; watermark_lines[1] = l2;
     uint32_t old = wm_row0;
     layout_watermark();
     if (desktop) { repaint(); return; }
