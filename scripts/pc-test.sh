@@ -32,7 +32,7 @@ $RUN "$W/b" --vars-persist "$W/vars.fd" --disk "$W/data.img" --nvme "$W/nvme.img
      $'ci\nheslo1\nheslo1\nmodern-pc\n\n{w:3}ci\nheslo1\n{w:4}usb\n{w:1}disks\n{w:1}disktest nvme1n1\n{w:3}'
 check b "VFS: / = nvme0n1p1"
 check b "PS/2 mys: nenalezena"
-check b "ci@modern-pc /home/ci > usb"
+check b "ci@modern-pc /Users/ci > usb"
 check b "klavesnice"
 check b "sata0p1"
 check b "nvme1n1: test disku prosel (sektor 4096 B)"
