@@ -42,5 +42,29 @@ int main(){
     Fake invalid;
     assert(get(invalid,15,0,0,value)==Result::Invalid&&!invalid.writes);
     assert(get(invalid,0,128,0,value)==Result::Invalid&&!invalid.writes);
-    puts("PASS: HDA bounded immediate commands, response identity and node ranges");
+    assert(pin_default_command(2,5)==0x205f1c00u);
+    Fake config;
+    assert(get_pin_default(config,2,5,value)==Result::Ok);
+    assert(config.verb==pin_default_command(2,5));
+    Fake invalid_pin;
+    assert(get_pin_default(invalid_pin,15,5,value)==Result::Invalid&&!invalid_pin.writes);
+    auto speaker=pin(1u<<4,0x90100021u);
+    assert(speaker.device==1&&speaker.connectivity==2&&speaker.location==16);
+    assert(speaker.association==2&&speaker.sequence==1&&speaker.analog_output_candidate());
+    auto headphones=pin((1u<<4)|(1u<<3),0x02200010u);
+    assert(headphones.headphone&&headphones.analog_output_candidate());
+    assert(!pin(1u<<4,0x40000000u).analog_output_candidate()); // disconnected
+    assert(!pin(1u<<5,0).analog_output_candidate()); // input only
+    assert(!pin((1u<<4)|(1u<<7),0).analog_output_candidate()); // HDMI
+    assert(!pin((1u<<4)|(1u<<24),0).analog_output_candidate()); // DP
+    assert(!pin(1u<<4,0x00400000u).analog_output_candidate()); // SPDIF role
+    constexpr uint32_t pcm=(1u<<17)|(1u<<6);
+    assert(pcm48_stereo16(1,pcm,1));
+    assert(!pcm48_stereo16(0,pcm,1)); // mono
+    assert(!pcm48_stereo16(1|(1u<<9),pcm,1)); // digital
+    assert(!pcm48_stereo16(1,1u<<17,1)); // missing rate
+    assert(!pcm48_stereo16(1,1u<<6,1)); // missing bit depth
+    assert(!pcm48_stereo16(1,pcm,2)); // no PCM
+    assert(!pcm48_stereo16(1,0xffffffffu,1));
+    puts("PASS: HDA bounded commands, pin configuration and PCM capability decoding");
 }
