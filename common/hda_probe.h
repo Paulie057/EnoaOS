@@ -40,16 +40,13 @@ inline bool nodes(uint32_t value,Nodes& out){
 enum class Result{Ok,Busy,Timeout,WrongCodec,Invalid};
 enum class Query{Parameter,PinDefault,ConnectionList};
 template<class IO>
-Result read(IO& io,uint8_t codec,uint8_t node,uint8_t id,uint32_t& result,Query query=Query::Parameter){
+Result execute(IO& io,uint8_t codec,uint32_t verb,uint32_t& result){
     result=0;
-    if(codec>=15||node>=128)return Result::Invalid;
+    if(codec>=15||(verb>>28)!=codec)return Result::Invalid;
     // Never start while an immediate command or either DMA ring is active.
     if(!io.idle()||(io.status()&BUSY))return Result::Busy;
     io.set_status(VALID); // W1C: discard stale response
     if(io.status()&(BUSY|VALID))return Result::Busy;
-    uint32_t verb=parameter(codec,node,id);
-    if(query==Query::PinDefault)verb=pin_default_command(codec,node);
-    if(query==Query::ConnectionList)verb=(uint32_t(codec)<<28)|(uint32_t(node)<<20)|(0xf02u<<8)|id;
     io.command(verb);
     io.set_status(BUSY);
     for(unsigned i=0;i<MAX_POLLS;i++){
@@ -63,6 +60,15 @@ Result read(IO& io,uint8_t codec,uint8_t node,uint8_t id,uint32_t& result,Query 
         io.wait();
     }
     return Result::Timeout;
+}
+template<class IO>
+Result read(IO& io,uint8_t codec,uint8_t node,uint8_t id,uint32_t& result,Query query=Query::Parameter){
+    result=0;
+    if(codec>=15||node>=128)return Result::Invalid;
+    uint32_t verb=parameter(codec,node,id);
+    if(query==Query::PinDefault)verb=pin_default_command(codec,node);
+    if(query==Query::ConnectionList)verb=(uint32_t(codec)<<28)|(uint32_t(node)<<20)|(0xf02u<<8)|id;
+    return execute(io,codec,verb,result);
 }
 template<class IO>
 Result get(IO& io,uint8_t codec,uint8_t node,uint8_t id,uint32_t& result){
