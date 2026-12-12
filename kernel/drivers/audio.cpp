@@ -251,7 +251,8 @@ void discover_codecs(volatile uint8_t* r,unsigned mask,HdaTestRoute* test=nullpt
                         // First runtime test deliberately limited to known emulated codecs
                         // and direct analog paths. Real codecs need power/amp/EAPD policy.
                         if(test&&!test->valid&&route.count==2&&
-                           (id==0x1af40010u||id==0x1af40020u||id==0x1af40030u)){
+                           ((id>>16)==0x1af4&&((id&0xffffu)>>4)>=1&&
+                            ((id&0xffffu)>>4)<=3&&(id&15)<=2)){
                             *test={uint8_t(codec),route.node[0],route.node[1],route.input_index[0],true};
                         }
                         kprintf("  HDA route candidate %u:%u <- converter %u hops=%u\n",
