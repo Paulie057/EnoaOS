@@ -35,5 +35,33 @@ int main(){
     window(m+60,(1ULL<<52)-0x100000,1,0,1);assert(mcfg(m,sizeof m).state==Mcfg::Invalid);
     window(m+60,0xe0000000,1,0,1);assert(mcfg(m,sizeof m).state==Mcfg::Invalid);
     window(m+60,0xf0000000,1,0,1);assert(mcfg(m,sizeof m).state==Mcfg::Valid);
-    puts("PASS: bounded FADT capabilities and MCFG allocation inventory");
+    uint8_t full[276]{};memcpy(full,"FACP",4);put(full+4,sizeof full,4);full[8]=6;
+    auto reg=[&](unsigned off,unsigned space,unsigned width,unsigned access,uint64_t addr){
+        full[off]=space;full[off+1]=width;full[off+2]=0;full[off+3]=access;put(full+off+4,addr,8);
+    };
+    put(full+112,(1u<<10),4);reg(116,1,8,1,0xcf9);
+    put(full+76,0x608,4);full[91]=4;
+    auto fixed=fixed_power(full,sizeof full);
+    assert(fixed.reset.state==RegState::Io&&fixed.reset.address==0xcf9);
+    assert(fixed.pm_timer.state==RegState::Io&&fixed.pm_timer.address==0x608&&fixed.timer_bits==24);
+    reg(208,1,32,3,0x408);
+    fixed=fixed_power(full,sizeof full);assert(fixed.pm_timer.address==0x408);
+    reg(208,1,24,3,0x408);assert(fixed_power(full,sizeof full).pm_timer.state==RegState::Io);
+    reg(208,1,24,3,0xffff);assert(fixed_power(full,sizeof full).pm_timer.state==RegState::Invalid);
+    reg(208,0,32,3,0xfed00008);assert(fixed_power(full,sizeof full).pm_timer.state==RegState::Memory);
+    full[210]=1;assert(fixed_power(full,sizeof full).pm_timer.state==RegState::Invalid);full[210]=0;
+    reg(208,2,32,3,0x408);assert(fixed_power(full,sizeof full).pm_timer.state==RegState::Unsupported);
+    reg(208,0,32,3,(1ULL<<52));assert(fixed_power(full,sizeof full).pm_timer.state==RegState::Invalid);
+    put(full+112,(1u<<20)|(1u<<10),4);
+    reg(244,1,8,1,0x600);reg(256,0,8,1,0xfed00000);
+    fixed=fixed_power(full,sizeof full);
+    assert(fixed.sleep_control.state==RegState::Io&&fixed.sleep_status.state==RegState::Memory);
+    assert(fixed.pm_timer.state==RegState::Absent&&!fixed.timer_bits);
+    reg(244,1,8,2,0x600);assert(fixed_power(full,sizeof full).sleep_control.state==RegState::Invalid);
+    reg(244,1,8,1,0x600);put(full+4,255,4);
+    assert(fixed_power(full,255).sleep_control.state==RegState::Absent);
+    assert(timer_delta(0xfffff0,0x10,24)==32);
+    assert(timer_delta(0xfffffff0,0x10,32)==32);
+    assert(timer_delta(5,5,24)==0&&timer_delta(1,2,16)==0);
+    puts("PASS: FADT capabilities, MCFG and fixed power register validation");
 }

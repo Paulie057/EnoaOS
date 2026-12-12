@@ -608,6 +608,29 @@ void cmd_cpu(const char*) {
     kprintf("  zamek jadra: %lu cekani (perf 5: vzorkovane vytizeni CPU)\n", bkl::contention());
 }
 
+void print_power_registers(){
+    const auto& p=acpi::info().fixed_power;
+    kprintf("  ACPI fixed power: reset=%s sleep_control=%s sleep_status=%s pm_timer=%s timer_bits=%u (inventory only)\n",
+        platform_acpi::register_state(p.reset.state),platform_acpi::register_state(p.sleep_control.state),
+        platform_acpi::register_state(p.sleep_status.state),platform_acpi::register_state(p.pm_timer.state),p.timer_bits);
+}
+void cmd_power(const char* arg){
+    print_power_registers();
+    if(strcmp(arg,"timer")){
+        kprintf("  power timer: read-only ACPI PM timer sample; battery and sleep unavailable\n");return;
+    }
+    const auto& p=acpi::info().fixed_power;
+    if(p.pm_timer.state!=platform_acpi::RegState::Io||!p.timer_bits){
+        kprintf("  ACPI PM timer: unsupported or absent I/O register\n");return;
+    }
+    uint16_t port=uint16_t(p.pm_timer.address);
+    uint32_t first=cpu::inl(port);
+    sched::sleep_ms(10);
+    uint32_t last=cpu::inl(port);
+    uint32_t delta=platform_acpi::timer_delta(first,last,p.timer_bits);
+    if(!delta)kprintf("  ACPI PM timer: no progress (read-only)\n");
+    else kprintf("  ACPI PM timer: advanced ticks=%u bits=%u (read-only)\n",delta,p.timer_bits);
+}
 void cmd_acpi(const char*) {
     auto& a = acpi::info();
     kprintf("  OEM %s, revize %u, LAPIC @ 0x%lx\n  tabulky:", a.oem, a.revision, a.lapic_phys);
@@ -629,6 +652,7 @@ void cmd_acpi(const char*) {
                 unsigned(a.power.boot_arch),unsigned(bool(a.power.boot_arch&2)),unsigned(bool(a.power.boot_arch&32)));
         else kprintf("  ACPI boot_arch=unknown\n");
     }else kprintf("  ACPI platform=unknown (FADT unavailable)\n");
+    print_power_registers();
     const auto& m=a.mcfg;
     if(m.state==platform_acpi::Mcfg::Valid){
         kprintf("  PCIe MCFG windows=%u (inventory only; ECAM access disabled)\n",m.count);
@@ -1797,6 +1821,7 @@ const Cmd CMDS[] = {
     {"memmap",   cmd_memmap,   "mapa pameti od bootloaderu"},
     {"cpu",      cmd_cpu,      "informace o procesoru"},
     {"acpi",     cmd_acpi,     "ACPI tabulky, APIC, IRQ"},
+    {"power",    cmd_power,    "ACPI napajeci registry a test casovace (pouze cteni)"},
     {"uptime",   cmd_uptime,   "doba behu"},
     {"alloc",    cmd_alloc,    "test PMM: alokuj a uvolni N stranek"},
     {"heaptest", cmd_heaptest, "zatezovy test kmalloc/kfree"},

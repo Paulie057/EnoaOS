@@ -43,6 +43,70 @@ inline const char* profile_name(unsigned v){
     default:return "unknown";
     }
 }
+// FADT fixed-register inventory. A valid descriptor is not evidence that
+// the register is accessible or that AML power methods have been executed.
+enum class RegState:uint8_t {Absent,Invalid,Io,Memory,Unsupported};
+struct Register {
+    RegState state=RegState::Absent;
+    uint64_t address=0;
+};
+inline const char* register_state(RegState s){
+    switch(s){case RegState::Io:return "io";case RegState::Memory:return "memory";
+    case RegState::Invalid:return "invalid";case RegState::Unsupported:return "unsupported";
+    default:return "absent";}
+}
+inline Register gas(const uint8_t* p,size_t n,size_t off,unsigned width,unsigned bytes){
+    if(!p||off>n||n-off<12)return {};
+    const auto* r=p+off;
+    uint64_t addr=le64(r+4);
+    if(!addr)return {};
+    unsigned access=bytes==1?1:bytes==2?2:3;
+    if(r[1]!=width||r[2]||(r[3]&&r[3]!=access))return {RegState::Invalid,0};
+    if(r[0]==1){
+        if(addr>65536-bytes)return {RegState::Invalid,0};
+        return {RegState::Io,addr};
+    }
+    if(r[0]==0){
+        constexpr uint64_t limit=1ULL<<52;
+        if(addr>=limit||bytes>limit-addr||(addr&(bytes-1)))return {RegState::Invalid,0};
+        return {RegState::Memory,addr};
+    }
+    return {RegState::Unsupported,0};
+}
+struct FixedPower {
+    Register reset,sleep_control,sleep_status,pm_timer;
+    unsigned timer_bits=0;
+};
+inline FixedPower fixed_power(const uint8_t* p,size_t n){
+    FixedPower out;
+    auto f=power(p,n);
+    if(!f.present)return out;
+    if(f.flags&(1u<<10)){
+        if(n>=129)out.reset=gas(p,n,116,8,1);
+        else out.reset.state=RegState::Invalid;
+    }
+    if(f.reduced()){
+        out.sleep_control=gas(p,n,244,8,1);
+        out.sleep_status=gas(p,n,256,8,1);
+        return out; // fixed legacy timer not defined on HW-reduced systems
+    }
+    out.timer_bits=(f.flags&(1u<<8))?32:24;
+    if(n>=220&&le64(p+212)){
+        // PM_TMR register occupies 32 bits even when only 24 are significant.
+        out.pm_timer=gas(p,n,208,32,4);
+        if(out.pm_timer.state==RegState::Invalid&&out.timer_bits==24)
+            out.pm_timer=gas(p,n,208,24,4);
+    }else{
+        uint32_t port=le(p+76,4);
+        if(port)out.pm_timer=(p[91]==4&&port<=0xfffc)?
+            Register{RegState::Io,port}:Register{RegState::Invalid,0};
+    }
+    return out;
+}
+inline uint32_t timer_delta(uint32_t before,uint32_t after,unsigned bits){
+    if(bits==24)return (after-before)&0xffffffu;
+    return bits==32?after-before:0;
+}
 constexpr unsigned MAX_WINDOWS=32;
 struct Window{uint64_t base=0;uint16_t segment=0;uint8_t first=0,last=0;};
 struct Mcfg{
