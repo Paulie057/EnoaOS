@@ -26,7 +26,7 @@ jobs:
           dpkg-query -W qemu-system-x86 ovmf
           major=$(qemu-system-x86_64 --version | head -n1 | sed -E 's/.*version ([0-9]+).*/\1/')
           test "$major" -ge 10
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: PCI and HDA host regressions
         run: make test-pci-config test-pci-config-smp test-pci-caps test-hda-probe
       - name: Build bootable media
