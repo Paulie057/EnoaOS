@@ -32,7 +32,16 @@ check a "Hotovo za"
 $RUN "$W/b" --vars-persist "$W/vars.fd" --disk "$W/data.img" --nvme "$W/nvme.img" --nvme4k "$W/k4.img" --boot-wait 16 --end-wait 3 -- \
      $'ci\nheslo1\nheslo1\nmodern-pc\n\n{w:3}ci\nheslo1\n{w:4}usb\n{w:1}disks\n{w:1}disktest nvme1n1\n{w:3}'
 check b "VFS: / = nvme0n1p1"
-check b "PS/2 mys: nenalezena"
+# New firmware-aware kernels skip i8042 entirely; older kernels probe it.
+# Both branches must prove the USB-only configuration rather than require
+# a specific legacy mouse diagnostic.
+if ! grep -Eq 'i8042: skipped \((firmware absent|unresponsive)\)|PS/2 mys: nenalezena' "$W/b.serial.txt"; then
+    echo "  FAIL  no PS/2 absence diagnostic"; cat "$W/b.serial.txt"; exit 1
+fi
+echo "  ok    PS/2 controller absent or skipped"
+if grep -Fq 'PS/2 mys: pripravena' "$W/b.serial.txt"; then
+    echo "  FAIL  unexpected PS/2 mouse"; exit 1
+fi
 check b "ci@modern-pc /Users/ci > usb"
 check b "klavesnice"
 check b "sata0p1"
