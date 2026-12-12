@@ -12,6 +12,8 @@
 #include "../sched/sched.h"
 #include "../sched/timer.h"
 #include "../../common/wav_pcm.h"
+#include "../../common/hda_probe.h"
+#include "../lib/mutex.h"
 
 namespace {
 // Intel ICH AC'97 (8086:2415): native mixer and PCM-out bus master.
@@ -118,6 +120,60 @@ void init(){
         ready=reset_channel();state=ready?"pripraveno":"AC97 reset selhal";return;
     }
 }
+namespace {
+Mutex hda_probe_lock;
+struct HdaIo{
+    volatile uint8_t* r;
+    uint16_t status(){return *(volatile uint16_t*)(r+0x68);}
+    void set_status(uint16_t v){*(volatile uint16_t*)(r+0x68)=v;}
+    void command(uint32_t v){*(volatile uint32_t*)(r+0x60)=v;}
+    uint32_t response(){return *(volatile uint32_t*)(r+0x64);}
+    bool idle(){return !((*(volatile uint8_t*)(r+0x4c)|*(volatile uint8_t*)(r+0x5c))&2);}
+    void wait(){sched::sleep_ms(1);}
+};
+void discover_codecs(volatile uint8_t* r,unsigned mask){
+    HdaIo io{r};
+    unsigned budget=hda_probe::MAX_QUERIES;
+    auto read=[&](unsigned codec,unsigned node,unsigned id,uint32_t& value){
+        if(!budget){kprintf("  HDA: discovery budget exhausted\n");return false;}
+        --budget;
+        auto status=hda_probe::get(io,uint8_t(codec),uint8_t(node),uint8_t(id),value);
+        if(status!=hda_probe::Result::Ok){
+            kprintf("  HDA: codec %u query stopped (status=%u)\n",codec,unsigned(status));return false;
+        }
+        return true;
+    };
+    for(unsigned codec=0;codec<15;codec++){
+        if(!(mask&(1u<<codec)))continue;
+        uint32_t id=0,revision=0,children=0;
+        if(!read(codec,0,0,id)||!read(codec,0,2,revision)||!read(codec,0,4,children))return;
+        if(!id||id==0xffffffffu){kprintf("  HDA: invalid codec identity\n");continue;}
+        kprintf("  HDA codec %u: vendor=%04x device=%04x revision=%08x\n",codec,id>>16,id&0xffff,revision);
+        hda_probe::Nodes groups;
+        if(!hda_probe::nodes(children,groups)){kprintf("  HDA: invalid function group range\n");continue;}
+        for(unsigned n=groups.first;n<groups.first+groups.count;n++){
+            uint32_t type=0;
+            if(!read(codec,n,5,type))return;
+            if((type&255)!=1)continue;
+            uint32_t subtree=0;
+            if(!read(codec,n,4,subtree))return;
+            hda_probe::Nodes widgets;
+            if(!hda_probe::nodes(subtree,widgets)){kprintf("  HDA: invalid widget range\n");continue;}
+            unsigned outputs=0,inputs=0,pins=0;
+            for(unsigned w=widgets.first;w<widgets.first+widgets.count;w++){
+                uint32_t caps=0;
+                if(!read(codec,w,9,caps))return;
+                unsigned kind=(caps>>20)&15;
+                if(kind==0)++outputs;
+                else if(kind==1)++inputs;
+                else if(kind==4)++pins;
+            }
+            kprintf("  HDA audio group %u:%u: widgets=%u output=%u input=%u pins=%u\n",
+                codec,n,widgets.count,outputs,inputs,pins);
+        }
+    }
+}
+}
 unsigned hda_count(){
     unsigned n=0;
     for(int i=0;i<pci::count();i++){
@@ -131,6 +187,7 @@ unsigned hda_count(){
 // Firmware may leave PCI bus mastering enabled with every DMA engine idle.
 // Refuse active engines; keep bus mastering disabled throughout the probe.
 void probe_hda(){
+    MutexGuard guard(hda_probe_lock);
     unsigned found=0;
     for(int i=0;i<pci::count();i++){
         const auto& d=pci::get(i);
@@ -163,7 +220,8 @@ void probe_hda(){
         unsigned caps=gcap;
         unsigned streams=((caps>>12)&15)+((caps>>8)&15)+((caps>>3)&31);
         bool active=(*(volatile uint8_t*)(r+0x4c)&2)||
-                    (*(volatile uint8_t*)(r+0x5c)&2);
+                    (*(volatile uint8_t*)(r+0x5c)&2)||
+                    (*(volatile uint16_t*)(r+0x68)&1);
         for(unsigned j=0;j<streams;j++)
             if(*(volatile uint8_t*)(r+0x80+0x20*j)&2)active=true;
         if(active){
@@ -197,6 +255,7 @@ void probe_hda(){
             unsigned mask=statests&0x7fff;
             kprintf("  HDA %04x:%04x: reset OK, codec mask=0x%x, output streams=%u\n",
                 d.vendor,d.device,mask,(caps>>12)&15);
+            discover_codecs(r,mask);
         }else kprintf("  HDA %04x:%04x: reset timeout\n",d.vendor,d.device);
         gctl=0; // leave experimental controller quiescent
         bool stopped=wait_reset(false);
