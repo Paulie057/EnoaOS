@@ -24,8 +24,23 @@ int main(){
     assert(db.contains(blob+HEADER)&&db.contains(blob+HEADER+DIGEST));
     crypto::sha512("unlisted",8,digest);
     assert(!db.contains(digest));
+    uint8_t scratch[7];
+    auto scan_text=[&](const char* text){
+        size_t length=strlen(text),pos=0;
+        return scan_verified(db,length,scratch,sizeof scratch,[&](uint8_t* p,unsigned n)->int64_t{
+            size_t left=length-pos;if(n>left)n=unsigned(left);
+            memcpy(p,text+pos,n);pos+=n;return n;
+        },[](){});
+    };
+    auto match=scan_text("ENOA-SECURITY-TEST-v2\n");
+    assert(match.verdict==ScanVerdict::DefinitionMatch&&match.definition_sequence==7&&match.file.bytes==22);
+    assert(scan_text("ENOA-SECURITY-TEST-v1\n").verdict==ScanVerdict::TestMatch);
+    assert(scan_text("unlisted").verdict==ScanVerdict::NoKnownMatch);
+    assert(scan_verified(db,3,scratch,sizeof scratch,[](uint8_t*,unsigned){return -5;},[](){}).verdict==ScanVerdict::ReadError);
+    assert(scan_verified(db,security_scan::MAX_SCAN+1,scratch,sizeof scratch,[](uint8_t*,unsigned){assert(false);return 0;},[](){}).verdict==ScanVerdict::TooLarge);
     assert(verify(blob,sizeof blob,key,8,db)==Status::Rollback);
     assert(db.count()==0&&!db.contains(blob+HEADER));
+    assert(scan_verified(db,1,scratch,sizeof scratch,[](uint8_t*,unsigned){assert(false);return 0;},[](){}).verdict==ScanVerdict::Unavailable);
     for(size_t n=0;n<sizeof blob;n++)assert(verify(blob,n,key,0,db)==Status::Format);
     auto reset=[&](){memcpy(bad,blob,sizeof blob);};
     reset();bad[0]^=1;assert(verify(bad,sizeof bad,key,0,db)==Status::Format);

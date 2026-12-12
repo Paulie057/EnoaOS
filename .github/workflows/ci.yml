@@ -294,6 +294,8 @@ jobs:
         run: make test-crypto
       - name: License tool round trip
         run: make test-license
+      - name: Enoa Security offline definition signing and verification
+        run: python3 tools/test-security-defs.py
 
   checks:
     name: Repository checks

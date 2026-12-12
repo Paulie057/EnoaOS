@@ -63,4 +63,28 @@ inline Status verify(const uint8_t* data,size_t n,const uint8_t* public_key,
     out.entries_=entries;out.count_=count;out.sequence_=seq;
     return Status::Valid;
 }
+
+// Separate verdicts keep an absent database or a read failure from looking
+// like a clean scan. This adapter does not install a runtime database.
+enum class ScanVerdict { Unavailable, ReadError, TooLarge, TestMatch, DefinitionMatch, NoKnownMatch };
+struct ScanResult {
+    ScanVerdict verdict=ScanVerdict::Unavailable;
+    security_scan::Result file{};
+    uint64_t definition_sequence=0;
+};
+template<class Read,class Yield>
+ScanResult scan_verified(const Verified& db,uint64_t expected,uint8_t* scratch,unsigned capacity,Read read,Yield yield){
+    ScanResult out;
+    if(!db.count())return out;
+    out.definition_sequence=db.sequence();
+    out.file=security_scan::scan(expected,scratch,capacity,read,yield);
+    switch(out.file.verdict){
+    case security_scan::Verdict::ReadError:out.verdict=ScanVerdict::ReadError;break;
+    case security_scan::Verdict::TooLarge:out.verdict=ScanVerdict::TooLarge;break;
+    case security_scan::Verdict::TestMatch:out.verdict=ScanVerdict::TestMatch;break;
+    case security_scan::Verdict::NoKnownMatch:
+        out.verdict=db.contains(out.file.digest)?ScanVerdict::DefinitionMatch:ScanVerdict::NoKnownMatch;break;
+    }
+    return out;
+}
 }
