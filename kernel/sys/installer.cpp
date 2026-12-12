@@ -3,6 +3,7 @@
 #include "installer.h"
 #include "fs_policy.h"
 #include "system.h"
+#include "../../common/boot_volume.h"
 #include "../fs/fat32.h"
 #include "../fs/vfs.h"
 #include "../lib/crypto.h"
@@ -39,9 +40,11 @@ void make_guid(uint8_t g[16]) {
 
 // Writes protective MBR + primary and backup GPT with one EFI System Partition.
 int write_gpt(BlockDevice* disk, uint64_t* part_first, uint64_t* part_last) {
+    if(!disk||disk->parent||!boot_volume::installer_sector_supported(disk->logical_block))return vfs::E_INVAL;
     uint64_t last_lba = disk->sectors - 1;
     if (disk->sectors < PART_START + 70000) return vfs::E_NOSPC;
     auto* buf = (uint8_t*)kcalloc(34, 512);      // MBR + header + 32 entry sectors
+    if(!buf)return vfs::E_NOSPC;
 
     // protective MBR
     uint8_t* mbr = buf;
@@ -200,6 +203,7 @@ int find_targets(Target* out, int max) {
         Target& t = out[n++];
         memset(&t, 0, sizeof(t));
         t.disk = d;
+        if (!boot_volume::installer_sector_supported(d->logical_block)) continue;
         if (BlockDevice* p = first_partition(d)) {
             if (mount_target(p) == vfs::OK) {
                 char v[16];
@@ -215,6 +219,7 @@ int find_targets(Target* out, int max) {
 }
 
 int install_clean(BlockDevice* disk,const char* language,const char* keymap) {
+    if(!disk||disk->parent||!boot_volume::installer_sector_supported(disk->logical_block))return vfs::E_INVAL;
     fs_policy::Grant grant_(fs_policy::ALL);   // maintenance scope for this operation only
     uint64_t first, last;
     kprintf("  [1/4] tabulka oddilu GPT...\n");
@@ -244,6 +249,7 @@ int install_clean(BlockDevice* disk,const char* language,const char* keymap) {
 }
 
 int upgrade(BlockDevice* disk) {
+    if(!disk||disk->parent||!boot_volume::installer_sector_supported(disk->logical_block))return vfs::E_INVAL;
     fs_policy::Grant grant_(fs_policy::ALL);   // maintenance scope for this operation only
     BlockDevice* part = first_partition(disk);
     if (!part) return vfs::E_NOENT;
