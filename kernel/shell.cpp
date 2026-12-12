@@ -1703,6 +1703,7 @@ bool welcome_enabled(){
 }
 void cmd_audio(const char* arg){
     if(!strcmp(arg,"hda")){audio::probe_hda();return;}
+    if(!strcmp(arg,"hdatest")){audio::probe_hda(true);return;}
     if(!strcmp(arg,"stop")){audio::stop();return;}
     if(!strcmp(arg,"test")){if(!audio::play_async("/system/audio/welcome.wav"))kprintf("  audio: nedostupne nebo zaneprazdnene\n");return;}
     kprintf("  Audio AC97: %s (%s)\n",audio::status(),audio::available()?"dostupne":"nedostupne");
