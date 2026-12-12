@@ -3,6 +3,7 @@
 #include "../common/hda_probe.h"
 #include "../common/hda_topology.h"
 #include "../common/hda_dma.h"
+#include "../common/hda_stream.h"
 #include <cassert>
 #include <cstdio>
 
@@ -20,6 +21,37 @@ struct Fake{
     void command(uint32_t v){verb=v;}
     uint32_t response(){return value;}
     void wait(){++waits;if(reply)reg=2|((wrong?3:verb>>28)<<4);}
+};
+struct FakeStream {
+    uint8_t bytes[32]{};
+    bool stuck_run=false,stuck_reset=false,ignore_format=false,reply=true,fault=false,published=false;
+    unsigned waits=0;
+    uint8_t r8(unsigned off){return bytes[off];}
+    uint16_t r16(unsigned off){return uint16_t(bytes[off])|(uint16_t(bytes[off+1])<<8);}
+    uint32_t r32(unsigned off){return uint32_t(r16(off))|(uint32_t(r16(off+2))<<16);}
+    void w8(unsigned off,uint8_t v){
+        using namespace hda_stream;
+        if(off==STS){bytes[off]&=~v;return;}
+        if(off==CTL){
+            if(stuck_reset&&(v&RESET))return;
+            if(stuck_run&&(bytes[off]&RUN)&&!(v&RUN))return;
+            if(v&RUN)assert(published);
+        }
+        bytes[off]=v;
+    }
+    void w16(unsigned off,uint16_t v){
+        if(ignore_format&&off==hda_stream::FMT)return;
+        bytes[off]=uint8_t(v);bytes[off+1]=uint8_t(v>>8);
+    }
+    void w32(unsigned off,uint32_t v){w16(off,uint16_t(v));w16(off+2,uint16_t(v>>16));}
+    void wait(){
+        ++waits;
+        if(bytes[hda_stream::CTL]&hda_stream::RUN){
+            if(fault)bytes[hda_stream::STS]|=0x10;
+            else if(reply)bytes[hda_stream::STS]|=hda_stream::BCIS;
+        }
+    }
+    void fence(){published=true;}
 };
 int main(){
     using namespace hda_probe;
@@ -137,5 +169,34 @@ int main(){
     assert(!build(3,0x10000,256,0x20000,false,bdl,256,dma_layout));
     assert(!build(hda_dma::MAX_BYTES+4,0x10000,256,0x20000,false,bdl,256,dma_layout));
     assert(!dma_layout.entries);
-    puts("PASS: HDA bounded commands, PCM, ordered analog routes and DMA descriptor staging");
+    hda_dma::Layout stream_layout;
+    assert(hda_dma::layout(8196,stream_layout));
+    FakeStream stream;
+    stream.bytes[hda_stream::STS]=hda_stream::W1C;
+    assert(hda_stream::prepare(stream,stream_layout,0x20000,false,1));
+    assert(stream.r16(hda_stream::FMT)==0x11&&stream.r32(hda_stream::CBL)==8320);
+    assert(stream.r16(hda_stream::LVI)==1&&stream.r8(hda_stream::TAG)==0x10);
+    assert(!stream.r8(hda_stream::STS));
+    assert(hda_stream::start(stream)&&stream.published);
+    assert(hda_stream::completion(stream,3)==hda_stream::Completion::Fetched);
+    assert(hda_stream::stop(stream)&&!(stream.r8(hda_stream::CTL)&hda_stream::RUN));
+    FakeStream active;active.bytes[hda_stream::CTL]=hda_stream::RUN;
+    assert(!hda_stream::prepare(active,stream_layout,0x20000,false,1));
+    assert(active.r8(hda_stream::CTL)==hda_stream::RUN);
+    FakeStream bad_reset;bad_reset.stuck_reset=true;
+    assert(!hda_stream::prepare(bad_reset,stream_layout,0x20000,false,1));
+    FakeStream bad_readback;bad_readback.ignore_format=true;
+    assert(!hda_stream::prepare(bad_readback,stream_layout,0x20000,false,1));
+    FakeStream fault;fault.fault=true;
+    assert(hda_stream::prepare(fault,stream_layout,0x20000,false,1)&&hda_stream::start(fault));
+    assert(hda_stream::completion(fault,3)==hda_stream::Completion::Fault);
+    fault.stuck_run=true;
+    assert(!hda_stream::stop(fault));
+    FakeStream no_reply;no_reply.reply=false;
+    assert(hda_stream::prepare(no_reply,stream_layout,0x20000,false,1)&&hda_stream::start(no_reply));
+    assert(hda_stream::completion(no_reply,3)==hda_stream::Completion::Timeout);
+    assert(hda_stream::stop(no_reply));
+    assert(!hda_stream::prepare(no_reply,stream_layout,0x20001,false,1));
+    assert(!hda_stream::prepare(no_reply,stream_layout,0x20000,false,0));
+    puts("PASS: HDA commands, analog routes, DMA staging and bounded stream lifecycle");
 }
