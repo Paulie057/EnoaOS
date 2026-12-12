@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-EnoaSoft-Source-Available
 // Copyright (c) 2026 EnoaSoft. All rights reserved.
 #include "../common/hda_probe.h"
+#include "../common/hda_topology.h"
 #include <cassert>
 #include <cstdio>
 
@@ -66,5 +67,40 @@ int main(){
     assert(!pcm48_stereo16(1,1u<<6,1)); // missing bit depth
     assert(!pcm48_stereo16(1,pcm,2)); // no PCM
     assert(!pcm48_stereo16(1,0xffffffffu,1));
-    puts("PASS: HDA bounded commands, pin configuration and PCM capability decoding");
+    Fake connections;
+    assert(get_connections(connections,2,5,4,value)==Result::Ok);
+    assert(connections.verb==0x205f0204u);
+    using namespace hda_topology;
+    Connections links;
+    auto short_list=[](unsigned i,uint32_t& word){assert(i==0);word=0x00008603;return true;};
+    assert(decode(2,2,10,short_list,links));
+    assert(links.count==4&&links.node[0]==3&&links.node[3]==6);
+    auto long_list=[](unsigned i,uint32_t& word){assert(i==0);word=0x80060003;return true;};
+    assert(decode(0x82,2,10,long_list,links)&&links.count==4);
+    auto bad_range=[](unsigned,uint32_t& word){word=0x85;return true;};
+    assert(!decode(1,2,10,bad_range,links));
+    auto bad_nid=[](unsigned,uint32_t& word){word=0x0080;return true;};
+    assert(!decode(0x81,2,10,bad_nid,links));
+    auto descending=[](unsigned,uint32_t& word){word=0x8506;return true;};
+    assert(!decode(2,2,10,descending,links));
+    auto failed=[](unsigned,uint32_t&){return false;};
+    assert(!decode(1,2,10,failed,links));
+    Graph graph;
+    graph.kind[2]=Kind::Converter;
+    graph.kind[3]=Kind::Mixer;
+    graph.kind[4]=Kind::Selector;
+    graph.kind[5]=Kind::Pin;
+    graph.kind[6]=Kind::Pin;
+    Connections l;
+    assert(l.append(3,false,2,10));graph.connect(5,l);
+    l.count=0;assert(l.append(4,false,2,10));graph.connect(3,l);
+    l.count=0;assert(l.append(3,false,2,10));graph.connect(4,l);
+    uint8_t converter=0;unsigned hops=0;
+    assert(!graph.route(5,converter,hops)); // cycle without converter
+    assert(l.append(2,false,2,10));graph.connect(4,l);
+    assert(graph.route(5,converter,hops)&&converter==2&&hops==3);
+    l.count=0;assert(l.append(5,false,2,10));graph.connect(6,l);
+    assert(!graph.route(6,converter,hops)); // never traverse another pin
+    assert(!graph.route(128,converter,hops));
+    puts("PASS: HDA bounded commands, pin/PCM capability and analog topology decoding");
 }
