@@ -240,11 +240,15 @@ void discover_codecs(volatile uint8_t* r,unsigned mask){
             unsigned routes=0;
             if(valid_graph){
                 for(unsigned w=widgets.first;w<widgets.first+widgets.count;w++){
-                    uint8_t converter=0;unsigned hops=0;
-                    if(graph.route(w,converter,hops)){
+                    hda_topology::Route route;
+                    if(graph.plan(w,route)){
                         ++routes;
                         kprintf("  HDA route candidate %u:%u <- converter %u hops=%u\n",
-                            codec,w,unsigned(converter),hops);
+                            codec,w,unsigned(route.node[route.count-1]),route.count-1);
+                        for(unsigned hop=0;hop+1<route.count;hop++)
+                            kprintf("    HDA route step: nid=%u input=%u source=%u\n",
+                                unsigned(route.node[hop]),unsigned(route.input_index[hop]),
+                                unsigned(route.node[hop+1]));
                     }
                 }
             }
