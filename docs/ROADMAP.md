@@ -81,3 +81,7 @@ real PCs follow as listed.
 - Android SDK and emulator support for mobile development.
 - Vulkan-capable GPU drivers for game development.
 - Secure Boot with an EnoaSoft-signed bootloader.
+
+## Central platform services (planned)
+
+[EnoaOS Control Center integration contract](CONTROL_CENTER.md): separate private backend/admin repository, online accounts with offline profile access, short 4-4-4-4 redemption codes retaining signed license verification, device registration and explicit opt-in sanitized diagnostics. The existing v1 activation service and local accounts remain unchanged. Current definition-database security work is paused at the experimental staging milestone; no production enablement.
