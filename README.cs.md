@@ -2,119 +2,174 @@
 
 # EnoaOS
 
-**Vývojářský operační systém od EnoaSoft, postavený od nuly.**
-Vlastní UEFI bootloader · vlastní x86-64 kernel v C++20 · vlastní ovladače · vlastní userspace
+**Vlastní operační systém pro vývojáře. Budovaný od základů týmem EnoaSoft.**
 
-[![CI](https://github.com/Paulie057/EnoaOS/actions/workflows/ci.yml/badge.svg)](https://github.com/Paulie057/EnoaOS/actions/workflows/ci.yml)
-[![Licence](https://img.shields.io/badge/licence-source--available-orange)](LICENSE)
-![Verze](https://img.shields.io/badge/verze-0.6%20%22Genesis%22-blue)
+UEFI · x86-64 · C++20 · Aurora Desktop
 
-[English](README.md) · [Architektura](docs/ARCHITECTURE.md) · [Sestavení](docs/BUILDING.md) · [Syscally](docs/SYSCALLS.md) · [Roadmapa](docs/ROADMAP.md) · [Změny](CHANGELOG.md)
+[![CI](https://github.com/Paulie057/EnoaOS/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Paulie057/EnoaOS/actions/workflows/ci.yml)
+[![Source-available](https://img.shields.io/badge/license-source--available-orange)](LICENSE)
+[![Version](https://img.shields.io/badge/version-0.8.0%20Genesis-blue)](VERSION)
 
-<img src="docs/images/personal-edition-0.5.png" alt="EnoaOS 0.5: aktivace licence a tapeta edice Personal" width="860">
+[English](README.md) · [Architektura](docs/ARCHITECTURE.md) · [Sestavení](docs/BUILDING.md) · [Vydání](https://github.com/Paulie057/EnoaOS/releases) · [Roadmapa](docs/ROADMAP.md)
 
 </div>
 
----
-
-> [!IMPORTANT]
-> EnoaOS je **source-available, ne open source**. Kód můžeš číst, studovat a
-> sestavit pro soukromé vyzkoušení. Šíření, komerční použití a odvozená díla
-> vyžadují svolení EnoaSoft. Viz [LICENSE](LICENSE) (anglicky, závazné znění).
-
-> [!WARNING]
-> EnoaOS je pre-alpha software s plným přístupem k hardwaru a **zapisuje na
-> disk**. Používej QEMU nebo počítač bez důležitých dat.
-
 ## O projektu
 
-EnoaOS má být operační systém EnoaSoft pro vývojáře webů, her a mobilních
-aplikací: vlastní kernel, uživatelské účty zakládané při instalaci, licence
-Free / Osobní / EnoaSoft a integrace nástrojů EnoaSoft jako je
-**Enoa Engine**.
+EnoaOS je nezávislý operační systém pro programování, vývoj her a každodenní práci. Má vlastní UEFI bootloader, kernel v C++20, ovladače, systémová volání a userspace; není postavený na kernelu Linuxu ani Windows. Knihovny třetích stran mají vlastní licence.
 
-Dnes je to raná, ale skutečná verze: bootuje na UEFI počítačích, spravuje
-paměť a procesy, čte i zapisuje FAT32 disk, spouští izolované uživatelské
-programy a má lokální uživatelské účty.
+Cílem je vývojářská pracovní stanice s nativními nástroji, spolehlivým hardwarem a integrovaným vývojem. **0.8.0 Genesis** je aktuální vývojová verze s prostředím Aurora. Jde o pre-alpha, nikoli systém pro produkční provoz.
 
-## Co umí
+> [!WARNING]
+> Instalátor smaže vybraný cílový disk. Začni ve virtuálním stroji. Fyzické testy prováděj pouze na postradatelném disku s odpojenými důležitými disky. Ani live režim nezaručuje, že jsou všechna úložiště jen pro čtení.
 
-| Oblast | Stav |
+> [!IMPORTANT]
+> EnoaOS je source-available, nikoliv open source. Soukromé nekomerční vyzkoušení a příspěvky umožňuje [LICENSE](LICENSE). Komerční užití, šíření a odvozená díla podléhají podmínkám této licence; závazné je anglické znění.
+
+## Co systém umí
+
+Přehled popisuje implementovaný základ main, nikoli všechny rozpracované větve.
+
+| Oblast | Implementace |
 |---|---|
-| **Boot** | EnoaBoot (UEFI bez gnu-efi): grafický režim, načtení ELF kernelu, stránkování, předání mapy paměti |
-| **Paměť** | alokátor fyzických stránek, vlastní tabulky stránek, W^X + NX, kernel heap, oddělené adresní prostory procesů |
-| **CPU a přerušení** | GDT/TSS, IDT, ACPI (MADT, FADT, vypnutí), LAPIC timer, IOAPIC, ukládání FPU/SSE |
-| **Plánovač** | preemptivní round-robin, kernel thready, sleep, wait queues, mutexy |
-| **Userspace** | procesy v ring 3, `syscall`/`sysret`, ELF loader, argumenty, pracovní adresář, soubory; pád programu nezabije kernel |
-| **Úložiště** | PCI, AHCI SATA, GPT/MBR, FAT32 **čtení i zápis** s dlouhými názvy, VFS |
-| **Systém** | hodiny reálného času, SHA-256/512, účty v `/etc/passwd` (solené hashe), průvodce prvním spuštěním, přihlášení |
-| **Instalace a aktualizace** | instalační/live ISO, systém z RAM disku, GPT + FAT32, čistá instalace nebo upgrade se zachováním dat, podepsané balíky `.enu` se zálohou a návratem |
-| **Pro vývojáře** | terminál s ANSI/VT100 (256 barev i true color, pohyb kurzoru, klávesy VT), editor `edit` se zvýrazněním syntaxe (C/C++, JS/TS, Python, Lua, Rust, Go, shell, JSON, Makefile, Markdown), **Lua 5.4** s interaktivním REPL, knihovna jazyka C pro portování programů, `malloc`/`new` v programech |
-| **Licence** | klíče podepsané Ed25519 ověřované offline, edice Free / Osobni / EnoaSoft, vodoznak, tapety a balíky podle edice, nástroj na vydávání klíčů |
+| EnoaBoot | Vlastní UEFI loader, validace ELF64, GOP, ověřované načítání kernelu/RAM disku a Secure Boot s klíči EnoaSoft. |
+| Kernel | x86-64, virtuální paměť, W^X/NX, oddělené adresní prostory ring-3, SMP, preemptivní plánovač a syscally. |
+| Úložiště | AHCI, NVMe, GPT/MBR, VFS, FAT32 a exFAT pro čtení i zápis, identifikace bootovacího GPT oddílu. Nativní 4Kn GPT zatím chybí. |
+| Síť | Vybrané ethernetové adaptéry, lwIP IPv4, DHCP/DNS, TCP, TLS 1.2 přes BearSSL a HTTP/HTTPS nástroje. |
+| Aurora | Nativní okna, myš a klávesnice, Start, hlavní panel, Soubory, přihlášení, personalizace a vlastní ikony. |
+| Vývoj | ANSI terminál, editor se zvýrazněním syntaxe, TinyCC, Lua 5.4, C/C++ runtime a Enoa Studio. |
+| Kompatibilita | Experimentální i386 a EWCL PE32 pro omezené konzolové testy; nikoliv obecná kompatibilita Windows nebo Linuxu. |
+| Aktualizace | Podepsané balíky .enu, HTTPS kanál, A/B sloty, návrat k předchozí verzi a oddělené podpisové klíče. |
+| Bezpečnost | Ochrana systémových souborů, nedestruktivní SHA-512 scanner neškodné testovací signatury a centrum ochrany. Produkční antivir, rezidentní ochrana a karanténa zatím nejsou hotové. |
+| Účty | První spuštění, lokální účty, CZ/US klávesnice a licencování podle edic. |
 
-## VirtualBox
+## Nativní aplikace
 
-1. Stáhni `enoaos-X.Y.Z.iso` (Releases / CI) nebo ho sestav: `make iso`.
-2. Nový virtuál: typ *Other (64-bit)*, **zapnout EFI**, 1 GB RAM, disk 8 GB na řadiči **SATA**, ISO v mechanice.
-3. Spusť, napiš `install`, vyber disk 1, potvrď `ANO`, vyjmi ISO a dej `reboot`.
+| Aplikace | Funkce |
+|---|---|
+| Enoa Files | Domovská stránka, složky profilu, skutečná kapacita disku, navigace a práce se soubory. |
+| Enoa Studio | Projekty, editor, lokální náhled, C/Lua workflow a kontext projektu. |
+| EnoaK | Offline asistent pro podporované systémové a vývojářské akce; nikoliv univerzální cloudový model. |
+| Enoa Web | Experimentální textová čtečka HTTP/HTTPS, nikoliv plnohodnotný moderní prohlížeč. |
+| Enoa Security | Ruční nedestruktivní testovací kontrola souborů a stav ochrany. |
+| Správce úloh | Živé statistiky CPU, RAM a vláken. Ukončování libovolných procesů z GUI zatím chybí. |
+| Nastavení | Klávesnice, samostatné přednastavené tapety plochy/přihlášení a import omezeného 24bit BMP podle edice a oprávnění. |
 
-Podrobný návod a skript, který virtuál vytvoří: [docs/VIRTUALBOX.md](docs/VIRTUALBOX.md).
+**Aurora:** [designová specifikace](docs/DESKTOP_DIRECTION.md) obsahuje odkazy na schválené předlohy. Koncept není screenshot hotového systému. Skutečné QEMU screenshoty najdeš v [CI](https://github.com/Paulie057/EnoaOS/actions/workflows/ci.yml) jako artefakt `enoaos-desktop-current`. Gemini poskytuje doporučení k syntetickým snímkům, nikoli automatické změny kódu.
 
-**Aktualizace:** `update online` stáhne a ověří novou verzi přes HTTPS a nainstaluje ji při dalším startu
-(`update policy auto` to dělá samo). Ručně: `update apply /cesta/enoaos-X.Y.Z.enu` (podepsaný balík, automatická záloha),
-`update rollback` vrátí předchozí verzi. Nebo spusť novější ISO a v `install` zvol **[a] aktualizovat** –
-účty, licence a data zůstanou. Viz [docs/UPDATES.md](docs/UPDATES.md).
+## Sestavení a spuštění
 
-**Skutečné PC a notebooky:** ISO zapiš na flashku (Rufus v režimu DD), vypni Secure Boot a nabootuj
-z položky UEFI. Funguje víc jader procesoru, USB klávesnice, myš, huby i flashky (FAT32 i exFAT v `/media`), NVMe i SATA
-disky a síť Intel I219 / Realtek RTL8111; Wi-Fi a touchpady zatím ne. Viz [docs/HARDWARE.md](docs/HARDWARE.md).
-
-**Enoa Studio:** `code /home/paulie/web` otevře vývojové prostředí: vlevo soubory, uprostřed editor,
-vpravo živý náhled stránky, který se obnoví po každém uložení (^S). Složka dostane `studio.conf`
-s vlastní doménou (např. `web.local`), která funguje jen v tomto počítači, a spustí se lokální server.
-^R spustí aktuální soubor (Lua) nebo příkaz `run=` z konfigurace.
-
-**Programování přímo v systému:** `edit main.c` otevře celoobrazovkový editor (^S uložit, ^Q konec,
-^F hledat, ^G na řádek, ^Z zpět), `lua` spustí interaktivní Lua (Ctrl+D konec), `lua skript.lua` spustí skript.
-C programy se sestavují proti `user/libc`, viz [docs/SYSCALLS.md](docs/SYSCALLS.md#c-programs).
-
-**Síť pro programy:** `ping enoasoft.cz`, `fetch https://enoasoft.cz/ index.html`. Programy z `/bin`
-se spouští i bez `run`. Vlastní programy mají TCP i HTTPS spojení přes systémová volání,
-viz [docs/SYSCALLS.md](docs/SYSCALLS.md#network).
-
-## Rychlý start (sestavení ze zdrojáků)
+Ubuntu 24.04 nebo obdobný Linux. Build stahuje připnuté zdroje knihoven třetích stran.
 
 ```sh
-sudo apt install clang lld nasm python3-pil fonts-dejavu-core \
-                 mtools dosfstools gdisk qemu-system-x86 qemu-utils ovmf \
-                 xorriso python3-cryptography
-git clone https://github.com/Paulie057/EnoaOS.git && cd EnoaOS
+sudo apt install git make clang lld nasm python3-pil fonts-dejavu-core \
+  espeak-ng mtools dosfstools gdisk qemu-system-x86 qemu-utils ovmf \
+  xorriso python3-cryptography exfatprogs sbsigntool
+git clone https://github.com/Paulie057/EnoaOS.git
+cd EnoaOS
+make
 make run
 ```
 
-Při prvním spuštění zadáš jméno, heslo, název počítače a případně licenční klíč (Enter = Free). Vše se ukládá na
-disk image, takže to přežije restart. `make clean` vytvoří čistý image.
+| Příkaz | Výsledek |
+|---|---|
+| `make` | Diskový obraz `build/enoaos.img`. |
+| `make run` | Spuštění v QEMU s OVMF. |
+| `make iso` | Instalační/live ISO v `build/`. |
+| `make run-iso` | ISO a postradatelný virtuální instalační disk. |
+| `make update` | Vývojový podepsaný aktualizační balík. |
+| `make test` | Základní boot test. |
 
-Na skutečném PC: zapiš `build/enoaos.img` na USB (`dd`, flashka se smaže),
-vypni Secure Boot a bootuj v UEFI režimu.
+První spuštění založí účet, heslo a název počítače s volitelnou aktivací licence. Ponech diskový obraz, aby zůstala data; `make clean` maže build výstupy. Podrobnosti: [BUILDING.md](docs/BUILDING.md), oficiální podepisování [RELEASE.md](docs/RELEASE.md). Veřejné vývojové klíče nejsou vhodné pro produkční důvěru.
 
-## Edice
+Ve VirtualBoxu vytvoř 64bitový virtuální stroj s EFI, 1 GiB RAM a prázdným SATA diskem. Připoj ISO a postupuj podle [návodu](docs/VIRTUALBOX.md).
 
-| | Free | Osobní | EnoaSoft |
-|---|:---:|:---:|:---:|
-| Celý systém | ✓ | ✓ | ✓ |
-| Watermark „Aktivujte EnoaOS“ a výzvy k upgradu | ✓ | – | – |
-| Vlastní tapeta | – | ✓ | ✓ |
-| Počet míst | 1 | 1 | např. 10 |
-| Enoa Engine a předinstalované aplikace v instalátoru | – | – | ✓ |
+### Fyzický hardware
 
-Klíč se aktivuje v průvodci nebo příkazem `license activate KLÍČ` (případně cestou k souboru `.lic`).
-Vydávání klíčů: `tools/enoa-license.py` (viz anglické README a [docs/LICENSING.md](docs/LICENSING.md)).
-Oficiální sestavení musí používat produkční veřejný klíč EnoaSoft (`make LICENSE_PUBKEY=…`);
-bez něj se použije veřejný vývojový klíč z `keys/dev` a systém hlásí `DEV KEY`.
+Cílem jsou skutečné Intel/AMD počítače s UEFI, včetně notebooků. QEMU ani VirtualBox nejsou součástí runtime systému. [Hardwarový návod](docs/HARDWARE.md) popisuje bezpečný live boot a diagnostiku. Pro Secure Boot je nutná konfigurace důvěry ([návod](docs/SECURE_BOOT.md)). Široká fyzická kompatibilita není ověřená. HDA detekce/reset jsou experimentální; moderní HDA přehrávání, GPU akcelerace, Wi-Fi, Bluetooth, I²C touchpady a napájení notebooků čekají na další vývoj.
 
-## Přispívání, bezpečnost, licence
+### Vyzkoušej příkazy
 
-- Chyby a nápady: [issues](https://github.com/Paulie057/EnoaOS/issues), pravidla v [CONTRIBUTING.md](CONTRIBUTING.md)
-- Bezpečnostní chyby hlas soukromě podle [SECURITY.md](SECURITY.md)
-- Copyright © 2026 EnoaSoft. Všechna práva vyhrazena. [EnoaSoft Source-Available License](LICENSE)
+```text
+help
+files
+settings
+taskmgr
+enoak pomoc
+code /home/paulie/Projects/web
+edit main.c
+tcc -o hello hello.c
+lua
+security status
+secscan /cesta/k/souboru
+hwreport
+update
+```
+
+Ukázkové cesty nahraď vlastními existujícími složkami. Win/F1 otevře Start, F2 Nastavení, F3 Soubory a Ctrl+T terminál. Pravé kliknutí na Start nebo hlavní panel nabídne Správce úloh a Nastavení.
+
+## Architektura
+
+```text
+UEFI firmware
+  └─ EnoaBoot
+      └─ EnoaOS kernel (C++20)
+          ├─ Paměť, CPU, plánovač, procesy a syscally
+          ├─ Ovladače, VFS, síť a kryptografie
+          ├─ Aurora, účty, instalátor a aktualizace
+          └─ Nativní aplikace / experimentální EWCL
+```
+
+| Složka | Účel |
+|---|---|
+| boot/ | UEFI loader a ověřování startu |
+| common/ | Sdílené ABI a validace formátů |
+| kernel/ | Kernel, ovladače a systémové služby |
+| user/ | Nativní programy, libenoa a knihovna C |
+| rootfs/ | Soubory přidávané do obrazu systému |
+| tools/ | Sestavení, podepisování a vývojové nástroje |
+| tests/, scripts/ | Hostové a integrační testy |
+| docs/ | Technická dokumentace a designové předlohy |
+
+[Architektura](docs/ARCHITECTURE.md) · [Syscally](docs/SYSCALLS.md)
+
+## Priority vývoje
+
+- Integrita disků, stabilní bootování a diagnostika fyzického hardwaru.
+- Ověřené definice Enoa Security, kontrola spouštění a obnovitelná karanténa bez automatického mazání.
+- Rozšiřování nativního runtime a EWCL podle ověřené kompatibility API.
+- HD Audio, síťové ovladače, touchpady a napájení notebooků.
+- Vývojářské nástroje a budoucí nativní podpora Enoa Engine.
+- Další použitelnost a vzhled Aurora po dokončení aktuálního funkčního vývoje.
+
+Podpora Steam, Blenderu, VS Code ani Enoa Engine není deklarována jako hotová. [Kompatibilita](docs/COMPATIBILITY_ROADMAP.md) · [Vývojářská platforma](docs/DEVELOPER_PLATFORM.md) · [Bezpečnost](docs/SECURITY_QUARANTINE.md)
+
+## Testování
+
+```sh
+make test-desktop test-crypto test-license
+make test-boot-volume test-security-scan
+make test-install test-ab-update
+make test-update-online
+make test-usb test-pc test-smp test-exfat
+```
+
+CI ověřuje hostové testy, start, instalaci, aktualizace, skutečné screenshoty a moderní emulované hardwarové profily. Úspěch v emulátoru není certifikace fyzického zařízení. Experimentální změny zůstávají mimo main do dokončení příslušného CI.
+
+## Edice a příspěvky
+
+Edice Free, Osobní a EnoaSoft používají podepsané licence. Podmínky edic a aktivaci popisuje [LICENSING.md](docs/LICENSING.md). Licence ke zdrojovému kódu a produktové edice nejsou totéž; rozhodující je [LICENSE](LICENSE).
+
+Chyby hlas v [Issues](https://github.com/Paulie057/EnoaOS/issues) s verzí sestavení, konfigurací a relevantním logem. Před příspěvkem si přečti [CONTRIBUTING.md](CONTRIBUTING.md). Zranitelnosti oznamuj neveřejně podle [SECURITY.md](SECURITY.md).
+
+---
+
+<div align="center">
+
+**EnoaOS · Vyvíjí EnoaSoft**
+
+Copyright © 2026 EnoaSoft. Všechna práva vyhrazena.
+
+[Licence](LICENSE) · [Licence třetích stran](THIRD_PARTY_NOTICES.md) · [Changelog](CHANGELOG.md)
+
+</div>

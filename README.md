@@ -2,279 +2,174 @@
 
 # EnoaOS
 
-**A developer operating system built from scratch by EnoaSoft.**
-Own UEFI bootloader · own x86-64 kernel in C++20 · own drivers · own userspace
+**An independent operating system for developers. Built from the ground up by EnoaSoft.**
 
-[![CI](https://github.com/Paulie057/EnoaOS/actions/workflows/ci.yml/badge.svg)](https://github.com/Paulie057/EnoaOS/actions/workflows/ci.yml)
-[![License: Source-Available](https://img.shields.io/badge/license-source--available-orange)](LICENSE)
-![Version](https://img.shields.io/badge/version-0.6%20%22Genesis%22-blue)
-![Arch](https://img.shields.io/badge/arch-x86__64-lightgrey)
-![Firmware](https://img.shields.io/badge/boot-UEFI-lightgrey)
-![Language](https://img.shields.io/badge/C%2B%2B-20-informational)
+UEFI · x86-64 · C++20 · Aurora Desktop
 
-[Česky](README.cs.md) · [VirtualBox](docs/VIRTUALBOX.md) · [Real PCs](docs/HARDWARE.md) · [Updates](docs/UPDATES.md) · [Architecture](docs/ARCHITECTURE.md) · [Building](docs/BUILDING.md) · [Syscalls](docs/SYSCALLS.md) · [Roadmap](docs/ROADMAP.md) · [Changelog](CHANGELOG.md)
+[![CI](https://github.com/Paulie057/EnoaOS/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Paulie057/EnoaOS/actions/workflows/ci.yml)
+[![Source-available](https://img.shields.io/badge/license-source--available-orange)](LICENSE)
+[![Version](https://img.shields.io/badge/version-0.8.0%20Genesis-blue)](VERSION)
 
-<img src="docs/images/personal-edition-0.5.png" alt="EnoaOS 0.5: first-boot setup, license activation and the aurora wallpaper of the Personal edition" width="860">
+[Česky](README.cs.md) · [Architecture](docs/ARCHITECTURE.md) · [Build guide](docs/BUILDING.md) · [Releases](https://github.com/Paulie057/EnoaOS/releases) · [Roadmap](docs/ROADMAP.md)
 
 </div>
 
----
+## About
 
-> [!IMPORTANT]
-> EnoaOS is **source-available, not open source**. You may read and study the
-> code and build it for private evaluation. Redistribution, commercial use and
-> derivative works require permission from EnoaSoft. See [LICENSE](LICENSE).
+EnoaOS is a native operating system for software development, games and everyday desktop productivity. It uses its own UEFI loader, C++ kernel, device drivers, system-call ABI and userspace rather than the Linux or Windows kernel. Third-party libraries retain their own licenses.
+
+The goal is a complete developer workstation with native tooling, reliable hardware support and integrated development workflows. **0.8.0 Genesis** is the current development version, with Aurora as its evolving desktop environment. This is pre-alpha software, not a production-ready release.
 
 > [!WARNING]
-> EnoaOS is pre-alpha software that runs with full hardware privileges and
-> **writes to disks**. Use QEMU, or a spare machine with no data you care about.
+> The installer erases the selected target disk. Start with a VM. Physical tests should use a dedicated spare computer and expendable storage, with important drives disconnected. Live mode does not guarantee all attached disks are read-only.
 
-## Table of contents
+> [!IMPORTANT]
+> EnoaOS is source-available, not open source. Private non-commercial evaluation and contributions are permitted under [LICENSE](LICENSE). Commercial use, redistribution and derivative works require authorization as specified there.
 
-- [Vision](#vision)
-- [Features](#features)
-- [Quick start](#quick-start)
-- [Using the system](#using-the-system)
-- [Project layout](#project-layout)
-- [Editions and licensing](#editions-and-licensing)
-- [Roadmap](#roadmap)
-- [Contributing](#contributing)
-- [Security](#security)
-- [License](#license)
+## Current capabilities
 
-## Vision
+This overview describes the implemented main baseline, not every experimental pull request.
 
-EnoaOS is meant to become EnoaSoft's operating system for developers of web
-applications, games and mobile apps: a fast, focused system with its own
-kernel, user accounts set up during installation, a licensing model with
-Free, Personal (Osobni) and EnoaSoft editions, and first-class integration
-of EnoaSoft tools such as **Enoa Engine**.
-
-Today it is an early but real operating system: it boots on UEFI machines,
-manages memory and processes, reads and writes a FAT32 disk, runs isolated
-user programs and has local user accounts.
-
-## Features
-
-| Area | What works today |
+| Area | Implementation |
 |---|---|
-| **Boot** | `EnoaBoot`, a UEFI application written without gnu-efi: GOP video mode, ELF64 kernel loader, 4-level page tables (HHDM + higher-half kernel), memory map hand-off · **verified boot** (Secure Boot with EnoaSoft's own keys, signed kernel and RAM disk) · validated kernel ELF · numbered start-up phases |
-| **Memory** | Bitmap physical allocator · own page tables with no identity map · W^X kernel sections + NX · kernel heap (`kmalloc`, `new`/`delete`) · per-process address spaces |
-| **CPU & interrupts** | **All CPU cores** (INIT-SIPI start-up, per-CPU GDT/TSS/timer via GS; programs, scheduler, memory allocators and file I/O run in parallel; wake-up IPIs) · GDT/TSS with IST stack for double faults · 256-vector IDT · ACPI (MADT, FADT, S5 power-off) · Local APIC timer · IOAPIC · legacy PIC disabled · FPU/SSE state saved on every switch |
-| **Scheduling** | Preemptive round-robin (50 ms slices) · kernel threads · sleep · wait queues · mutexes · dead-thread reaper |
-| **Userspace** | Ring 3 processes · `syscall`/`sysret` · ELF loader · arguments + working directory · file descriptors · a crashing process never takes the kernel down · Ctrl+C / `kill` |
-| **Real PCs** | USB 3 (xHCI) with hubs, keyboards, mice and flash drives (mounted under `/media`), hot-plug, NVMe SSDs, AHCI port spin-up, Intel I21x / Realtek RTL8111 Ethernet, native resolution, firmware boot entry, reset without PS/2 · [hardware guide](docs/HARDWARE.md) |
-| **Storage** | PCI enumeration · AHCI SATA and NVMe drivers · GPT and MBR partitions · FAT32 and **exFAT** read and write with long Unicode names and timestamps · VFS |
-| **System** | CMOS real-time clock · SHA-256/SHA-512 · RDRAND entropy · local user accounts (`/etc/passwd`, salted and stretched hashes) · first-boot setup · login |
-| **Install & update** | Installer/live ISO for VirtualBox and USB · live system from a RAM disk · GPT + FAT32 formatting · clean install or in-place upgrade keeping user data · signed `.enu` update packages (own update key) installed into **A/B slots** that survive power loss, with automatic fallback and rollback · online update channel over HTTPS |
-| **Licensing** | Ed25519-signed license keys verified offline · Free / Osobni / EnoaSoft editions · "Activate EnoaOS" watermark · edition-gated wallpapers and app bundles · key issuing tool |
-| **Developer tools** | ANSI/VT100 terminal (256 and true colours, cursor control, VT keys) · `edit`, a full-screen editor with syntax highlighting for C/C++, JS/TS, Python, Lua, Rust, Go, shell, JSON, Makefile and Markdown · **TinyCC**: a C compiler on the system (`tcc`, Ctrl+R in Enoa Studio) · **Lua 5.4** with an interactive REPL · a C library (`stdio`, `stdlib`, `string`, `math`, `setjmp`, `time`) for porting C code · `malloc`/`new` for programs · 1 MiB stacks |
-| **Shell** | `ls cd pwd cat mkdir rm touch cp echo >` · `run bg ps kill` · `disks lspci acpi cpu mem` · `whoami users useradd passwd logout` · `license wallpaper bundles` · `date uptime reboot shutdown` |
-| **Programs** | `edit`, `tcc`, `lua`, `hello`, `note`, `cat`, `ls`, `mandel`, `bounce`, `primes`, `fputest`, `spawner`, `crash`, plus `enoa` (EnoaSoft bundle), built against `libenoa` |
+| EnoaBoot | Native UEFI loader, validated ELF64 kernel, GOP, verified kernel/RAM disk loading and Secure Boot with EnoaSoft keys. |
+| Kernel | x86-64, virtual memory, W^X/NX, ring-3 address spaces, SMP, preemptive scheduling and system calls. |
+| Storage | AHCI, NVMe, GPT/MBR, VFS, FAT32 and exFAT read/write; firmware GPT identity for root selection. Native 4Kn GPT remains outstanding. |
+| Networking | Selected wired Ethernet adapters, lwIP IPv4, DHCP/DNS, TCP, TLS 1.2 via BearSSL and HTTP/HTTPS tools. |
+| Aurora | Retained windows, mouse/keyboard input, Start, taskbar, file manager, login, personalization and original artwork. |
+| Development | ANSI terminal, syntax-aware editor, TinyCC, Lua 5.4, native C/C++ runtime and Enoa Studio. |
+| Compatibility | Experimental native i386 and EWCL PE32 paths for limited Windows console fixtures; not general Windows or Linux compatibility. |
+| Updates | Signed .enu packages, HTTPS channel, A/B system slots, fallback/rollback and separate signing keys. |
+| Security | Protected system-file zones, read-only SHA-512 fixture scanner and a native Security center. No production antivirus, real-time protection or quarantine yet. |
+| Accounts | First-boot setup, local accounts, Czech/US layouts and edition-aware licensing. |
 
-## Quick start
+## Native applications
 
-### VirtualBox (no build tools needed)
+| Application | What it does |
+|---|---|
+| Enoa Files | Home dashboard, profile folders, actual storage capacity, navigation and file operations. |
+| Enoa Studio | Project files, editing, local preview, C/Lua workflows and project context. |
+| EnoaK | Offline assistant for supported system and Studio actions; not a general cloud LLM. |
+| Enoa Web | Experimental HTTP/HTTPS text reader, not a complete modern browser. |
+| Enoa Security | Manual read-only fixture scanning and explicit result/status display. |
+| Task Manager | Live CPU, RAM and thread statistics; no arbitrary process termination from the GUI yet. |
+| Settings | Keyboard layout, independent desktop/login wallpaper presets and bounded 24-bit BMP import, subject to edition and administrator rules. |
 
-1. Download `enoaos-X.Y.Z.iso` from the [releases](https://github.com/Paulie057/EnoaOS/releases)
-   or the latest CI run, or build it with `make iso`.
-2. New VM: type *Other (64-bit)*, **Enable EFI**, 1 GB RAM, 8 GB disk on the **SATA** controller, ISO in the optical drive.
-3. Boot, type `install`, pick disk 1, confirm with `ANO`, remove the ISO, `reboot`.
+**Aurora:** the [design specification](docs/DESKTOP_DIRECTION.md) links the approved visual references. Concepts are not screenshots of running software. Actual QEMU screenshots are published by [CI](https://github.com/Paulie057/EnoaOS/actions/workflows/ci.yml) in the `enoaos-desktop-current` artifact. Gemini reviews the synthetic gallery; its recommendations are advisory, not automatically applied.
 
-Step-by-step guide and a VM creation script: [docs/VIRTUALBOX.md](docs/VIRTUALBOX.md).
+## Build and run
 
-### Requirements
-
-Ubuntu 24.04 / Debian 12 (other Linux distributions work with equivalent packages):
-
-```sh
-sudo apt install clang lld nasm python3-pil fonts-dejavu-core \
-                 mtools dosfstools gdisk qemu-system-x86 qemu-utils ovmf \
-                 xorriso python3-cryptography exfatprogs sbsigntool
-pip install --break-system-packages virt-firmware   # only for make test-secure-boot
-```
-
-### Build and run
+Ubuntu 24.04 or equivalent Linux packages. The build downloads pinned third-party sources.
 
 ```sh
+sudo apt install git make clang lld nasm python3-pil fonts-dejavu-core \
+  espeak-ng mtools dosfstools gdisk qemu-system-x86 qemu-utils ovmf \
+  xorriso python3-cryptography exfatprogs sbsigntool
 git clone https://github.com/Paulie057/EnoaOS.git
 cd EnoaOS
-make            # builds build/enoaos.img (64 MiB GPT disk image)
-make run        # boots it in QEMU with OVMF; the serial log goes to your terminal
-make iso        # installer/live ISO: build/enoaos-X.Y.Z.iso
-make run-iso    # boot the ISO in QEMU with an empty disk, like VirtualBox
-make update     # signed update package: build/enoaos-X.Y.Z.enu
-make test       # headless boot smoke test (the same one CI runs)
-make test-install               # ISO -> install -> first boot -> update -> rollback
-make test-update-online         # channel.json over HTTPS -> download -> verify -> install
-make test-sockets               # ping + fetch over HTTP/HTTPS from user programs
-make test-usb test-pc           # USB keyboard/mouse without PS/2; USB-stick install onto NVMe
-make test-exfat test-smp        # exFAT stick checked by fsck.exfat; four CPU cores
-make test-crypto test-license   # crypto vectors and license tool (needs: pip install cryptography)
+make
+make run
 ```
 
-On first boot EnoaOS asks for a user name, password, computer name and an
-optional license key (press Enter for the Free edition), then shows the login prompt. Everything is stored on the disk image, so it
-persists across reboots (`make clean` gives you a fresh image).
+| Command | Purpose |
+|---|---|
+| `make` | `build/enoaos.img` |
+| `make run` | Boot the image in QEMU/OVMF. |
+| `make iso` | Installer/live ISO in `build/`. |
+| `make run-iso` | Boot ISO with a disposable virtual target disk. |
+| `make update` | Development signed update package. |
+| `make test` | Headless boot smoke test. |
 
-### Real hardware
+First boot creates a local account, password and computer name with optional license activation. Keep your disk image to preserve data; `make clean` removes build outputs. See [BUILDING.md](docs/BUILDING.md) and [RELEASE.md](docs/RELEASE.md). Public development signing keys must not be used for production trust.
 
-Write the ISO to a USB flash drive (Rufus in DD mode, or `dd`), either turn
-Secure Boot off or enroll EnoaSoft's db certificate
-([docs/SECURE_BOOT.md](docs/SECURE_BOOT.md)), and pick the drive's UEFI entry in the boot menu. EnoaOS starts as a
-live system and `install` puts it on an NVMe or SATA disk.
+For VirtualBox, use a 64-bit guest, EFI enabled, 1 GiB RAM and an empty SATA disk. Follow [VIRTUALBOX.md](docs/VIRTUALBOX.md).
 
-All CPU cores, USB keyboards, mice, hubs and flash drives (FAT32 and exFAT),
-NVMe and SATA disks and Intel (I217/I218/I219, 82574L) and Realtek
-(RTL8111/8168) Ethernet are supported; Wi-Fi and touchpads are not yet. Details, tips and how to report
-a machine: [docs/HARDWARE.md](docs/HARDWARE.md).
+### Physical computers
 
-More options (debugging with GDB, custom OVMF paths, toolchain notes) are in
-[docs/BUILDING.md](docs/BUILDING.md).
+Intel/AMD UEFI desktops and laptops are the intended target. QEMU and VirtualBox are development tools, not runtime dependencies. The [hardware guide](docs/HARDWARE.md) covers safe live boot and diagnostics; Secure Boot requires the proper trust configuration ([guide](docs/SECURE_BOOT.md)). Broad physical compatibility remains unverified. HDA discovery/reset is experimental; modern HDA playback, GPU acceleration, Wi-Fi, Bluetooth, I²C touchpads and laptop power management are unfinished.
 
-## Using the system
-
-The initial desktop includes a keyboard-operated **Enoa Terminal** window.
-Win/F1 opens Start; F2 opens system settings for keyboard layout and wallpaper.
-Use Enter / Ctrl+T to open it and Ctrl+D / Esc at the shell prompt to hide it.
-`desktop`, `terminal` and `console` switch views. See [desktop controls and limits](docs/DESKTOP.md).
-The [developer platform plan](docs/DEVELOPER_PLATFORM.md) tracks the work required
-for native Enoa Engine, development tools and eventually VS Code / Code - OSS.
+### Explore the system
 
 ```text
-paulie@devbox /Users/paulie > help                     # all commands
-paulie@devbox /Users/paulie > code /Users/paulie/Projects/web     # Enoa Studio: files, editor, live preview, own domain
-paulie@devbox /Users/paulie > edit main.c               # full-screen editor: ^S save, ^Q quit, ^F find
-paulie@devbox /Users/paulie > tcc -o hello hello.c     # compile C on EnoaOS, then ./hello
-paulie@devbox /Users/paulie > lua                      # Lua 5.4 REPL (Ctrl+D quits); lua script.lua runs a file
-paulie@devbox /Users/paulie > ls /bin                  # installed programs
-paulie@devbox /Users/paulie > run hello                # a ring-3 program that reads the keyboard
-paulie@devbox /Users/paulie > bg bounce                # graphics animation in the background
-paulie@devbox /Users/paulie > run note todo.txt        # append lines to a file
-paulie@devbox /Users/paulie > echo text > file.txt     # write files from the shell
-paulie@devbox /Users/paulie > run fputest              # three processes doing SSE math at once
-paulie@devbox /Users/paulie > ps                       # threads and processes
-paulie@devbox /Users/paulie > disks                    # disks, partitions, file system
-paulie@devbox /Users/paulie > ping enoasoft.cz            # programs from /bin also run without `run`
-paulie@devbox /Users/paulie > fetch https://enoasoft.cz/ index.html
-paulie@devbox /Users/paulie > update online            # download, verify, install at next start
-paulie@devbox /Users/paulie > update                   # version, update apply FILE.enu, update rollback
+help
+files
+settings
+taskmgr
+enoak pomoc
+code /home/paulie/Projects/web
+edit main.c
+tcc -o hello hello.c
+lua
+security status
+secscan /path/to/file
+hwreport
+update
 ```
 
-Writing your own program takes one C++ file in `user/` and one line in the
-`Makefile`; see [docs/SYSCALLS.md](docs/SYSCALLS.md#writing-a-program). C code
-builds against `user/libc` ([C programs](docs/SYSCALLS.md#c-programs)); on the
-system itself `tcc` compiles C and Lua scripts run directly.
+Replace example paths with your own existing directories. Win/F1 opens Start, F2 Settings, F3 Files and Ctrl+T Terminal. Right-click Start or the taskbar for Task Manager and Settings.
 
-## Project layout
+## Architecture
 
 ```text
-boot/                EnoaBoot - UEFI bootloader (efi.h, main.cpp)
-common/              ABI shared by bootloader, kernel and userspace
-  bootinfo.h           boot protocol
-  syscalls.h           system call numbers and structures
-kernel/
-  arch/x86_64/         entry, GDT, IDT/ISRs, ACPI, APIC, PIT/PIC, FPU
-  mm/                  physical memory, virtual memory, heap
-  sched/               scheduler, context switch, timer
-  proc/                processes, ELF loader, system calls
-  drivers/             console, serial, keyboard, PCI, AHCI, block devices, RTC
-  fs/                  VFS, FAT32
-  sys/                 user accounts, licensing, wallpapers and bundles
-  lib/                 printf, strings, crypto, locks
-  shell.cpp            built-in shell
-user/                libenoa runtime (malloc, printf) + programs installed to /bin
-  libc/                C library for ported C programs (Lua is built with it)
-rootfs/              files copied into the root of the disk image (incl. /system/bundles)
-keys/dev/            public DEVELOPMENT license signing key pair (tests only)
-tests/               host-side unit tests, Lua test scripts
-tools/               font generator, license key tool, update package tool
-scripts/             smoke/install/license tests, QEMU scenario runner, VirtualBox VM script
-docs/                architecture, build guide, syscall reference, roadmap
+UEFI firmware
+  └─ EnoaBoot
+      └─ EnoaOS kernel (C++20)
+          ├─ Memory, CPU, scheduler, processes and syscalls
+          ├─ Drivers, VFS, networking and crypto
+          ├─ Aurora shell, accounts, installer and updates
+          └─ Native applications / experimental EWCL
 ```
 
-## Editions and licensing
+| Directory | Purpose |
+|---|---|
+| boot/ | UEFI loader and boot verification |
+| common/ | Shared ABI and format validation |
+| kernel/ | Kernel subsystems, drivers and services |
+| user/ | Native programs, libenoa and C library |
+| rootfs/ | Files staged into the system image |
+| tools/ | Build, signing and development tools |
+| tests/, scripts/ | Host and guest integration tests |
+| docs/ | Technical documentation and design references |
 
-| | Free | Osobni | EnoaSoft |
-|---|:---:|:---:|:---:|
-| Full operating system | ✓ | ✓ | ✓ |
-| "Activate EnoaOS" watermark and upgrade reminder | ✓ | – | – |
-| Wallpapers (`wallpaper`) | default only | ✓ | ✓ |
-| Commercial use | – | – | ✓ |
-| Seats | 1 | 1 | per license (e.g. 10) |
-| EnoaSoft bundle offered by the installer (`bundles`) | – | – | ✓ |
+[Architecture](docs/ARCHITECTURE.md) · [Syscalls](docs/SYSCALLS.md)
 
-<p align="center">
-<img src="docs/images/free-edition-0.5.png" alt="Free edition with the Activate EnoaOS watermark" width="420">
-<img src="docs/images/enoasoft-edition-0.5.png" alt="EnoaSoft edition installing the EnoaSoft bundle" width="420">
-</p>
+## Engineering priorities
 
-A license key is a 120-byte document (edition, licensee, seats, expiry, ID)
-signed with **Ed25519** and written as Base32 (`ENOA-XXXXXX-…`). The kernel
-verifies it **offline** against a public key compiled into it; a changed
-character invalidates it. Keys are activated in the first-boot wizard or with
-`license activate KEY` / `license activate /path/key.lic`.
+- Storage integrity, reliable boot and physical hardware diagnostics.
+- Authenticated Security definitions, launch checks and recoverable quarantine without automatic destructive deletion.
+- Native runtime and EWCL with verified API coverage.
+- HD Audio, network drivers and laptop input/power support.
+- Developer tools and eventual native Enoa Engine support.
+- Aurora usability and visual refinement after the current functional work.
+
+No general compatibility with Steam, Blender, VS Code or Enoa Engine is claimed. [Compatibility roadmap](docs/COMPATIBILITY_ROADMAP.md) · [Developer platform](docs/DEVELOPER_PLATFORM.md) · [Security design](docs/SECURITY_QUARANTINE.md)
+
+## Testing
 
 ```sh
-# EnoaSoft, once, on an offline machine:
-python3 tools/enoa-license.py keygen --out ~/enoasoft-keys/prod
-make LICENSE_PUBKEY=~/enoasoft-keys/prod/public.key        # official builds
-
-# issuing a key for a customer:
-python3 tools/enoa-license.py issue --key ~/enoasoft-keys/prod/private.pem \
-    --edition personal --licensee "Paulie" --seats 1 --expires 2027-12-31 --out personal.lic
+make test-desktop test-crypto test-license
+make test-boot-volume test-security-scan
+make test-install test-ab-update
+make test-update-online
+make test-usb test-pc test-smp test-exfat
 ```
 
-Builds made without `LICENSE_PUBKEY` use the public **development** key in
-[`keys/dev`](keys/dev/README.md) and say `DEV KEY` in `license`. Seat counting
-across machines is enforced by **online activation** (HTTPS, 14-day grace
-period, background renewal) against the [activation server](server/activation/README.md). Full design:
-[docs/LICENSING.md](docs/LICENSING.md).
+CI runs host tests, guest boot/install/update tests, screenshot capture and modern emulated hardware profiles. VM success does not certify physical machines. Experimental changes remain outside main until relevant CI completes.
 
-## Roadmap
+## Editions and contributions
 
-- [x] **0.1** UEFI bootloader, kernel console, GDT/IDT, physical memory, shell
-- [x] **0.2** Virtual memory, heap, ACPI/APIC, preemptive multitasking, ring-3 processes
-- [x] **0.3** FPU/SSE, PCI, AHCI, GPT, FAT32, VFS, programs loaded from disk
-- [x] **0.4** FAT32 write, real-time clock, user accounts, first-boot setup, login
-- [x] **0.5** Licensing: Ed25519 keys, editions, watermark, wallpapers, app bundles
-- [x] **0.6** Installer/live ISO for VirtualBox, in-place upgrade, signed updates with rollback
-- [x] **0.6.5** Intel 82540EM networking, DHCP/DNS and Enoa Web (HTTP text reader)
-- [x] **0.7** AMD PCnet (VirtualBox default), HTTPS/TLS 1.2 (BearSSL), online license activation + server
-- [x] **0.7.1** Online update channel: HTTPS download, hash + signature check, install at next start
-- [x] **0.7.2** Network system calls (TCP/TLS sockets, DNS, ICMP), `ping` and `fetch`
-- [x] **0.7.3** Real PCs: USB keyboards/mice (xHCI), NVMe, Intel I219 and Realtek Ethernet, boot from a USB drive
-- [x] **0.7.4** USB hubs and USB flash drives (FAT32 under `/media`)
-- [x] **0.7.5** All CPU cores (SMP with a big kernel lock), exFAT read/write
-- [x] **0.7.6** Scheduler, timer and memory allocators leave the big kernel lock
-- [x] **0.7.7** File I/O outside the big kernel lock, wake-up IPIs for idle cores
-- [x] **0.8** Developer tools: ANSI terminal, `edit` with syntax highlighting, user heap + `malloc`, C library, Lua 5.4
-- [ ] **0.8.x** virtio-net, TLS 1.3, touchpads (I²C HID)
-- [ ] **0.9** Pipes, `fork`/`exec`, a C compiler on EnoaOS (TinyCC done)
-- [ ] **0.10** Network and console outside the big kernel lock, Wi-Fi, graphical installer
-- [ ] **1.0** Developer toolchain on EnoaOS: compiler, git, editor, Enoa Engine
+Free, Osobní (Personal) and EnoaSoft editions use signed license documents. See [Licensing](docs/LICENSING.md). Repository evaluation rights and product-edition licensing are distinct; [LICENSE](LICENSE) is authoritative.
 
-The full plan is in [docs/ROADMAP.md](docs/ROADMAP.md).
+Report reproducible bugs in [Issues](https://github.com/Paulie057/EnoaOS/issues), with build revision, VM/hardware configuration and logs. See [CONTRIBUTING.md](CONTRIBUTING.md). Report vulnerabilities privately per [SECURITY.md](SECURITY.md).
 
-## Contributing
+---
 
-Bug reports and ideas are welcome through
-[issues](https://github.com/Paulie057/EnoaOS/issues). Pull requests are
-accepted under the contribution terms in section 4 of the [LICENSE](LICENSE);
-please read [CONTRIBUTING.md](CONTRIBUTING.md) and the
-[Code of Conduct](CODE_OF_CONDUCT.md) first.
+<div align="center">
 
-## Security
-
-Please do **not** report vulnerabilities in public issues. Use GitHub's
-private reporting as described in [SECURITY.md](SECURITY.md).
-
-## License
+**EnoaOS · Developed by EnoaSoft**
 
 Copyright © 2026 EnoaSoft. All rights reserved.
 
-EnoaOS is distributed under the [EnoaSoft Source-Available License](LICENSE).
-Third-party notices are in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
-"EnoaOS" and "EnoaSoft" are trademarks of EnoaSoft.
+[License](LICENSE) · [Third-party notices](THIRD_PARTY_NOTICES.md) · [Changelog](CHANGELOG.md)
 
-The first kernel build uses Git to fetch the pinned lwIP and BearSSL sources. See [VirtualBox networking](docs/VIRTUALBOX.md) for adapter settings and browser controls.
+</div>
