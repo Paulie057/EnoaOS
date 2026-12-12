@@ -134,10 +134,11 @@ struct HdaIo{
 void discover_codecs(volatile uint8_t* r,unsigned mask){
     HdaIo io{r};
     unsigned budget=hda_probe::MAX_QUERIES;
-    auto read=[&](unsigned codec,unsigned node,unsigned id,uint32_t& value){
+    auto read=[&](unsigned codec,unsigned node,unsigned id,uint32_t& value,bool config_default=false){
         if(!budget){kprintf("  HDA: discovery budget exhausted\n");return false;}
         --budget;
-        auto status=hda_probe::get(io,uint8_t(codec),uint8_t(node),uint8_t(id),value);
+        auto status=config_default?hda_probe::get_pin_default(io,uint8_t(codec),uint8_t(node),value):
+            hda_probe::get(io,uint8_t(codec),uint8_t(node),uint8_t(id),value);
         if(status!=hda_probe::Result::Ok){
             kprintf("  HDA: codec %u query stopped (status=%u)\n",codec,unsigned(status));return false;
         }
@@ -160,9 +161,12 @@ void discover_codecs(volatile uint8_t* r,unsigned mask){
             hda_probe::Nodes widgets;
             if(!hda_probe::nodes(subtree,widgets)){kprintf("  HDA: invalid widget range\n");continue;}
             unsigned outputs=0,inputs=0,pins=0;
+            uint32_t widget_caps[128]{};
             for(unsigned w=widgets.first;w<widgets.first+widgets.count;w++){
                 uint32_t caps=0;
                 if(!read(codec,w,9,caps))return;
+                widget_caps[w]=caps;
+                if(caps==0xffffffffu){kprintf("  HDA: invalid widget capabilities\n");return;}
                 unsigned kind=(caps>>20)&15;
                 if(kind==0)++outputs;
                 else if(kind==1)++inputs;
@@ -170,6 +174,44 @@ void discover_codecs(volatile uint8_t* r,unsigned mask){
             }
             kprintf("  HDA audio group %u:%u: widgets=%u output=%u input=%u pins=%u\n",
                 codec,n,widgets.count,outputs,inputs,pins);
+            unsigned analog_pins=0,pcm_converters=0;
+            uint32_t group_rates=0,group_formats=0;
+            bool group_read=false;
+            for(unsigned w=widgets.first;w<widgets.first+widgets.count;w++){
+                uint32_t caps=widget_caps[w];
+                unsigned kind=(caps>>20)&15;
+                if(kind==0){
+                    uint32_t rates=0,formats=0;
+                    if(caps&(1u<<4)){ // converter overrides function group formats
+                        if(!read(codec,w,0x0a,rates)||!read(codec,w,0x0b,formats))return;
+                    }else{
+                        if(!group_read){
+                            if(!read(codec,n,0x0a,group_rates)||!read(codec,n,0x0b,group_formats))return;
+                            group_read=true;
+                        }
+                        rates=group_rates;formats=group_formats;
+                    }
+                    bool pcm=hda_probe::pcm48_stereo16(caps,rates,formats);
+                    if(pcm)++pcm_converters;
+                    kprintf("  HDA converter %u:%u: rates=%08x formats=%08x analog_pcm48_s16=%u\n",
+                        codec,w,rates,formats,unsigned(pcm));
+                }else if(kind==4){
+                    uint32_t pc=0,config=0;
+                    if(!read(codec,w,0x0c,pc)||!read(codec,w,0,config,true))return;
+                    if(pc==0xffffffffu||config==0xffffffffu){
+                        kprintf("  HDA: invalid pin capabilities/configuration\n");return;
+                    }
+                    auto pin=hda_probe::pin(pc,config);
+                    bool candidate=!(caps&(1u<<9))&&pin.analog_output_candidate();
+                    if(candidate)++analog_pins;
+                    kprintf("  HDA pin %u:%u: device=%u connectivity=%u location=%u association=%u sequence=%u output=%u input=%u headphone=%u digital_display=%u analog_candidate=%u\n",
+                        codec,w,pin.device,pin.connectivity,pin.location,pin.association,pin.sequence,
+                        unsigned(pin.output),unsigned(pin.input),unsigned(pin.headphone),
+                        unsigned(pin.digital_display),unsigned(candidate));
+                }
+            }
+            kprintf("  HDA output inventory %u:%u: analog_pins=%u pcm48_s16_converters=%u (routing not verified)\n",
+                codec,n,analog_pins,pcm_converters);
         }
     }
 }
