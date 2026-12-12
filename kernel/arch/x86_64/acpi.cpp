@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-EnoaSoft-Source-Available
 // Copyright (c) 2026 EnoaSoft. All rights reserved.
 #include "acpi.h"
+#include "../../../common/firmware_validation.h"
 #include "cpu.h"
 #include "pic.h"
 #include "../../mm/pmm.h"
@@ -53,14 +54,21 @@ uint16_t slp_typ_a, slp_typ_b;
 
 template <typename T> const T* phys(uint64_t p) { return (const T*)pmm::phys_to_virt(p); }
 
-bool checksum_ok(const void* p, uint32_t len) {
-    uint8_t sum = 0;
-    for (uint32_t i = 0; i < len; i++) sum += ((const uint8_t*)p)[i];
-    return sum == 0;
+const enoa::BootInfo* boot_info;
+bool range(uint64_t p,uint64_t n){
+    return firmware::acpi_range((const enoa::MemRegion*)boot_info->mem_regions,boot_info->mem_count,p,n);
+}
+const acpi::SdtHeader* checked_table(uint64_t addr){
+    if(!range(addr,sizeof(acpi::SdtHeader)))return nullptr;
+    auto* t=phys<acpi::SdtHeader>(addr);
+    if(!firmware::table_length(t->length)||!range(addr,t->length)||
+       !firmware::checksum((const uint8_t*)t,t->length))return nullptr;
+    return t;
 }
 
 void parse_madt(const acpi::SdtHeader* h) {
     auto* base = (const uint8_t*)h;
+    if(!firmware::madt_layout(base,h->length))panic("ACPI: neplatne MADT zaznamy");
     g.lapic_phys = *(const uint32_t*)(base + 36);
     for (uint32_t off = 44; off + 2 <= h->length;) {
         uint8_t type = base[off], len = base[off + 1];
@@ -86,24 +94,9 @@ void parse_madt(const acpi::SdtHeader* h) {
 
 // Find \_S5 package in the DSDT AML without a full interpreter (classic trick).
 void parse_s5(const acpi::SdtHeader* dsdt) {
-    auto* p = (const uint8_t*)dsdt + sizeof(acpi::SdtHeader);
-    uint32_t len = dsdt->length - sizeof(acpi::SdtHeader);
-    for (uint32_t i = 0; i + 4 < len; i++) {
-        if (memcmp(p + i, "_S5_", 4)) continue;
-        if (!(i >= 1 && (p[i - 1] == 0x08 || (i >= 2 && p[i - 2] == 0x08 && p[i - 1] == '\\')))) continue;
-        const uint8_t* q = p + i + 4;
-        if (*q++ != 0x12) continue;            // PackageOp
-        q += ((*q & 0xC0) >> 6) + 1;           // PkgLength
-        q++;                                   // NumElements
-        auto read = [&](uint16_t& out) {
-            if (*q == 0x0A) { q++; out = *q++; }       // BytePrefix
-            else if (*q == 0x00 || *q == 0x01) { out = *q++; } // ZeroOp / OneOp
-            else out = *q++;
-        };
-        read(slp_typ_a); read(slp_typ_b);
-        g.has_s5 = true;
-        return;
-    }
+    if(!dsdt||memcmp(dsdt->signature,"DSDT",4))return;
+    auto* p=(const uint8_t*)dsdt+sizeof(acpi::SdtHeader);
+    g.has_s5=firmware::s5_package(p,dsdt->length-sizeof(acpi::SdtHeader),slp_typ_a,slp_typ_b);
 }
 
 } // namespace
@@ -118,35 +111,46 @@ const SdtHeader* find(const char sig[4]) {
     return nullptr;
 }
 
-void init(uint64_t rsdp_phys) {
+void init(const enoa::BootInfo* bi) {
+    boot_info=bi;
+    uint64_t rsdp_phys=bi->rsdp_phys;
     g.lapic_phys = 0xFEE00000;
-    if (!rsdp_phys) panic("ACPI: bootloader nenasel RSDP");
-    auto* rsdp = phys<Rsdp>(rsdp_phys);
-    if (memcmp(rsdp->signature, "RSD PTR ", 8) || !checksum_ok(rsdp, 20)) panic("ACPI: neplatne RSDP");
-    memcpy(g.oem, rsdp->oem_id, 6);
-    g.revision = rsdp->revision;
-
-    bool x = rsdp->revision >= 2 && rsdp->xsdt;
-    auto* root = phys<SdtHeader>(x ? rsdp->xsdt : rsdp->rsdt);
-    uint32_t n = (root->length - sizeof(SdtHeader)) / (x ? 8 : 4);
-    auto* entries = (const uint8_t*)root + sizeof(SdtHeader);
-    for (uint32_t i = 0; i < n && g.table_count < 32; i++) {
-        uint64_t addr = x ? ((const uint64_t*)entries)[i] : ((const uint32_t*)entries)[i];
-        auto* t = phys<SdtHeader>(addr);
-        if (!checksum_ok(t, t->length)) continue;
-        tables[g.table_count] = t;
-        memcpy(g.tables[g.table_count], t->signature, 4);
-        g.tables[g.table_count][4] = 0;
+    if(!range(rsdp_phys,20))panic("ACPI: RSDP mimo ACPI pamet");
+    auto* rsdp=phys<Rsdp>(rsdp_phys);
+    if(memcmp(rsdp->signature,"RSD PTR ",8)||!firmware::checksum((const uint8_t*)rsdp,20))
+        panic("ACPI: neplatne RSDP");
+    if(rsdp->revision>=2){
+        if(!range(rsdp_phys,sizeof(Rsdp))||rsdp->length<sizeof(Rsdp)||
+           rsdp->length>firmware::MAX_RSDP||!range(rsdp_phys,rsdp->length)||
+           !firmware::checksum((const uint8_t*)rsdp,rsdp->length))
+            panic("ACPI: neplatne rozsirene RSDP");
+    }
+    memcpy(g.oem,rsdp->oem_id,6);
+    g.revision=rsdp->revision;
+    bool x=rsdp->revision>=2&&rsdp->xsdt;
+    auto* root=checked_table(x?rsdp->xsdt:rsdp->rsdt);
+    if(!root||memcmp(root->signature,x?"XSDT":"RSDT",4)||!firmware::root_layout(root->length,x))
+        panic("ACPI: neplatne RSDT/XSDT");
+    uint32_t n=(root->length-sizeof(SdtHeader))/(x?8:4);
+    auto* entries=(const uint8_t*)root+sizeof(SdtHeader);
+    for(uint32_t i=0;i<n&&g.table_count<32;i++){
+        uint64_t addr=0;
+        memcpy(&addr,entries+i*(x?8:4),x?8:4);
+        auto* t=checked_table(addr);
+        if(!t)continue;
+        tables[g.table_count]=t;
+        memcpy(g.tables[g.table_count],t->signature,4);
+        g.tables[g.table_count][4]=0;
         g.table_count++;
     }
-
-    if (auto* madt = find("APIC")) parse_madt(madt);
-    else panic("ACPI: chybi MADT");
-
-    fadt = (const Fadt*)find("FACP");
-    if (fadt) {
-        uint64_t dsdt = (fadt->h.length >= 148 && fadt->x_dsdt) ? fadt->x_dsdt : fadt->dsdt;
-        if (dsdt) parse_s5(phys<SdtHeader>(dsdt));
+    if(auto* madt=find("APIC"))parse_madt(madt);
+    else panic("ACPI: chybi platne MADT");
+    fadt=(const Fadt*)find("FACP");
+    // All legacy power registers through Flags must be present.
+    if(fadt&&fadt->h.length<116)fadt=nullptr;
+    if(fadt){
+        uint64_t dsdt=(fadt->h.length>=148&&fadt->x_dsdt)?fadt->x_dsdt:fadt->dsdt;
+        if(dsdt)parse_s5(checked_table(dsdt));
     }
 }
 
@@ -159,8 +163,8 @@ uint32_t isa_irq_to_gsi(uint8_t irq, uint16_t* flags) {
 
 void shutdown() {
     cpu::cli();
-    if (fadt && g.has_s5 && fadt->pm1a_cnt) {
-        if (fadt->smi_cmd && fadt->acpi_enable && !(cpu::inw(fadt->pm1a_cnt) & 1)) {
+    if (fadt && g.has_s5 && fadt->pm1_cnt_len>=2 && fadt->pm1a_cnt && fadt->pm1a_cnt<=0xfffe && fadt->pm1b_cnt<=0xfffe) {
+        if (fadt->smi_cmd && fadt->smi_cmd<=0xffff && fadt->acpi_enable && !(cpu::inw(fadt->pm1a_cnt) & 1)) {
             cpu::outb(fadt->smi_cmd, fadt->acpi_enable);
             for (int i = 0; i < 300 && !(cpu::inw(fadt->pm1a_cnt) & 1); i++) pit::wait_ms(10);
         }
@@ -178,8 +182,8 @@ void shutdown() {
 void reboot() {
     cpu::cli();
     if (fadt && fadt->h.length >= 129 && (fadt->flags & (1 << 10))) {
-        if (fadt->reset_reg.space == 1) cpu::outb((uint16_t)fadt->reset_reg.address, fadt->reset_value);
-        else if (fadt->reset_reg.space == 0 && fadt->reset_reg.address) {
+        if (fadt->reset_reg.space == 1 && fadt->reset_reg.address && fadt->reset_reg.address<=0xffff && fadt->reset_reg.width==8 && !fadt->reset_reg.offset) cpu::outb((uint16_t)fadt->reset_reg.address, fadt->reset_value);
+        else if (fadt->reset_reg.space == 0 && fadt->reset_reg.address && fadt->reset_reg.address<(1ULL<<52) && fadt->reset_reg.width==8 && !fadt->reset_reg.offset) {
             auto* reg = (volatile uint8_t*)vmm::map_mmio(fadt->reset_reg.address, 1);
             *reg = fadt->reset_value;
         }

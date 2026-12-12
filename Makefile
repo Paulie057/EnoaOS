@@ -160,7 +160,7 @@ BOOT_EFI_UNSIGNED := $(BUILD)/BOOTX64.unsigned.efi
 $(BOOT_PUBKEY_INC): $(BOOT_PUBKEY)
 	@mkdir -p $(dir $@)
 	python3 -c "import sys; d=open(sys.argv[1],'rb').read(); assert len(d)==32, 'public key must be 32 raw bytes'; print(','.join('0x%02x'%b for b in d))" $< > $@
-$(BOOT_EFI_UNSIGNED): $(BOOT_SRC) boot/efi.h boot/elf_check.h boot/memmap.h common/bootinfo.h common/bootstate.h common/boot_volume.h kernel/lib/ed25519.cpp kernel/lib/ed25519.h $(BOOT_PUBKEY_INC)
+$(BOOT_EFI_UNSIGNED): $(BOOT_SRC) boot/efi.h boot/elf_check.h boot/memmap.h common/firmware_validation.h common/bootinfo.h common/bootstate.h common/boot_volume.h kernel/lib/ed25519.cpp kernel/lib/ed25519.h $(BOOT_PUBKEY_INC)
 	@mkdir -p $(dir $@)
 	$(CXX) $(BOOT_CXXFLAGS) -I$(BUILD)/gen -c $(BOOT_SRC) -o $(BUILD)/boot.obj
 	$(CXX) $(BOOT_CXXFLAGS) -c kernel/lib/ed25519.cpp -o $(BUILD)/boot-ed25519.obj
@@ -525,7 +525,7 @@ test-wav:
 	$(BUILD)/tests/wav_pcm_test
 
 # Host-side desktop rendering tests (no QEMU needed).
-test-desktop: $(FONT_INC) test-wallpaper-bmp test-window-stack test-window-geometry test-assistant test-elf-image test-pe-image test-wav test-security-scan test-boot-volume
+test-desktop: $(FONT_INC) test-firmware-validation test-pci-config test-nvme-limits test-xhci-limits test-wallpaper-bmp test-window-stack test-window-geometry test-assistant test-elf-image test-pe-image test-wav test-security-scan test-boot-volume
 	@mkdir -p $(BUILD)/tests
 	$(CXX) -std=c++20 -O2 -Wall -Wextra -I$(BUILD)/gen tests/desktop_test.cpp kernel/drivers/console.cpp -o $(BUILD)/tests/desktop_test
 	$(BUILD)/tests/desktop_test
@@ -686,3 +686,27 @@ test-wallpaper-bmp:
 	mkdir -p $(BUILD)/tests
 	$(CXX) -std=c++20 -O2 -Wall -Wextra tests/wallpaper_bmp_test.cpp -o $(BUILD)/tests/wallpaper_bmp_test
 	$(BUILD)/tests/wallpaper_bmp_test
+
+.PHONY: test-firmware-validation
+test-firmware-validation:
+	@mkdir -p $(BUILD)/tests
+	$(CXX) -std=c++20 -O2 -Wall -Wextra -Werror tests/firmware_validation_test.cpp -o $(BUILD)/tests/firmware_validation_test
+	$(BUILD)/tests/firmware_validation_test
+
+.PHONY: test-pci-config
+test-pci-config:
+	@mkdir -p $(BUILD)/tests
+	$(CXX) -std=c++20 -O2 -Wall -Wextra -Werror tests/pci_config_test.cpp -o $(BUILD)/tests/pci_config_test
+	$(BUILD)/tests/pci_config_test
+
+.PHONY: test-nvme-limits
+test-nvme-limits:
+	@mkdir -p $(BUILD)/tests
+	$(CXX) -std=c++20 -O2 -Wall -Wextra -Werror tests/nvme_limits_test.cpp -o $(BUILD)/tests/nvme_limits_test
+	$(BUILD)/tests/nvme_limits_test
+
+.PHONY: test-xhci-limits
+test-xhci-limits:
+	@mkdir -p $(BUILD)/tests
+	$(CXX) -std=c++20 -O2 -Wall -Wextra -Werror tests/xhci_limits_test.cpp -o $(BUILD)/tests/xhci_limits_test
+	$(BUILD)/tests/xhci_limits_test

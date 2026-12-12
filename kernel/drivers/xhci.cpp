@@ -16,6 +16,7 @@
 //             partitions are mounted under /media
 #include "../sys/fs_policy.h"
 #include "xhci.h"
+#include "../../common/xhci_limits.h"
 #include "block.h"
 #include "keyboard.h"
 #include "mouse.h"
@@ -50,6 +51,13 @@ enum : uint32_t { TRB_ISP = 1 << 2, TRB_CH = 1 << 4, TRB_IOC = 1 << 5 };
 
 inline void barrier() { asm volatile("" ::: "memory"); }
 
+// Never publish a DMA address outside the controller's address width.
+uint64_t dma_alloc(uint64_t pages,bool ac64){
+    uint64_t p=pmm::alloc_pages(pages);
+    if(p&&!xhci_limits::dma_range(p,pages,ac64)){pmm::free_pages(p,pages);return 0;}
+    return p;
+}
+
 constexpr int RING = 256;            // TRBs per page; the last one is the link
 
 struct Ring {
@@ -57,8 +65,8 @@ struct Ring {
     uint64_t phys = 0;
     uint32_t enq = 0, cycle = 1;
 
-    bool init() {
-        phys = pmm::alloc_page();
+    bool init(bool ac64) {
+        phys = dma_alloc(1,ac64);
         if (!phys) return false;
         trb = (volatile Trb*)pmm::phys_to_virt(phys);
         enq = 0; cycle = 1;
@@ -95,6 +103,8 @@ struct Controller {
     volatile uint8_t* op;
     volatile uint8_t* rt;
     volatile uint32_t* db;
+    bool ac64, fenced;
+    uint64_t mmio_size;
     uint32_t slots, ports, ctx;           // ctx: context size, 32 or 64 bytes
     volatile uint64_t* dcbaa;
     Ring cmd;
@@ -119,7 +129,7 @@ struct Disk {
 };
 
 struct Device {
-    bool used;
+    bool used, io_failed;
     Controller* hc;
     uint8_t slot, speed;
     // topology
@@ -136,6 +146,8 @@ struct Device {
     uint8_t cls, sub, proto, iface, config;
     Kind kind;
     volatile bool xfer_done; uint32_t xfer_code, xfer_left;
+    bool xfer_pending;
+    uint64_t xfer_setup_trb,xfer_data_trb,xfer_status_trb;
     // HID
     uint8_t dci; Ring intr;
     uint16_t report_len;
@@ -209,7 +221,7 @@ Device* device_of(Controller& c, uint32_t slot) {
 void handle_report(Device& d, uint32_t code, uint32_t left);
 
 void process_events(Controller& c) {
-    for (;;) {
+    for (unsigned budget=0;budget<RING&&!c.fenced;budget++) {
         volatile Trb& t = c.ev[c.ev_idx];
         uint32_t control = t.control;
         if ((control & 1) != c.ev_cycle) break;
@@ -224,7 +236,24 @@ void process_events(Controller& c) {
             Device* d = device_of(c, control >> 24);
             uint32_t ep = (control >> 16) & 0x1F;
             if (!d) continue;
-            if (ep == 1) { d->xfer_code = status >> 24; d->xfer_left = status & 0xFFFFFF; d->xfer_done = true; }
+            if(ep==1){
+                if(!d->xfer_pending||d->io_failed)continue;
+                uint32_t code=status>>24,left=status&0xffffff;
+                // A short IN data stage can report before the status stage.
+                // Keep its residual, but wait for the status TRB before reuse.
+                if(d->xfer_data_trb&&param==d->xfer_data_trb&&code==CC_SHORT){
+                    d->xfer_left=left;continue;
+                }
+                if(param==d->xfer_status_trb){
+                    d->xfer_code=code;
+                    if(left>d->xfer_left)d->xfer_left=left;
+                }else if((param==d->xfer_setup_trb||param==d->xfer_data_trb)&&code!=CC_SUCCESS){
+                    d->xfer_code=code;d->xfer_left=left;
+                }else{
+                    d->io_failed=true;d->xfer_code=0;
+                }
+                d->xfer_done=true;d->xfer_pending=false;
+            }
             else if (d->kind == K_STORAGE && (ep == d->in_dci || ep == d->out_dci)) {
                 d->bulk_code = status >> 24; d->bulk_left = status & 0xFFFFFF; d->bulk_dci = (uint8_t)ep; d->bulk_done = true;
             } else if (ep == d->dci && d->kind != K_HUB) handle_report(*d, status >> 24, status & 0xFFFFFF);
@@ -239,6 +268,7 @@ bool wait_flag(Controller& c, volatile bool& flag, uint64_t ms) {
     uint64_t end = timer::uptime_ms() + ms;
     for (;;) {
         process_events(c);
+        if(c.fenced)return false;
         if (flag) return true;
         if (timer::uptime_ms() > end) return false;
         sched::sleep_ms(1);
@@ -246,6 +276,7 @@ bool wait_flag(Controller& c, volatile bool& flag, uint64_t ms) {
 }
 
 uint32_t command(Controller& c, uint64_t param, uint32_t control, uint32_t* slot = nullptr) {
+    if(c.fenced)return 0;
     c.cmd_done = false;
     uint64_t trb = c.cmd.push(param, 0, control);
     c.db[0] = 0;
@@ -253,7 +284,12 @@ uint32_t command(Controller& c, uint64_t param, uint32_t control, uint32_t* slot
     while (!(c.cmd_done && c.cmd_trb == trb)) {
         process_events(c);
         if (c.cmd_done && c.cmd_trb == trb) break;
-        if (timer::uptime_ms() > end) { log("prikaz %u bez odpovedi", (control >> 10) & 0x3F); return 0; }
+        if(c.fenced)return 0;
+        if(c.cmd_done||timer::uptime_ms()>end){
+            c.fenced=true;
+            log("controller fenced: command completion mismatch/timeout; DMA retained");
+            return 0;
+        }
         sched::sleep_ms(1);
     }
     if (slot) *slot = c.cmd_slot;
@@ -303,19 +339,30 @@ bool reset_ep(Device& d, uint32_t dci, Ring& ring) {
     return command(c, ring.current() | ring.cycle, (T_SET_DEQUEUE << 10) | (d.slot << 24) | (dci << 16)) == CC_SUCCESS;
 }
 
-int control(Device& d, uint8_t type, uint8_t req, uint16_t value, uint16_t index, uint16_t len) {
+int control(Device& d, uint8_t type, uint8_t req, uint16_t value, uint16_t index, uint16_t len,uint16_t min_reply=0xffff) {
     Controller& c = *d.hc;
+    if(c.fenced||d.io_failed||len>2048)return -1;
     bool in = type & D_IN;
+    if(min_reply==0xffff)min_reply=len;
+    if(min_reply>len)return -1;
+    if(in&&len)memset(d.buf,0,len);
     uint64_t setup = type | (uint64_t)req << 8 | (uint64_t)value << 16 | (uint64_t)index << 32 | (uint64_t)len << 48;
     uint32_t trt = len ? (in ? 3 : 2) : 0;
-    d.xfer_done = false;
-    d.ep0.push(setup, 8, (T_SETUP << 10) | (1 << 6) | (trt << 16));
-    if (len) d.ep0.push(d.buf_phys, len, (T_DATA << 10) | (in ? 1u << 16 : 0));
-    d.ep0.push(0, 0, (T_STATUS << 10) | TRB_IOC | ((len && in) ? 0 : 1u << 16));
+    d.xfer_done=false;d.xfer_left=0;d.xfer_pending=true;
+    d.xfer_setup_trb=d.ep0.push(setup,8,(T_SETUP<<10)|(1<<6)|(trt<<16));
+    d.xfer_data_trb=len?d.ep0.push(d.buf_phys,len,(T_DATA<<10)|(in?((1u<<16)|TRB_ISP):0)):0;
+    d.xfer_status_trb=d.ep0.push(0,0,(T_STATUS<<10)|TRB_IOC|((len&&in)?0:1u<<16));
     c.db[d.slot] = 1;
-    if (!wait_flag(c, d.xfer_done, 1000)) return -1;
-    if (d.xfer_code == CC_SUCCESS || d.xfer_code == CC_SHORT) return 0;
-    if (d.xfer_code == CC_STALL) reset_ep(d, 1, d.ep0);      // xHCI halts EP0 on a stall
+    if(!wait_flag(c,d.xfer_done,1000)){d.xfer_pending=false;d.io_failed=true;return -1;}
+    if(d.io_failed)return -1;
+    if(d.xfer_code==CC_SUCCESS||d.xfer_code==CC_SHORT){
+        // Reject undersized replies without reading stale bytes. Hubs have
+        // variable-length descriptors, so their caller supplies a minimum.
+        if(d.xfer_left<=len&&len-d.xfer_left>=min_reply)return 0;
+        return -1;
+    }
+    if(d.xfer_code==CC_STALL){if(!reset_ep(d,1,d.ep0))d.io_failed=true;}
+    else d.io_failed=true;      // xHCI halts EP0 on a stall
     return -(int)d.xfer_code;
 }
 
@@ -373,7 +420,7 @@ void queue_report(Device& d) {
 }
 
 void handle_report(Device& d, uint32_t code, uint32_t left) {
-    if (!d.active) return;
+    if (!d.active||d.io_failed||d.hc->fenced) return;
     if (code != CC_SUCCESS && code != CC_SHORT) {
         log("%s: prenos skoncil kodem %u", where(d), code);
         d.active = false;                                      // re-armed on reconnect
@@ -394,6 +441,7 @@ constexpr uint32_t DATA_BYTES = 64 * 1024;
 // One bulk transfer on the data buffer (or the CBW/CSW area). Lock held.
 int bulk(Device& d, bool in, uint64_t phys, uint32_t len, uint32_t* got = nullptr) {
     Controller& c = *d.hc;
+    if(c.fenced||d.io_failed)return -1;
     Ring& ring = in ? d.bin : d.bout;
     uint8_t dci = in ? d.in_dci : d.out_dci;
     d.bulk_done = false;
@@ -407,19 +455,24 @@ int bulk(Device& d, bool in, uint64_t phys, uint32_t len, uint32_t* got = nullpt
         done += n;
     } while (done < len);
     c.db[d.slot] = dci;
-    if (!wait_flag(c, d.bulk_done, 10000)) { log("%s: bulk prenos vyprsel", where(d)); return -1; }
+    if(!wait_flag(c,d.bulk_done,10000)||d.bulk_dci!=dci){
+        d.io_failed=true;log("%s: bulk timeout/mismatch; device fenced",where(d));return -1;
+    }
     if (got) *got = len > d.bulk_left ? len - d.bulk_left : 0;
     if (d.bulk_code == CC_SUCCESS || d.bulk_code == CC_SHORT) return 0;
     if (d.bulk_code == CC_STALL) {                             // clear the halt on both sides
-        reset_ep(d, dci, ring);
-        control(d, D_ENDPOINT, 1, 0, in ? d.in_addr : d.out_addr, 0);
+        if(!reset_ep(d,dci,ring)||control(d,D_ENDPOINT,1,0,in?d.in_addr:d.out_addr,0)){
+            d.io_failed=true;return -1;
+        }
         return -2;
     }
-    return -(int)d.bulk_code;
+    d.io_failed=true;
+    return -1;
 }
 
 // SCSI command through BOT; data in/out of d.data_phys. Returns 0, 1 (check condition) or < 0.
 int scsi(Device& d, const uint8_t* cdb, uint8_t cdb_len, bool in, uint32_t len) {
+    if(d.io_failed||d.hc->fenced)return -1;
     uint8_t* cbw = d.buf + 3072;
     memset(cbw, 0, 31);
     *(uint32_t*)cbw = 0x43425355;
@@ -487,13 +540,14 @@ bool disk_rw_locked(BlockDevice* dev, uint64_t lba, uint32_t count, void* buf, b
     MutexGuard g(c.lock);
     if (k.removed || !k.usb) return false;
     Device& d = *k.usb;
+    if(c.fenced||d.io_failed||lba>dev->sectors||count>dev->sectors-lba||(count&&!buf))return false;
     auto* data = (uint8_t*)pmm::phys_to_virt(d.data_phys);
     uint32_t per = k.block / 512;
     auto* p = (uint8_t*)buf;
     while (count) {
         uint64_t dlba = lba / per;
         uint32_t skip = (uint32_t)(lba % per);
-        uint32_t blocks = (skip + count + per - 1) / per;
+        uint64_t blocks = (uint64_t(skip) + count + per - 1) / per;
         if (blocks > DATA_BYTES / k.block) blocks = DATA_BYTES / k.block;
         uint32_t n = blocks * per - skip;
         if (n > count) n = count;
@@ -622,7 +676,11 @@ void detach_device(Device& d) {
     d.active = false;
     release_all(d);
     if (d.disk) { d.disk->usb = nullptr; d.disk = nullptr; }  // block device dropped by unregister_disks()
-    command(c, 0, (T_DISABLE_SLOT << 10) | (d.slot << 24));
+    if(command(c,0,(T_DISABLE_SLOT<<10)|(d.slot<<24))!=CC_SUCCESS){
+        c.fenced=true;d.io_failed=true;
+        log("controller fenced: Disable Slot failed; device DMA retained");
+        return;
+    }
     c.dcbaa[d.slot] = 0;
     free_device(d);
 }
@@ -653,8 +711,10 @@ void setup_storage(Device& d, uint8_t in, uint16_t in_mps, uint8_t out, uint16_t
 
 // A device that was just reset on a root port (parent == null) or a hub port.
 void enumerate(Controller& c, Device* parent, uint32_t port, uint32_t speed) {
+    if(c.fenced)return;
     uint32_t slot = 0;
     if (command(c, 0, T_ENABLE_SLOT << 10, &slot) != CC_SUCCESS || !slot) { log("zadny volny slot"); return; }
+    if(slot>c.slots){c.fenced=true;log("controller fenced: invalid slot ID");return;}
     Device* dp = nullptr;
     for (auto& d : devs) if (!d.used) { dp = &d; break; }
     if (!dp) { command(c, 0, (T_DISABLE_SLOT << 10) | (slot << 24)); return; }
@@ -672,8 +732,8 @@ void enumerate(Controller& c, Device* parent, uint32_t port, uint32_t speed) {
         }
     } else d.root_port = (uint8_t)port;
 
-    d.in_phys = pmm::alloc_page(); d.out_phys = pmm::alloc_page(); d.buf_phys = pmm::alloc_page();
-    if (!d.in_phys || !d.out_phys || !d.buf_phys || !d.ep0.init()) { command(c, 0, (T_DISABLE_SLOT << 10) | (slot << 24)); free_device(d); return; }
+    d.in_phys=dma_alloc(1,c.ac64);d.out_phys=dma_alloc(1,c.ac64);d.buf_phys=dma_alloc(1,c.ac64);
+    if(!d.in_phys||!d.out_phys||!d.buf_phys||!d.ep0.init(c.ac64)){detach_device(d);return;}
     d.buf = (uint8_t*)pmm::phys_to_virt(d.buf_phys);
     c.dcbaa[slot] = d.out_phys;
 
@@ -692,7 +752,8 @@ void enumerate(Controller& c, Device* parent, uint32_t port, uint32_t speed) {
     if (cc != CC_SUCCESS) { log("%s: Address Device selhal (%u)", where(d), cc); detach_device(d); return; }
 
     if (control(d, D_IN, 6, 0x0100, 0, 8)) { log("%s: deskriptor nelze precist", where(d)); detach_device(d); return; }
-    uint32_t real = speed >= 4 ? (1u << d.buf[7]) : d.buf[7];
+    uint32_t real=xhci_limits::ep0_packet(speed,d.buf[7]);
+    if(!real||d.buf[0]<18||d.buf[1]!=1){detach_device(d);return;}
     if (real && real != mps) {                                 // full-speed devices may use 16/32/64
         clear_input(d);
         in_ctx(d, 0)[1] = 0b10;
@@ -707,10 +768,11 @@ void enumerate(Controller& c, Device* parent, uint32_t port, uint32_t speed) {
     d.cls = d.buf[4];
     if (control(d, D_IN, 6, 0x0200, 0, 9)) { detach_device(d); return; }
     uint16_t total = (uint16_t)(d.buf[2] | d.buf[3] << 8);
-    if (total > 2048) total = 2048;
+    if(total<9||total>2048){detach_device(d);return;}
     d.config = d.buf[5];
     if (control(d, D_IN, 6, 0x0200, 0, total)) { detach_device(d); return; }
 
+    if(!xhci_limits::descriptors(d.buf,total)){log("%s: invalid configuration descriptors",where(d));detach_device(d);return;}
     // Walk the configuration; the first interface we can drive wins.
     struct Iface { uint8_t num, cls, sub, proto, int_addr, int_ival, in_addr, out_addr; uint16_t int_mps, in_mps, out_mps; };
     Iface best{}; bool have = false;
@@ -726,7 +788,7 @@ void enumerate(Controller& c, Device* parent, uint32_t port, uint32_t speed) {
         const uint8_t* x = d.buf + off;
         if (x[1] == 4) {                                       // interface
             if (open) consider(cur);
-            cur = {}; open = true;
+            cur = {}; open = x[3]==0; // only the default alternate setting
             cur.num = x[2]; cur.cls = x[5]; cur.sub = x[6]; cur.proto = x[7];
         } else if (x[1] == 5 && open) {                        // endpoint
             uint8_t addr = x[2], attr = x[3] & 3; uint16_t mx = (uint16_t)((x[4] | x[5] << 8) & 0x7FF);
@@ -753,8 +815,9 @@ void setup_hid(Device& d, uint8_t ep_addr, uint16_t ep_mps, uint8_t interval) {
     d.kind = d.proto == 1 ? K_KEYBOARD : K_MOUSE;
     control(d, D_CLASS | D_IFACE, 0x0B, 0, d.iface, 0);       // SET_PROTOCOL boot
     if (d.kind == K_KEYBOARD) control(d, D_CLASS | D_IFACE, 0x0A, 0, d.iface, 0);   // SET_IDLE: reports on change only
+    if(d.io_failed||c.fenced)return;
     d.dci = (uint8_t)((ep_addr & 0xF) * 2 + 1);
-    if (!d.intr.init()) return;
+    if (!d.intr.init(c.ac64)) return;
     begin_configure(d);
     add_endpoint(d, d.dci, 7, ep_mps, interval_for(d, interval), d.intr);
     uint32_t cc = command(c, d.in_phys, (T_CONFIGURE << 10) | (d.slot << 24));
@@ -771,13 +834,14 @@ void setup_hub(Device& d, uint8_t int_addr, uint16_t int_mps, uint8_t int_interv
     d.hub_ss = d.speed >= 4;
     if (d.depth >= 5) { log("%s: hub je prilis hluboko ve strome", where(d)); return; }
     if (d.hub_ss) control(d, D_CLASS, 12, d.depth, 0, 0);     // SET_HUB_DEPTH
-    if (control(d, D_IN | D_CLASS, 6, d.hub_ss ? 0x2A00 : 0x2900, 0, 12)) { log("%s: deskriptor hubu nelze precist", where(d)); return; }
+    if (control(d, D_IN | D_CLASS, 6, d.hub_ss ? 0x2A00 : 0x2900, 0, 12, d.hub_ss?12:7)) { log("%s: deskriptor hubu nelze precist", where(d)); return; }
+    if(d.buf[0]<(d.hub_ss?12:7)||d.buf[1]!=(d.hub_ss?0x2a:0x29))return;
     d.hub_ports = d.buf[2] > 15 ? 15 : d.buf[2];
     uint16_t chars = (uint16_t)(d.buf[3] | d.buf[4] << 8);
     uint32_t power_ms = d.buf[5] * 2u;
     // tell the controller this slot is a hub, so it can route and translate for children
     d.dci = (uint8_t)((int_addr & 0xF) * 2 + 1);
-    if (!d.intr.init()) return;
+    if (!d.intr.init(c.ac64)) return;
     begin_configure(d);
     uint32_t* sl = in_ctx(d, 1);
     sl[0] |= 1u << 26;                                         // Hub
@@ -800,8 +864,8 @@ void setup_storage(Device& d, uint8_t in, uint16_t in_mps, uint8_t out, uint16_t
     d.in_addr = in; d.out_addr = out; d.in_mps = in_mps; d.out_mps = out_mps;
     d.in_dci = (uint8_t)((in & 0xF) * 2 + 1);
     d.out_dci = (uint8_t)((out & 0xF) * 2);
-    d.data_phys = pmm::alloc_pages(DATA_BYTES / 4096);
-    if (!d.data_phys || !d.bin.init() || !d.bout.init()) { d.kind = K_OTHER; return; }
+    d.data_phys = dma_alloc(DATA_BYTES/4096,c.ac64);
+    if (!d.data_phys || !d.bin.init(c.ac64) || !d.bout.init(c.ac64)) { d.kind = K_OTHER; return; }
     begin_configure(d);
     add_endpoint(d, d.in_dci, 6, in_mps, 0, d.bin);           // bulk IN
     add_endpoint(d, d.out_dci, 2, out_mps, 0, d.bout);        // bulk OUT
@@ -862,6 +926,7 @@ void poll_hub(Device& h) {
 
 void scan_root(Controller& c) {
     for (uint32_t p = 1; p <= c.ports; p++) {
+        if(c.fenced)return;
         if (!c.changed[p]) continue;
         c.changed[p] = false;
         uint32_t v = portsc(c, p);
@@ -885,15 +950,24 @@ void worker(void*) {
         for (int i = 0; i < hc_count; i++) {
             Controller& c = hcs[i];
             MutexGuard g(c.lock);
+            if(c.fenced){
+                // Stop issuing work; outstanding DMA allocations stay owned.
+                for(auto& d:devs)if(d.used&&d.hc==&c){
+                    if(d.active)release_all(d);
+                    d.active=false;d.io_failed=true;
+                    if(d.disk){d.disk->usb=nullptr;d.disk=nullptr;}
+                }
+                continue;
+            }
             process_events(c);
             scan_root(c);
             for (auto& d : devs)
-                if (d.used && d.hc == &c && d.kind == K_HUB && d.hub_ports && now >= d.hub_poll_at) {
+                if (!c.fenced && d.used && d.hc == &c && !d.io_failed && d.kind == K_HUB && d.hub_ports && now >= d.hub_poll_at) {
                     d.hub_poll_at = now + 250;
                     poll_hub(d);
                 }
             for (auto& d : devs)
-                if (d.used && d.hc == &c && d.active && d.repeat_key && now >= d.repeat_at) {
+                if (!c.fenced && d.used && d.hc == &c && !d.io_failed && d.active && d.repeat_key && now >= d.repeat_at) {
                     key(USAGE[d.repeat_key], true);
                     d.repeat_at = now + 33;
                 }
@@ -911,44 +985,50 @@ void spin_ms(uint64_t ms) {
     while (timer::uptime_ms() < end) asm volatile("pause");
 }
 
-void read_extended_caps(Controller& c) {
-    uint32_t off = (r32(c.cap, 0x10) >> 16) << 2;
-    for (int guard = 0; off && guard < 64; guard++) {
-        uint32_t v = r32(c.cap, off);
-        uint8_t id = v & 0xFF;
-        if (id == 1) {                                          // USB legacy support: take over from the BIOS
-            if (v & (1 << 16)) {
-                w32(c.cap, off, v | (1 << 24));
-                uint64_t end = timer::uptime_ms() + 1000;
-                while ((r32(c.cap, off) & (1 << 16)) && timer::uptime_ms() < end) spin_ms(1);
-                if (r32(c.cap, off) & (1 << 16)) log("BIOS USB neuvolnil, pokracuji");
-            }
-            uint32_t ctl = r32(c.cap, off + 4);                 // disable SMIs, clear their status
-            w32(c.cap, off + 4, (ctl & ~0x0000E011u) | 0xE0000000u);
-        } else if (id == 2) {                                   // supported protocol: which ports are USB 2 / 3
-            uint8_t major = (uint8_t)(v >> 24);
-            uint32_t ports = r32(c.cap, off + 8);
-            uint32_t first = ports & 0xFF, count = (ports >> 8) & 0xFF;
-            for (uint32_t p = first; p < first + count && p < 256; p++) c.major[p] = major;
+bool read_extended_caps(Controller& c) {
+    uint32_t off=(r32(c.cap,0x10)>>16)<<2;
+    for(unsigned guard=0;off&&guard<64;guard++){
+        if(off<0x20||!xhci_limits::fits(off,4,c.mmio_size))return false;
+        uint32_t v=r32(c.cap,off);
+        if(v==0xffffffffu)return false;
+        uint8_t id=v&255;
+        if(id==1){
+            if(!xhci_limits::fits(off,8,c.mmio_size))return false;
+            w32(c.cap,off,v|(1u<<24));
+            uint64_t end=timer::uptime_ms()+1000;
+            while((r32(c.cap,off)&(1u<<16))&&timer::uptime_ms()<end)spin_ms(1);
+            if(r32(c.cap,off)&(1u<<16)){log("BIOS USB ownership timeout");return false;}
+            uint32_t ctl=r32(c.cap,off+4);
+            w32(c.cap,off+4,(ctl&~0x0000E011u)|0xE0000000u);
+        }else if(id==2){
+            if(!xhci_limits::fits(off,16,c.mmio_size))return false;
+            uint8_t major=v>>24;
+            uint32_t ports=r32(c.cap,off+8),first=ports&255,count=(ports>>8)&255;
+            if(!first||!count||first+count-1>c.ports)return false;
+            for(uint32_t p=first;p<first+count;p++)c.major[p]=major;
         }
-        uint32_t next = (v >> 8) & 0xFF;
-        off = next ? off + (next << 2) : 0;
+        uint32_t next=(v>>8)&255;
+        off=next?off+(next<<2):0;
     }
+    return off==0;
 }
 
 bool bring_up(Controller& c, const pci::Device& dev) {
     c.pci = dev;
-    pci::write16(dev, 0x04, (uint16_t)(pci::read16(dev, 0x04) | 0x6));
-    uint64_t bar = pci::bar_address(dev, 0);
-    if (!bar) return false;
+    uint32_t raw=pci::read32(dev,0x10);
+    uint64_t bar=pci::bar_address(dev,0);
+    if(!bar||(raw&1)||((raw>>1)&3)==1||((raw>>1)&3)==3||(bar&0xfff)||bar>=(1ULL<<52))return false;
+    uint16_t old_command=pci::read16(dev,4);
+    pci::write16(dev,4,old_command|2); // inspect before enabling DMA
+    auto reject=[&](){pci::write16(dev,4,old_command);return false;};
     c.cap = (volatile uint8_t*)vmm::map_mmio(bar, 0x1000);
     uint32_t caplen = c.cap[0];
     uint32_t dboff = r32(c.cap, 0x14) & ~3u, rtsoff = r32(c.cap, 0x18) & ~0x1Fu;
     uint32_t hcs1 = r32(c.cap, 0x04), hcs2 = r32(c.cap, 0x08), hcc1 = r32(c.cap, 0x10);
     uint32_t slots = hcs1 & 0xFF;
-    uint64_t size = dboff + 4 * 256;
-    if (rtsoff + 0x40 > size) size = rtsoff + 0x40;
-    if (0x400 + 0x10 * ((hcs1 >> 24) & 0xFF) + caplen > size) size = 0x400 + 0x10 * ((hcs1 >> 24) & 0xFF) + caplen;
+    uint64_t size=xhci_limits::register_span(caplen,hcs1,dboff,rtsoff);
+    if(!size||hcc1==0xffffffffu){log("invalid xHCI register layout");return reject();}
+    c.mmio_size=size;c.ac64=hcc1&1;
     c.cap = (volatile uint8_t*)vmm::map_mmio(bar, size);
     c.op = c.cap + caplen;
     c.rt = c.cap + rtsoff;
@@ -957,38 +1037,56 @@ bool bring_up(Controller& c, const pci::Device& dev) {
     c.ctx = (hcc1 & 4) ? 64 : 32;
     c.slots = slots > MAX_DEV ? MAX_DEV : slots;
 
-    read_extended_caps(c);
+    if(!read_extended_caps(c)){log("invalid xHCI extended capabilities or ownership");return reject();}
 
     // stop and reset
     w32(c.op, 0, r32(c.op, 0) & ~1u);
     for (int i = 0; i < 100 && !(r32(c.op, 4) & 1); i++) spin_ms(1);
+    if(!(r32(c.op,4)&1)){log("xHCI halt timeout");return reject();}
     w32(c.op, 0, 2);
     spin_ms(2);
     uint64_t end = timer::uptime_ms() + 1000;
     while ((r32(c.op, 0) & 2) || (r32(c.op, 4) & (1 << 11))) {
-        if (timer::uptime_ms() > end) { log("reset radice selhal"); return false; }
+        if (timer::uptime_ms() > end) { log("reset radice selhal"); return reject(); }
         spin_ms(1);
     }
+    if(!(r32(c.op,4)&1)||!(r32(c.op,8)&1)){log("xHCI requires halted controller and 4 KiB pages");return reject();}
     w32(c.op, 0x38, c.slots);
 
-    uint64_t dcbaa = pmm::alloc_page();
-    if (!dcbaa) return false;
-    c.dcbaa = (volatile uint64_t*)pmm::phys_to_virt(dcbaa);
-    uint32_t scratch = ((hcs2 >> 27) & 0x1F) | (((hcs2 >> 21) & 0x1F) << 5);
-    if (scratch) {
-        uint64_t arr = pmm::alloc_page();
-        auto* a = (uint64_t*)pmm::phys_to_virt(arr);
-        for (uint32_t i = 0; i < scratch && i < 512; i++) a[i] = pmm::alloc_page();
-        c.dcbaa[0] = arr;
+    uint32_t scratch=xhci_limits::scratchpads(hcs2);
+    if(scratch>512){log("xHCI scratchpad array exceeds supported bound");return reject();}
+    uint64_t dcbaa=dma_alloc(1,c.ac64),arr=0,erst=0;
+    uint32_t allocated=0;
+    uint64_t* pads=nullptr;
+    auto cleanup=[&](){
+        for(uint32_t i=0;i<allocated;i++)pmm::free_page(pads[i]);
+        if(arr)pmm::free_page(arr);
+        if(dcbaa)pmm::free_page(dcbaa);
+        if(erst)pmm::free_page(erst);
+        if(c.ev_phys)pmm::free_page(c.ev_phys);
+        c.cmd.release();
+        return reject();
+    };
+    if(!dcbaa)return cleanup();
+    c.dcbaa=(volatile uint64_t*)pmm::phys_to_virt(dcbaa);
+    if(scratch){
+        arr=dma_alloc(1,c.ac64);
+        if(!arr)return cleanup();
+        pads=(uint64_t*)pmm::phys_to_virt(arr);
+        for(;allocated<scratch;allocated++){
+            pads[allocated]=dma_alloc(1,c.ac64);
+            if(!pads[allocated])return cleanup();
+        }
+        c.dcbaa[0]=arr;
     }
-    w64(c.op, 0x30, dcbaa);
+    if(!c.cmd.init(c.ac64))return cleanup();
+    c.ev_phys=dma_alloc(1,c.ac64);erst=dma_alloc(1,c.ac64);
+    if(!c.ev_phys||!erst)return cleanup();
+    // Only now publish any DMA pointers; all allocations have succeeded.
+    pci::enable_bus_master(dev);
+    w64(c.op,0x30,dcbaa);
+    w64(c.op,0x18,c.cmd.phys|1);
 
-    if (!c.cmd.init()) return false;
-    w64(c.op, 0x18, c.cmd.phys | 1);
-
-    c.ev_phys = pmm::alloc_page();
-    uint64_t erst = pmm::alloc_page();
-    if (!c.ev_phys || !erst) return false;
     c.ev = (volatile Trb*)pmm::phys_to_virt(c.ev_phys);
     c.ev_idx = 0; c.ev_cycle = 1;
     auto* seg = (volatile uint64_t*)pmm::phys_to_virt(erst);
@@ -998,9 +1096,12 @@ bool bring_up(Controller& c, const pci::Device& dev) {
     w64(c.rt, 0x20 + 0x18, c.ev_phys);                          // ERDP
     w64(c.rt, 0x20 + 0x10, erst);                               // ERSTBA last
 
-    if (!(hcc1 & 1) && (dcbaa >> 32)) log("radic neumi 64bitove adresy a pamet je nad 4 GiB");
     w32(c.op, 0, 1);                                            // run, no interrupts
     for (int i = 0; i < 100 && (r32(c.op, 4) & 1); i++) spin_ms(1);
+    if(r32(c.op,4)&1){
+        log("xHCI run timeout; DMA retained");
+        w32(c.op,0,0);pci::write16(dev,4,(old_command|2)&~4u);return false;
+    }
     if (hcc1 & 8)                                               // port power control
         for (uint32_t p = 1; p <= c.ports; p++) if (!(portsc(c, p) & P_PP)) port_set(c, p, P_PP);
     for (uint32_t p = 1; p <= c.ports; p++) if (!c.major[p]) c.major[p] = 2;
