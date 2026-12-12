@@ -6,6 +6,7 @@
 // device "nvmeXnY" with 512-byte sectors; 4 KiB-formatted namespaces are
 // handled with read-modify-write for unaligned requests.
 #include "nvme.h"
+#include "../../common/nvme_limits.h"
 #include "block.h"
 #include "pci.h"
 #include "serial.h"
@@ -22,19 +23,19 @@ struct Sqe { uint32_t cdw0, nsid, cdw2, cdw3; uint64_t mptr, prp1, prp2; uint32_
 struct Cqe { uint32_t result, reserved; uint16_t sq_head, sq_id, cid, status; };
 static_assert(sizeof(Sqe) == 64 && sizeof(Cqe) == 16);
 
-constexpr uint32_t QSIZE = 64;
 constexpr uint32_t XFER_PAGES = 16;                       // 64 KiB bounce buffer per controller
 
 struct Queue {
     volatile Sqe* sq; volatile Cqe* cq;
     uint64_t sq_phys, cq_phys;
-    uint32_t tail, head, phase;
+    uint32_t tail, head, phase, id;
     volatile uint32_t* sq_db; volatile uint32_t* cq_db;
 };
 
 struct Controller {
     volatile uint8_t* regs;
-    uint32_t stride;
+    uint32_t stride, depth;
+    bool failed;
     Queue admin, io;
     uint16_t cid;
     uint64_t buf_phys, prp_phys;                          // bounce buffer + PRP list page
@@ -82,18 +83,29 @@ bool init_queue(Controller& c, Queue& q, uint32_t id) {
     if (!q.sq_phys || !q.cq_phys) return false;
     q.sq = (volatile Sqe*)pmm::phys_to_virt(q.sq_phys);
     q.cq = (volatile Cqe*)pmm::phys_to_virt(q.cq_phys);
-    q.tail = q.head = 0; q.phase = 1;
+    q.tail = q.head = 0; q.phase = 1;q.id=id;
     q.sq_db = (volatile uint32_t*)(c.regs + 0x1000 + (2 * id) * c.stride);
     q.cq_db = (volatile uint32_t*)(c.regs + 0x1000 + (2 * id + 1) * c.stride);
     return true;
 }
 
-// submit and wait; returns the status field (0 = success), 0xFFFF on timeout
+// No automatic recovery: a timed-out command can still own the shared DMA
+// buffers. Permanently fence new work on this controller; retain allocated
+// memory until reboot. No reset or memory recycling in this failure path.
+uint16_t fence(Controller& c,const char* why){
+    c.failed=true;
+    log("controller %d fenced: %s; DMA memory retained until reboot",c.index,why);
+    return 0xffff;
+}
+// submit and wait; returns status (0 success), 0xffff on unsafe completion
 uint16_t submit(Controller& c, Queue& q, Sqe cmd, uint32_t* result = nullptr, uint64_t timeout_ms = 5000) {
+    if(c.failed)return 0xffff;
+    uint32_t state=r32(c.regs,0x1c);
+    if((state&3)!=1)return fence(c,"controller not ready");
     cmd.cdw0 = (cmd.cdw0 & 0xFFFF) | (uint32_t)(++c.cid) << 16;
     volatile Sqe& slot = q.sq[q.tail];
     memcpy((void*)&slot, &cmd, sizeof(cmd));
-    q.tail = (q.tail + 1) % QSIZE;
+    q.tail = nvme_limits::next(q.tail,c.depth);
     asm volatile("" ::: "memory");
     *q.sq_db = q.tail;
     uint64_t end = timer::uptime_ms() + timeout_ms;
@@ -103,14 +115,16 @@ uint16_t submit(Controller& c, Queue& q, Sqe cmd, uint32_t* result = nullptr, ui
             asm volatile("" ::: "memory");
             uint16_t status = e.status >> 1, cid = e.cid;
             uint32_t res = e.result;
-            q.head = (q.head + 1) % QSIZE;
+            if(!nvme_limits::completion(cid,e.sq_id,e.sq_head,c.cid,q.id,c.depth))
+                return fence(c,"unexpected completion");
+            q.head = nvme_limits::next(q.head,c.depth);
             if (!q.head) q.phase ^= 1;
             *q.cq_db = q.head;
-            if (cid != c.cid) continue;                   // stale completion
             if (result) *result = res;
             return status;
         }
-        if (timer::uptime_ms() > end) return 0xFFFF;
+        if((r32(c.regs,0x1c)&3)!=1)return fence(c,"controller failed");
+        if(timer::uptime_ms()>end)return fence(c,"completion timeout");
         asm volatile("pause");
     }
 }
@@ -149,17 +163,15 @@ bool rw(BlockDevice* dev, uint64_t lba, uint32_t count, void* buf, bool write) {
     auto& ns = *(Namespace*)dev->driver;
     Controller& c = *ns.hc;
     MutexGuard g(c.lock);
+    if(c.failed||lba>dev->sectors||count>dev->sectors-lba||(count&&!buf))return false;
     auto* bounce = (uint8_t*)pmm::phys_to_virt(c.buf_phys);
     uint32_t per = ns.block / 512;                         // 512-byte sectors per device block
     auto* p = (uint8_t*)buf;
     while (count) {
         uint64_t dlba = lba / per;
-        uint32_t skip = (uint32_t)(lba % per);             // sectors into the first block
-        uint32_t max_blocks = c.max_bytes / ns.block;
-        uint32_t blocks = (skip + count + per - 1) / per;
-        if (blocks > max_blocks) blocks = max_blocks;
-        uint32_t n = blocks * per - skip;                  // 512-byte sectors handled this round
-        if (n > count) n = count;
+        auto part=nvme_limits::chunk(lba,count,ns.block,c.max_bytes);
+        if(!part.sectors)return false;
+        uint32_t skip=part.skip,blocks=part.blocks,n=part.sectors;
         bool partial = skip || (skip + n) % per;
         if (write) {
             if (partial && !io(ns, false, dlba, blocks)) return false;   // read-modify-write
@@ -185,22 +197,29 @@ void copy_string(char* out, const uint8_t* in, int len) {
 }
 
 int bring_up(const pci::Device& dev, int index) {
-    pci::write16(dev, 0x04, (uint16_t)(pci::read16(dev, 0x04) | 0x6));
-    uint64_t bar = pci::bar_address(dev, 0);
-    if (!bar) return 0;
+    uint32_t raw=pci::read32(dev,0x10);
+    uint64_t bar=pci::bar_address(dev,0);
+    if(!bar||(raw&1)||((raw>>1)&3)==1||((raw>>1)&3)==3||(bar&0xfff)||bar>=(1ULL<<52)){
+        log("invalid NVMe BAR");return 0;
+    }
+    uint16_t command=pci::read16(dev,4);
+    pci::write16(dev,4,command|2);  // memory decoding only; preserve firmware DMA state
     auto* c = new Controller{};
     c->index = index;
     c->regs = (volatile uint8_t*)vmm::map_mmio(bar, 0x1000);
     uint64_t cap = r64(c->regs, 0);
+    c->depth=nvme_limits::queue_depth(cap);
+    if(!c->depth){pci::write16(dev,4,command);delete c;log("unsupported NVMe capabilities");return 0;}
     c->stride = 4u << ((cap >> 32) & 0xF);
     uint64_t timeout = ((cap >> 24) & 0xFF) * 500 + 500;
     c->regs = (volatile uint8_t*)vmm::map_mmio(bar, 0x1000 + 4 * c->stride);
-    if (((cap >> 48) & 0xF) > 0) { log("radic nepodporuje 4 KiB stranky"); return 0; }
 
     w32(c->regs, 0x14, r32(c->regs, 0x14) & ~1u);         // CC.EN = 0
-    if (!wait_ready(*c, false, timeout)) { log("radic se nezastavil"); return 0; }
-    if (!init_queue(*c, c->admin, 0)) return 0;
-    w32(c->regs, 0x24, (QSIZE - 1) << 16 | (QSIZE - 1)); // AQA
+    if(!wait_ready(*c,false,timeout)){log("radic se nezastavil");return 0;}
+    if(!init_queue(*c,c->admin,0))return 0;
+    pci::enable_bus_master(dev);
+    log("controller %d queue depth=%u",index,c->depth);
+    w32(c->regs, 0x24, (c->depth - 1) << 16 | (c->depth - 1)); // AQA
     w64(c->regs, 0x28, c->admin.sq_phys);
     w64(c->regs, 0x30, c->admin.cq_phys);
     w32(c->regs, 0x0C, 0xFFFFFFFF);                       // INTMS: mask everything, we poll
@@ -218,30 +237,31 @@ int bring_up(const pci::Device& dev, int index) {
     uint8_t mdts = ident[77];
     uint32_t nn = *(const uint32_t*)(ident + 516);
     c->vwc = ident[525] & 1;
-    c->max_bytes = XFER_PAGES * 4096;
-    if (mdts && mdts < 5 && (4096u << mdts) < c->max_bytes) c->max_bytes = 4096u << mdts;
+    c->max_bytes=nvme_limits::max_bytes(mdts);
 
     if (!init_queue(*c, c->io, 1)) return 0;
-    Sqe cq{}; cq.cdw0 = 0x05; cq.prp1 = c->io.cq_phys; cq.cdw10 = (QSIZE - 1) << 16 | 1; cq.cdw11 = 1;
-    Sqe sq{}; sq.cdw0 = 0x01; sq.prp1 = c->io.sq_phys; sq.cdw10 = (QSIZE - 1) << 16 | 1; sq.cdw11 = (1u << 16) | 1;
+    Sqe cq{}; cq.cdw0 = 0x05; cq.prp1 = c->io.cq_phys; cq.cdw10 = (c->depth - 1) << 16 | 1; cq.cdw11 = 1;
+    Sqe sq{}; sq.cdw0 = 0x01; sq.prp1 = c->io.sq_phys; sq.cdw10 = (c->depth - 1) << 16 | 1; sq.cdw11 = (1u << 16) | 1;
     if (submit(*c, c->admin, cq) || submit(*c, c->admin, sq)) { log("I/O fronty nelze vytvorit"); return 0; }
 
     int found = 0;
     for (uint32_t nsid = 1; nsid <= nn && nsid <= 8; nsid++) {
         Sqe in{}; in.cdw0 = 0x06; in.nsid = nsid; in.prp1 = c->buf_phys; in.cdw10 = 0;
-        if (submit(*c, c->admin, in)) continue;
+        if(submit(*c,c->admin,in)){if(c->failed)break;continue;}
         auto* d = (const uint8_t*)pmm::phys_to_virt(c->buf_phys);
         uint64_t blocks = *(const uint64_t*)d;
         if (!blocks) continue;                            // inactive namespace
         uint8_t fmt = d[26] & 0xF;
         uint32_t lbaf = *(const uint32_t*)(d + 128 + 4 * fmt);
-        uint32_t shift = (lbaf >> 16) & 0xFF;
-        if (shift < 9 || shift > 12 || ((lbaf & 0xFFFF) != 0)) { log("namespace %u: format bloku %u B nepodporovan", nsid, 1u << shift); continue; }
+        uint32_t block_size;uint64_t sectors;
+        if(!nvme_limits::namespace_geometry(blocks,d[25],d[26],d[29],lbaf,block_size,sectors)){
+            log("namespace %u: unsupported block geometry",nsid);continue;
+        }
         auto* ns = new Namespace{};
-        ns->hc = c; ns->nsid = nsid; ns->block = 1u << shift;
+        ns->hc = c; ns->nsid = nsid; ns->block = block_size;
         ksnprintf(ns->dev.name, sizeof(ns->dev.name), "nvme%dn%u", index, nsid);
         ksnprintf(ns->dev.model, sizeof(ns->dev.model), "%s", c->model);
-        ns->dev.sectors = blocks * (ns->block / 512);
+        ns->dev.sectors = sectors;
         ns->dev.logical_block = ns->block;
         ns->dev.read = nvme_read;
         ns->dev.write = nvme_write;
