@@ -2,6 +2,7 @@
 // Copyright (c) 2026 EnoaSoft. All rights reserved.
 #pragma once
 #include <stdint.h>
+#include "../../common/pci_caps.h"
 
 namespace pci {
 
@@ -24,6 +25,7 @@ void     write32(const Device& d, uint8_t off, uint32_t v);
 uint16_t read16(const Device& d, uint8_t off);
 void     write16(const Device& d, uint8_t off, uint16_t v);
 
+pci_caps::Info capabilities(const Device& d); // read-only snapshot
 uint64_t bar_address(const Device& d, int bar);   // memory BARs (handles 64-bit)
 void     enable_bus_master(const Device& d);
 const char* class_name(uint8_t cls, uint8_t sub);

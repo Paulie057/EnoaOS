@@ -776,6 +776,27 @@ void cmd_hwreport(const char*){
         kprintf("PCI %02x:%02x.%x %04x:%04x class=%02x:%02x:%02x rev=%02x\n",
             d.bus,d.slot,d.func,d.vendor,d.device,d.class_code,d.subclass,d.prog_if,d.revision);
     }
+    unsigned express=0,msi=0,msix=0,pm=0,malformed=0;
+    for(int i=0;i<pci::count();i++){
+        const auto& d=pci::get(i);
+        auto caps=pci::capabilities(d);
+        if(caps.state==pci_caps::State::Malformed){++malformed;continue;}
+        if(caps.state!=pci_caps::State::Valid)continue;
+        if(caps.msi)++msi;
+        if(caps.msix)++msix;
+        if(caps.pm)++pm;
+        if(caps.express){
+            ++express;
+            kprintf("PCIe %02x:%02x.%x cap_version=%u type=%u MSI=%u MSI-X=%u PM=%u\n",
+                d.bus,d.slot,d.func,unsigned(caps.version),unsigned(caps.type),
+                unsigned(bool(caps.msi)),unsigned(bool(caps.msix)),unsigned(bool(caps.pm)));
+            if(caps.link_known)
+                kprintf("  PCIe link speed_code=%u width=x%u max_speed_code=%u max_width=x%u\n",
+                    unsigned(caps.speed),unsigned(caps.width),unsigned(caps.max_speed),unsigned(caps.max_width));
+        }
+    }
+    kprintf("PCI capabilities: express=%u msi=%u msix=%u pm=%u malformed=%u (read-only)\n",
+        express,msi,msix,pm,malformed);
     for(int i=0;i<block::count();i++){
         auto* d=block::get(i);
         if(d&&!d->parent)kprintf("DISK %s capacity_mib=%lu logical_sector=%u\n",d->name,

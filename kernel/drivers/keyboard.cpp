@@ -58,7 +58,9 @@ void deliver(uint8_t byte) {
 }
 
 void on_irq(InterruptFrame*) {
-    uint8_t status=cpu::inb(0x64);if(!(status&1))return;uint8_t byte=cpu::inb(0x60);
+    uint8_t status=cpu::inb(0x64);if(status==0xff||!(status&1))return;
+    uint8_t byte=cpu::inb(0x60);
+    if(status&0xc0)return; // discard controller parity/timeout errors
     if(status&0x20){mouse::receive(byte);return;}
     deliver(byte);
 }
@@ -69,7 +71,11 @@ namespace keyboard {
 
 void init() {
     // flush the controller buffer; bounded because machines without an i8042 read 0xFF here
-    for (int i = 0; i < 64 && (cpu::inb(0x64) & 1); i++) cpu::inb(0x60);
+    for(int i=0;i<64;i++){
+        uint8_t status=cpu::inb(0x64);
+        if(status==0xff||!(status&1))break;
+        cpu::inb(0x60);
+    }
     idt::set_handler(vector::KEYBOARD, on_irq);
     ioapic::route_isa_irq(1, vector::KEYBOARD);
 }

@@ -6,6 +6,13 @@ set -Eeuo pipefail
 image=$1; code=$2; vars=$3; out=$4
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
+# Preserve the failed assertion and guest output in Actions logs as well as artifacts.
+report_failure() {
+    local rc=$1 line=$2 command=$3
+    printf 'Hardware profile failed (exit=%s, line=%s): %s\n' "$rc" "$line" "$command" >&2
+    if [[ -n ${log:-} && -f $log ]]; then tail -n 100 "$log" >&2; fi
+}
+trap 'report_failure "$?" "$LINENO" "$BASH_COMMAND"' ERR
 mkdir -p "$out"
 qemu-system-x86_64 --version | tee "$out/qemu-version.txt"
 for profile in intel amd; do
@@ -24,6 +31,14 @@ for profile in intel amd; do
     grep -Eq 'ACPI platform=[a-z-]+ profile=[0-9]+ hw_reduced=[01] low_power_s0=[01]' "$log"
     grep -Eq 'PCIe MCFG windows=[1-9][0-9]* \(inventory only; ECAM access disabled\)' "$log"
     grep -Eq 'PCI functions=[1-9][0-9]* omitted=0' "$log"
+    # Q35 does not imply that every attached device has a PCIe capability.
+    # Intel's legacy e1000/SATA profile reports MSI but no PCIe endpoint.
+    grep -Eq 'PCI capabilities: express=[0-9]+ msi=[1-9][0-9]* msix=[0-9]+ pm=[0-9]+ malformed=0' "$log"
+    if [[ $profile == amd ]]; then
+        # The e1000e/NVMe profile must expose at least one PCIe function.
+        grep -Eq 'PCI capabilities: express=[1-9][0-9]* msi=[1-9][0-9]* msix=[0-9]+ pm=[0-9]+ malformed=0' "$log"
+        grep -Eq 'PCIe [0-9a-f]{2}:[0-9a-f]{2}\.[0-7] cap_version=[12] type=[0-9]+' "$log"
+    fi
     grep -Eq 'DISK (sata0|nvme0n1) capacity_mib=[1-9][0-9]* logical_sector=512' "$log"
     grep -Fq 'VFS: GPT boot partition identity available' "$log"
     if [[ $profile == intel ]]; then
@@ -32,6 +47,7 @@ for profile in intel amd; do
         grep -Fq 'HDA: no controller' "$log"
     else
         grep -Fq 'AuthenticAMD' "$log"
+        grep -Eq 'i8042: skipped \((firmware absent|unresponsive)\)' "$log"
         grep -Eq 'controller [0-9]+ queue depth=([2-9]|[1-5][0-9]|6[0-4])' "$log"
         if grep -Fq 'fenced:' "$log"; then cat "$log"; exit 1; fi
         grep -Fq 'HDA controllers=1 (detected only; driver pending)' "$log"

@@ -14,6 +14,10 @@ int main(){
     put(f+109,0x22,2);put(f+112,(1u<<20)|(1u<<21),4);
     auto p=power(f,sizeof f);
     assert(p.present&&p.boot_arch_known&&p.profile==2&&p.boot_arch==0x22&&p.reduced()&&p.low_power_s0());
+    assert(p.legacy_i8042_allowed());
+    put(f+109,0,2);assert(!power(f,sizeof f).legacy_i8042_allowed());
+    put(f+109,0x22,2);
+    assert(Power{}.legacy_i8042_allowed());
     assert(!strcmp(profile_name(p.profile),"mobile")&&!strcmp(profile_name(255),"unknown"));
     assert(!power(f,sizeof f-1).present);
     f[8]=1;assert(!power(f,sizeof f).boot_arch_known);f[0]=0;assert(!power(f,sizeof f).present);
