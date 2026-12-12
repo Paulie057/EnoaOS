@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-EnoaSoft-Source-Available
 // Copyright (c) 2026 EnoaSoft. All rights reserved.
 #include "../kernel/sys/security_session_store.h"
+#include "../kernel/sys/security_slots.h"
 #include <cassert>
 #include <cstdio>
 #include <cstring>
@@ -60,6 +61,18 @@ int main(){
     uint8_t conflict[sizeof blob],newer[sizeof blob],disabled_key[32]{};
     hex("454e4f41534947310700000000000000020000000000000044728293672287a2c58f89eba3c0d9c6264ada59611c9b6eb0a52726d9241a1e0907d0facc95a723b234f4fa155c06ee288dd060252b80507c51a9e1723ab6f1511cacefbefecd358bb1e373f3b63263be1514fe03c4232ff216a73f733fc1b6a1dd802a413fa6dee6c26de1d21d6c0a1225757c0b0abf004f8eeb5c09e831ae0388c92639b06fd5a53c42c9490bd64325b858b4f70dbf4a269752cbc89b01323cb692c8b535e9dbbc0cf37738770bb9b38a3163d620cd22cd54c46bfcd93907",conflict,sizeof conflict);
     hex("454e4f41534947310800000000000000020000000000000044728293672287a2c58f89eba3c0d9c6264ada59611c9b6eb0a52726d9241a1e0907d0facc95a723b234f4fa155c06ee288dd060252b80507c51a9e1723ab6f1511cacefbefecd358bb1e373f3b63263be1514fe03c4232ff216a73f733fc1b6a1dd802a413fa6dee6c26de1d21d6c0a1225757c0b0abf004f8eeb5c09e831ae5dc21ab7023b85204343fed0b107908c8e0b84d74ca1e18b323541a0a6a2f9a682a68e152b905242779925e41fa203c9ea2ab64db85b86f520355bf7a3097807",newer,sizeof newer);
+    SlotBytes a{blob,sizeof blob},b{newer,sizeof newer},c{conflict,sizeof conflict},broken{bad,sizeof bad};
+    assert(select_slots(a,b,key,0).choice==SlotChoice::B);
+    assert(select_slots(b,a,key,0).choice==SlotChoice::A);
+    assert(select_slots(a,a,key,7).choice==SlotChoice::A);
+    assert(select_slots(a,c,key,0).choice==SlotChoice::Conflict);
+    assert(select_slots(a,broken,key,0).choice==SlotChoice::A);
+    assert(select_slots(broken,b,key,0).choice==SlotChoice::B);
+    assert(select_slots({},b,key,8).sequence==8);
+    assert(select_slots(a,broken,key,8).choice==SlotChoice::None);
+    assert(select_slots(a,b,key,9).choice==SlotChoice::None);
+    assert(select_slots({},broken,key,0).choice==SlotChoice::None);
+    assert(select_slots({blob,sizeof blob-1},b,key,0).choice==SlotChoice::B);
     SessionStore disabled(disabled_key);
     assert(!disabled.enabled()&&disabled.install(blob,sizeof blob)==InstallStatus::Disabled);
     SessionStore store(key);
