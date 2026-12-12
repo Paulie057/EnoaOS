@@ -1300,10 +1300,75 @@ void restore_definition_slots(){
     if(a.data)kfree(const_cast<uint8_t*>(a.data));
     if(b.data)kfree(const_cast<uint8_t*>(b.data));
 }
+// Stage only to a fixed protected path, preserving the newest valid
+// on-disk copy. A lookup failure cannot authorize truncation: a missing
+// target uses exclusive creation, and an unreadable existing file aborts.
+bool probe_stage_slot(const char* path,security_defs::SlotBytes& bytes,bool& exists){
+    vfs::Inode node;
+    exists=vfs::lookup(path,node);
+    if(!exists)return true;
+    if(node.dir)return false;
+    if(node.size<security_defs::HEADER+security_defs::SIGNATURE||node.size>security_defs::MAX_BYTES)
+        return true; // recognized malformed size; no allocation
+    bytes=read_definition_slot(path);
+    return bytes.data!=nullptr;
+}
+struct DefinitionSlotOwner {
+    security_defs::SlotBytes bytes{};
+    ~DefinitionSlotOwner(){if(bytes.data)kfree(const_cast<uint8_t*>(bytes.data));}
+};
+void stage_definition_slot(const char* path){
+    using namespace security_defs;
+    DefinitionSlotOwner candidate,a,b,readback;
+    candidate.bytes=read_definition_slot(path);
+    if(!candidate.bytes.data){err("  secdb: CANDIDATE_READ_ERROR\n");return;}
+    constexpr const char* A="/etc/security-defs-a.bin";
+    constexpr const char* B="/etc/security-defs-b.bin";
+    bool ae=false,be=false;
+    if(!probe_stage_slot(A,a.bytes,ae)||!probe_stage_slot(B,b.bytes,be)){
+        err("  secdb: SLOT_READ_ERROR\n");return;
+    }
+    auto plan=plan_stage(candidate.bytes,a.bytes,ae,b.bytes,be,pinned_security_key,session_definitions.sequence());
+    if(plan.status!=StageStatus::Ready){
+        const char* result="NO_SAFE_SLOT";
+        switch(plan.status){
+        case StageStatus::InvalidFormat:result="INVALID_FORMAT";break;
+        case StageStatus::InvalidSignature:result="INVALID_SIGNATURE";break;
+        case StageStatus::Rollback:result="NON_NEWER_SEQUENCE";break;
+        case StageStatus::Conflict:result="SLOT_SEQUENCE_CONFLICT";break;
+        default:break;
+        }
+        kprintf("  secdb: %s\n",result);return;
+    }
+    bool target_a=plan.target==SlotChoice::A;
+    const char* target=target_a?A:B;
+    bool existed=target_a?ae:be;
+    int64_t written=-1;
+    {
+        fs_policy::Grant grant(fs_policy::SYSTEM);
+        uint32_t flags=vfs::O_WRITE|(existed?vfs::O_TRUNC:(vfs::O_CREATE|vfs::O_EXCL));
+        auto* file=vfs::open(target,flags);
+        if(file){
+            written=vfs::write(file,candidate.bytes.data,candidate.bytes.size);
+            vfs::close(file);
+        }
+    }
+    if(written!=int64_t(candidate.bytes.size)){err("  secdb: SLOT_WRITE_ERROR (active state unchanged)\n");return;}
+    readback.bytes=read_definition_slot(target);
+    if(!same_bytes(candidate.bytes,readback.bytes)){
+        err("  secdb: SLOT_READBACK_ERROR (active state unchanged)\n");return;
+    }
+    auto installed=session_definitions.install(readback.bytes.data,readback.bytes.size);
+    if(installed!=InstallStatus::Installed){
+        err("  secdb: SLOT_INSTALL_REJECTED\n");return;
+    }
+    kprintf("  secdb: STAGED_READBACK_OK slot=%s sequence=%lu entries=%u\n",target_a?"A":"B",session_definitions.sequence(),session_definitions.count());
+    kprintf("  secdb: experimental disk copy; power-loss durability not guaranteed\n");
+}
 void cmd_secdb(const char* arg){
     char mode[12],path[vfs::PATH_MAX];
     const char* p=arg;
-    if(!secdefs_token(p,mode,sizeof mode)){kprintf("  Pouziti: secdb status|restore|load DB|scan SOUBOR\n");return;}
+    if(!secdefs_token(p,mode,sizeof mode)){kprintf("  Pouziti: secdb status|restore|load DB|stage DB|scan SOUBOR\n");return;}
     while(*p==' ')++p;
     if(!strcmp(mode,"status")&&!*p){
         if(!session_definitions.enabled())kprintf("  secdb: DISABLED (no build-time key)\n");
@@ -1315,11 +1380,12 @@ void cmd_secdb(const char* arg){
         if(!session_definitions.enabled()){err("  secdb: DISABLED (no build-time key)\n");return;}
         restore_definition_slots();return;
     }
-    bool load=!strcmp(mode,"load"),scan=!strcmp(mode,"scan");
-    if((!load&&!scan)||!*p){err("  secdb: INVALID_ARGUMENT\n");return;}
+    bool load=!strcmp(mode,"load"),scan=!strcmp(mode,"scan"),stage=!strcmp(mode,"stage");
+    if((!load&&!scan&&!stage)||!*p){err("  secdb: INVALID_ARGUMENT\n");return;}
     if(!users::current()||!users::current()->admin){err("  secdb: pouze administrator\n");return;}
     if(!session_definitions.enabled()){err("  secdb: DISABLED (no build-time key)\n");return;}
     if(!resolve(p,path))return;
+    if(stage){stage_definition_slot(path);return;}
     if(load){
         vfs::Inode node;
         if(!vfs::lookup(path,node)||node.dir||node.size<security_defs::HEADER+security_defs::SIGNATURE||
@@ -1912,7 +1978,7 @@ const Cmd CMDS[] = {
     {"security", cmd_security, "Enoa Security: centrum ochrany (open|status)"},
     {"secscan",  cmd_secscan,  "Enoa Security: testovaci kontrola souboru"},
     {"secdefs",  cmd_secdefs,  "Enoa Security: lokalni diagnostika podpisu (verify|scan)"},
-    {"secdb", cmd_secdb, "Enoa Security: experimentální databáze (status|restore|load|scan)"},
+    {"secdb", cmd_secdb, "Enoa Security: experimentální databáze (status|restore|load|stage|scan)"},
     {"peimports",cmd_peimports,"EWCL staticke importy funkci PE (bez spusteni)"},
     {"pecheck",  cmd_pecheck,  "EWCL izolovane mapovani (move SOUBOR; bez spusteni)"},
     {"exeinfo",  cmd_exeinfo,  "inspekce ELF a Windows PE bez spusteni"},

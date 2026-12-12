@@ -42,7 +42,7 @@ for name in defs.pub foreign.pub defs.bin bad.bin; do
     mcopy -i "$disk@@1M" "$tmp/$name" "::/$name"
 done
 scenario=$'ci\nheslo1\nheslo1\nsecurity-pc\n\n{w:3}ci\nheslo1\n{w:4}{!sendkey ctrl-t}{w:1}'
-scenario+=$'console\n{w:1}security status\n{w:1}secdb status\n{w:1}secdb restore\n{w:1}secdb load /defs.bin\n{w:1}secscan /match.txt\n{w:2}secscan /other.txt\n{w:2}'
+scenario+=$'console\n{w:1}security status\n{w:1}secdb status\n{w:1}secdb restore\n{w:1}secdb load /defs.bin\n{w:1}secdb stage /defs.bin\n{w:1}secscan /match.txt\n{w:2}secscan /other.txt\n{w:2}'
 scenario+="{!screendump $tmp/security.ppm}{w:1}"
 scenario+=$'secscan /missing.txt\n{w:1}secscan /bin\n{w:1}secdefs verify /defs.pub /defs.bin\n{w:2}secdefs scan /defs.pub /defs.bin /other.txt\n{w:2}secdefs scan /defs.pub /defs.bin /match.txt\n{w:2}secdefs verify /foreign.pub /defs.bin\n{w:2}secdefs verify /defs.pub /bad.bin\n{w:2}hello\n{w:1}security\n{w:1}security open\n{w:2}/match.txt\n{w:2}'
 python3 scripts/qemu-scenario.py "$tmp/session" --disk "$disk" \
@@ -58,7 +58,7 @@ with Image.open(sys.argv[1]) as im:
     im.save(sys.argv[2])
 PY
 grep -Fq '=== Enoa Security ===' "$out.serial.txt"
-test "$(grep -Fc 'secdb: DISABLED (no build-time key)' "$out.serial.txt")" -eq 3
+test "$(grep -Fc 'secdb: DISABLED (no build-time key)' "$out.serial.txt")" -eq 4
 grep -Fq 'Ochrana v realnem case: neni aktivni' "$out.serial.txt"
 grep -Fq 'Enoa Security: TEST_SIGNATURE_MATCH (22 bytes)' "$out.serial.txt"
 grep -Fq 'Enoa Security: NO_KNOWN_MATCH (22 bytes)' "$out.serial.txt"

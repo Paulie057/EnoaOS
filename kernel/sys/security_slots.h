@@ -34,4 +34,41 @@ inline Selection select_slots(SlotBytes a,SlotBytes b,const uint8_t* key,uint64_
     r.sequence=use_a?x.sequence():y.sequence();
     return r;
 }
+
+enum class StageStatus { Ready, InvalidFormat, InvalidSignature, Rollback, Conflict, NoSafeSlot };
+struct StagePlan {
+    StageStatus status=StageStatus::NoSafeSlot;
+    SlotChoice target=SlotChoice::None;
+    uint64_t sequence=0;
+};
+// Plan against ALL authentic on-disk versions, not just versions eligible
+// for restoration in the current session. A strictly newer update is required.
+// If both existing copies are invalid, refuse to overwrite either blindly.
+inline StagePlan plan_stage(SlotBytes candidate,SlotBytes a,bool a_exists,
+                            SlotBytes b,bool b_exists,const uint8_t* key,uint64_t session_floor){
+    StagePlan r;
+    Verified next;
+    switch(verify(candidate.data,candidate.size,key,0,next)){
+    case Status::Format:r.status=StageStatus::InvalidFormat;return r;
+    case Status::Signature:r.status=StageStatus::InvalidSignature;return r;
+    case Status::Rollback:r.status=StageStatus::Rollback;return r;
+    case Status::Valid:break;
+    }
+    auto disk=select_slots(a,b,key,0);
+    if(disk.choice==SlotChoice::Conflict){r.status=StageStatus::Conflict;return r;}
+    if(next.sequence()<=session_floor||next.sequence()<=disk.sequence){
+        r.status=StageStatus::Rollback;return r;
+    }
+    if(disk.choice==SlotChoice::A)r.target=SlotChoice::B;
+    else if(disk.choice==SlotChoice::B)r.target=SlotChoice::A;
+    else if(!a_exists)r.target=SlotChoice::A;
+    else if(!b_exists)r.target=SlotChoice::B;
+    else return r;
+    r.status=StageStatus::Ready;r.sequence=next.sequence();return r;
+}
+inline bool same_bytes(SlotBytes a,SlotBytes b){
+    if(!a.data||!b.data||a.size!=b.size)return false;
+    for(size_t i=0;i<a.size;i++)if(a.data[i]!=b.data[i])return false;
+    return true;
+}
 }
