@@ -22,6 +22,8 @@
 #include "drivers/audio.h"
 #include "drivers/pci.h"
 #include "fs/vfs.h"
+#include "fs/fat32.h"
+#include "fs/exfat.h"
 #include "drivers/rtc.h"
 #include "sys/users.h"
 #include "sys/license.h"
@@ -762,6 +764,32 @@ void cmd_disks(const char*) {
     }
     if (auto* fs = vfs::root_fs())
         kprintf("  / = %s (%s), %lu MiB, volne %lu MiB\n", vfs::root_source(), fs->type(), fs->total_bytes() >> 20, fs->free_bytes() >> 20);
+}
+
+// Explicit read-only mount of a native 4Kn NVMe partition. USB media is
+// handled by xHCI hotplug; do not install a second mount for a USB device.
+void cmd_mountro(const char* arg){
+    const auto* u=users::current();
+    if(!u||!u->admin){err("  mountro: jen administrator\n");return;}
+    auto* d=*arg?block::find(arg):nullptr;
+    if(!d||!d->parent||strncmp(d->parent->name,"nvme",4)||
+       d->logical_block!=4096||d->write){
+        err("  pouziti: mountro NVME-4KN-ODDIL\n");return;
+    }
+    char path[40];
+    ksnprintf(path,sizeof(path),"/media/%s",d->name);
+    vfs::Inode existing;
+    if(vfs::lookup(path,existing)&&!existing.dir){err("  mountro: cesta neni adresar\n");return;}
+    auto* fs=fat32::probe(d)?fat32::mount(d):exfat::probe(d)?exfat::mount(d):nullptr;
+    if(!fs||fs->writable()){
+        delete fs;err("  mountro: nepodporovany souborovy system\n");return;
+    }
+    fs_policy::Grant grant(fs_policy::MOUNTS);
+    int e=installer::mkdir_p(path);
+    if(e||!vfs::mount(path,fs,d->name)){
+        delete fs;err("  mountro: pripojeni selhalo\n");return;
+    }
+    kprintf("  mountro: %s (%s) -> %s read-only\n",d->name,fs->type(),path);
 }
 
 void cmd_hwreport(const char*){
@@ -1772,6 +1800,7 @@ const Cmd CMDS[] = {
     {"install",  cmd_install,  "instalace z ISO na disk (live rezim)"},
     {"update",   cmd_update,   "aktualizace systemu (status, apply, rollback)"},
     {"disks",    cmd_disks,    "disky, oddily, souborovy system"},
+    {"mountro",  cmd_mountro,  "pripoji 4Kn NVMe oddil pouze pro cteni (admin)"},
     {"hwreport", cmd_hwreport, "read-only hardware report pro fyzicke PC"},
     {"lspci",    cmd_lspci,    "zarizeni na PCI"},
     {"run",      [](const char* a) { run_program(a, false); }, "spust program z /bin (Ctrl+C ukonci)"},
