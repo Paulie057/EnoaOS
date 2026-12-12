@@ -146,6 +146,8 @@ struct Device {
     uint8_t cls, sub, proto, iface, config;
     Kind kind;
     volatile bool xfer_done; uint32_t xfer_code, xfer_left;
+    bool xfer_pending;
+    uint64_t xfer_setup_trb,xfer_data_trb,xfer_status_trb;
     // HID
     uint8_t dci; Ring intr;
     uint16_t report_len;
@@ -234,7 +236,24 @@ void process_events(Controller& c) {
             Device* d = device_of(c, control >> 24);
             uint32_t ep = (control >> 16) & 0x1F;
             if (!d) continue;
-            if (ep == 1) { d->xfer_code = status >> 24; d->xfer_left = status & 0xFFFFFF; d->xfer_done = true; }
+            if(ep==1){
+                if(!d->xfer_pending||d->io_failed)continue;
+                uint32_t code=status>>24,left=status&0xffffff;
+                // A short IN data stage can report before the status stage.
+                // Keep its residual, but wait for the status TRB before reuse.
+                if(d->xfer_data_trb&&param==d->xfer_data_trb&&code==CC_SHORT){
+                    d->xfer_left=left;continue;
+                }
+                if(param==d->xfer_status_trb){
+                    d->xfer_code=code;
+                    if(left>d->xfer_left)d->xfer_left=left;
+                }else if((param==d->xfer_setup_trb||param==d->xfer_data_trb)&&code!=CC_SUCCESS){
+                    d->xfer_code=code;d->xfer_left=left;
+                }else{
+                    d->io_failed=true;d->xfer_code=0;
+                }
+                d->xfer_done=true;d->xfer_pending=false;
+            }
             else if (d->kind == K_STORAGE && (ep == d->in_dci || ep == d->out_dci)) {
                 d->bulk_code = status >> 24; d->bulk_left = status & 0xFFFFFF; d->bulk_dci = (uint8_t)ep; d->bulk_done = true;
             } else if (ep == d->dci && d->kind != K_HUB) handle_report(*d, status >> 24, status & 0xFFFFFF);
@@ -320,21 +339,28 @@ bool reset_ep(Device& d, uint32_t dci, Ring& ring) {
     return command(c, ring.current() | ring.cycle, (T_SET_DEQUEUE << 10) | (d.slot << 24) | (dci << 16)) == CC_SUCCESS;
 }
 
-int control(Device& d, uint8_t type, uint8_t req, uint16_t value, uint16_t index, uint16_t len) {
+int control(Device& d, uint8_t type, uint8_t req, uint16_t value, uint16_t index, uint16_t len,uint16_t min_reply=0xffff) {
     Controller& c = *d.hc;
     if(c.fenced||d.io_failed||len>2048)return -1;
     bool in = type & D_IN;
+    if(min_reply==0xffff)min_reply=len;
+    if(min_reply>len)return -1;
+    if(in&&len)memset(d.buf,0,len);
     uint64_t setup = type | (uint64_t)req << 8 | (uint64_t)value << 16 | (uint64_t)index << 32 | (uint64_t)len << 48;
     uint32_t trt = len ? (in ? 3 : 2) : 0;
-    d.xfer_done = false;
-    d.ep0.push(setup, 8, (T_SETUP << 10) | (1 << 6) | (trt << 16));
-    if (len) d.ep0.push(d.buf_phys, len, (T_DATA << 10) | (in ? 1u << 16 : 0));
-    d.ep0.push(0, 0, (T_STATUS << 10) | TRB_IOC | ((len && in) ? 0 : 1u << 16));
+    d.xfer_done=false;d.xfer_left=0;d.xfer_pending=true;
+    d.xfer_setup_trb=d.ep0.push(setup,8,(T_SETUP<<10)|(1<<6)|(trt<<16));
+    d.xfer_data_trb=len?d.ep0.push(d.buf_phys,len,(T_DATA<<10)|(in?((1u<<16)|TRB_ISP):0)):0;
+    d.xfer_status_trb=d.ep0.push(0,0,(T_STATUS<<10)|TRB_IOC|((len&&in)?0:1u<<16));
     c.db[d.slot] = 1;
-    if(!wait_flag(c,d.xfer_done,1000)){d.io_failed=true;return -1;}
-    // Existing callers expect a complete control reply, not stale tail bytes.
-    if(d.xfer_code==CC_SUCCESS&&d.xfer_left==0)return 0;
-    if(d.xfer_code==CC_SHORT){d.io_failed=true;return -1;}
+    if(!wait_flag(c,d.xfer_done,1000)){d.xfer_pending=false;d.io_failed=true;return -1;}
+    if(d.io_failed)return -1;
+    if(d.xfer_code==CC_SUCCESS||d.xfer_code==CC_SHORT){
+        // Reject undersized replies without reading stale bytes. Hubs have
+        // variable-length descriptors, so their caller supplies a minimum.
+        if(d.xfer_left<=len&&len-d.xfer_left>=min_reply)return 0;
+        return -1;
+    }
     if(d.xfer_code==CC_STALL){if(!reset_ep(d,1,d.ep0))d.io_failed=true;}
     else d.io_failed=true;      // xHCI halts EP0 on a stall
     return -(int)d.xfer_code;
@@ -789,6 +815,7 @@ void setup_hid(Device& d, uint8_t ep_addr, uint16_t ep_mps, uint8_t interval) {
     d.kind = d.proto == 1 ? K_KEYBOARD : K_MOUSE;
     control(d, D_CLASS | D_IFACE, 0x0B, 0, d.iface, 0);       // SET_PROTOCOL boot
     if (d.kind == K_KEYBOARD) control(d, D_CLASS | D_IFACE, 0x0A, 0, d.iface, 0);   // SET_IDLE: reports on change only
+    if(d.io_failed||c.fenced)return;
     d.dci = (uint8_t)((ep_addr & 0xF) * 2 + 1);
     if (!d.intr.init(c.ac64)) return;
     begin_configure(d);
@@ -807,7 +834,8 @@ void setup_hub(Device& d, uint8_t int_addr, uint16_t int_mps, uint8_t int_interv
     d.hub_ss = d.speed >= 4;
     if (d.depth >= 5) { log("%s: hub je prilis hluboko ve strome", where(d)); return; }
     if (d.hub_ss) control(d, D_CLASS, 12, d.depth, 0, 0);     // SET_HUB_DEPTH
-    if (control(d, D_IN | D_CLASS, 6, d.hub_ss ? 0x2A00 : 0x2900, 0, 12)) { log("%s: deskriptor hubu nelze precist", where(d)); return; }
+    if (control(d, D_IN | D_CLASS, 6, d.hub_ss ? 0x2A00 : 0x2900, 0, 12, d.hub_ss?12:7)) { log("%s: deskriptor hubu nelze precist", where(d)); return; }
+    if(d.buf[0]<(d.hub_ss?12:7)||d.buf[1]!=(d.hub_ss?0x2a:0x29))return;
     d.hub_ports = d.buf[2] > 15 ? 15 : d.buf[2];
     uint16_t chars = (uint16_t)(d.buf[3] | d.buf[4] << 8);
     uint32_t power_ms = d.buf[5] * 2u;
