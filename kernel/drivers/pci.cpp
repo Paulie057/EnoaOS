@@ -2,19 +2,34 @@
 // Copyright (c) 2026 EnoaSoft. All rights reserved.
 #include "pci.h"
 #include "../arch/x86_64/cpu.h"
+#include "../lib/spinlock.h"
 
 namespace {
 constexpr int MAX_DEV = 256;
 pci::Device devices[MAX_DEV];
 int n_devices;
 unsigned n_omitted;
+// Configuration mechanism #1 has one shared address latch (CF8).
+// Hold this lock across the address and data port operations on every CPU.
+SpinLock config_lock;
 
 uint32_t cfg_addr(uint8_t bus, uint8_t slot, uint8_t func, uint8_t off) {
     return 0x80000000u | (bus << 16) | (slot << 11) | (func << 8) | (off & 0xFC);
 }
-uint32_t raw_read(uint8_t bus, uint8_t slot, uint8_t func, uint8_t off) {
+uint32_t raw_read_locked(uint8_t bus, uint8_t slot, uint8_t func, uint8_t off) {
     cpu::outl(0xCF8, cfg_addr(bus, slot, func, off));
     return cpu::inl(0xCFC);
+}
+uint32_t raw_read(uint8_t bus, uint8_t slot, uint8_t func, uint8_t off) {
+    SpinGuard guard(config_lock);
+    return raw_read_locked(bus, slot, func, off);
+}
+uint32_t read_locked(const pci::Device& d, uint8_t off) {
+    return raw_read_locked(d.bus, d.slot, d.func, off);
+}
+void write_word_locked(const pci::Device& d, uint8_t off, uint16_t value) {
+    cpu::outl(0xCF8, cfg_addr(d.bus, d.slot, d.func, off));
+    cpu::outw(uint16_t(0xCFC + (off & 2)), value);
 }
 
 void probe(uint8_t bus, uint8_t slot, uint8_t func) {
@@ -58,6 +73,7 @@ const Device* find_class(uint8_t cls, uint8_t sub, uint8_t prog_if, int nth) {
 
 uint32_t read32(const Device& d, uint8_t off) { return raw_read(d.bus, d.slot, d.func, off); }
 void write32(const Device& d, uint8_t off, uint32_t v) {
+    SpinGuard guard(config_lock);
     cpu::outl(0xCF8, cfg_addr(d.bus, d.slot, d.func, off));
     cpu::outl(0xCFC, v);
 }
@@ -65,20 +81,23 @@ uint16_t read16(const Device& d, uint8_t off) { return (uint16_t)(read32(d, off)
 void write16(const Device& d, uint8_t off, uint16_t v) {
     // A dword read-modify-write of the command register can clear W1C
     // status bits in the neighboring halfword. Use a real PCI word write.
-    cpu::outl(0xCF8,cfg_addr(d.bus,d.slot,d.func,off));
-    cpu::outw(uint16_t(0xCFC+(off&2)),v);
+    SpinGuard guard(config_lock);
+    write_word_locked(d, off, v);
 }
 
 uint64_t bar_address(const Device& d, int bar) {
-    uint32_t lo = read32(d, 0x10 + bar * 4);
+    SpinGuard guard(config_lock);
+    uint32_t lo = read_locked(d, 0x10 + bar * 4);
     if (lo & 1) return lo & ~3u;                                  // I/O BAR
     uint64_t addr = lo & ~0xFu;
-    if (((lo >> 1) & 3) == 2) addr |= (uint64_t)read32(d, 0x14 + bar * 4) << 32;   // 64-bit
+    if (((lo >> 1) & 3) == 2) addr |= (uint64_t)read_locked(d, 0x14 + bar * 4) << 32;   // 64-bit
     return addr;
 }
 
 void enable_bus_master(const Device& d) {
-    write16(d, 0x04, read16(d, 0x04) | (1 << 1) | (1 << 2));     // memory space + bus master
+    SpinGuard guard(config_lock);
+    const uint16_t command = uint16_t(read_locked(d, 0x04));
+    write_word_locked(d, 0x04, command | (1 << 1) | (1 << 2)); // memory space + bus master
 }
 
 const char* class_name(uint8_t c, uint8_t s) {
