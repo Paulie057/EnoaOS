@@ -24,7 +24,7 @@ for profile in intel amd; do
     scenario=$'ci\nheslo1\nheslo1\nhardware-pc\n\n{w:4}ci\nheslo1\n{w:5}{!sendkey ctrl-t}{w:1}hwreport\n{w:3}'
     scenario+=$'{log:20:=== END ENOA HARDWARE REPORT ===}audio hda\n'
     if [[ $profile == amd ]]; then
-        scenario+=$'{log:30:HDA output inventory}'
+        scenario+=$'{log:45:HDA topology}'
     else
         scenario+=$'{log:20:HDA: no controller}'
     fi
@@ -62,7 +62,9 @@ for profile in intel amd; do
         grep -Eq 'HDA converter [0-9]+:[0-9]+: rates=[0-9a-f]{8} formats=[0-9a-f]{8} analog_pcm48_s16=1' "$log"
         grep -Eq 'HDA pin [0-9]+:[0-9]+: .*output=1 .*analog_candidate=1' "$log"
         grep -Eq 'HDA output inventory [0-9]+:[0-9]+: analog_pins=[1-9][0-9]* pcm48_s16_converters=[1-9][0-9]*' "$log"
-        if grep -Eq 'final reset timeout|query stopped|invalid widget range|invalid widget capabilities|invalid pin capabilities|discovery budget exhausted' "$log"; then cat "$log"; exit 1; fi
+        grep -Eq 'HDA route candidate [0-9]+:[0-9]+ <- converter [0-9]+ hops=[1-9][0-9]*' "$log"
+        grep -Eq 'HDA topology [0-9]+:[0-9]+: analog_routes=[1-9][0-9]* complete=1' "$log"
+        if grep -Eq 'final reset timeout|query stopped|invalid widget range|invalid widget capabilities|invalid pin capabilities|invalid/incomplete connection list|discovery budget exhausted' "$log"; then cat "$log"; exit 1; fi
     fi
     if grep -Fq 'KERNEL PANIC' "$log"; then cat "$log"; exit 1; fi
 done
