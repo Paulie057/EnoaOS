@@ -3,6 +3,7 @@
 #pragma once
 #include <stdint.h>
 #include "../../../common/bootinfo.h"
+#include "../../../common/platform_acpi.h"
 
 // ACPI table discovery: MADT (CPUs, IOAPICs, IRQ overrides) and FADT (power off).
 namespace acpi {
@@ -33,6 +34,8 @@ struct Info {
     uint32_t override_count;
     Override overrides[16];
     bool     has_s5;
+    platform_acpi::Power power;
+    platform_acpi::Mcfg mcfg;
     uint32_t table_count;
     char     tables[32][5];
 };
