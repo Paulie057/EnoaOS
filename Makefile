@@ -686,3 +686,9 @@ test-wallpaper-bmp:
 	mkdir -p $(BUILD)/tests
 	$(CXX) -std=c++20 -O2 -Wall -Wextra tests/wallpaper_bmp_test.cpp -o $(BUILD)/tests/wallpaper_bmp_test
 	$(BUILD)/tests/wallpaper_bmp_test
+
+.PHONY: test-activation-claim
+test-activation-claim:
+	@mkdir -p $(BUILD)/tests
+	$(CXX) -std=c++20 -O2 -Wall -Wextra -Werror tests/activation_claim_test.cpp -o $(BUILD)/tests/activation_claim_test
+	$(BUILD)/tests/activation_claim_test

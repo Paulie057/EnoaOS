@@ -294,6 +294,10 @@ jobs:
         run: make test-crypto
       - name: License tool round trip
         run: make test-license
+      - name: Activation claim and concurrent seat integrity
+        run: |
+          make test-activation-claim
+          python3 server/activation/test_activation.py
 
   checks:
     name: Repository checks
