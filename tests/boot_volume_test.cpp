@@ -60,5 +60,21 @@ int main(){
     assert(validate_gpt_entries(entries,sizeof entries,3,127,1000,34,966)==GptEntries::Layout);
     assert(validate_gpt_entries(entries,sizeof entries,1025,128,1000,34,966)==GptEntries::Layout);
     assert(validate_gpt_entries(entries,sizeof entries,3,128,1000,967,966)==GptEntries::Layout);
-    std::puts("PASS: bounded firmware GPT identity and whole-table integrity validation");
+    uint64_t native=0,start=0,length=0;unsigned units=0;
+    assert(native_geometry(131072,4096,native,units)&&native==16384&&units==8);
+    assert(native_geometry(131072,512,native,units)&&native==131072&&units==1);
+    assert(native_geometry(131072,0,native,units)&&units==1);
+    assert(!native_geometry(131073,4096,native,units));
+    assert(!native_geometry(16,4096,native,units));
+    assert(!native_geometry(131072,2048,native,units));
+    assert(native_partition(131072,4096,256,1023,start,length)&&start==2048&&length==6144);
+    assert(native_partition(131072,512,256,1023,start,length)&&start==256&&length==768);
+    assert(!native_partition(131072,4096,256,16384,start,length));
+    assert(!native_partition(131072,4096,1023,256,start,length));
+    assert(!native_partition(131072,4096,0,1,start,length));
+    assert(native_partition(UINT64_MAX-7,4096,1,(UINT64_MAX-7)/8-1,start,length)&&
+           start==8&&length==UINT64_MAX-15);
+    assert(installer_sector_supported(0)&&installer_sector_supported(512));
+    assert(!installer_sector_supported(4096)&&!installer_sector_supported(2048));
+    std::puts("PASS: bounded firmware GPT identity, whole-table integrity and native LBA translation");
 }
