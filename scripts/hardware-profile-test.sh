@@ -63,6 +63,7 @@ for profile in intel amd; do
         grep -Eq 'HDA pin [0-9]+:[0-9]+: .*output=1 .*analog_candidate=1' "$log"
         grep -Eq 'HDA output inventory [0-9]+:[0-9]+: analog_pins=[1-9][0-9]* pcm48_s16_converters=[1-9][0-9]*' "$log"
         grep -Eq 'HDA route candidate [0-9]+:[0-9]+ <- converter [0-9]+ hops=[1-9][0-9]*' "$log"
+        grep -Eq 'HDA route step: nid=[1-9][0-9]* input=[0-9]+ source=[1-9][0-9]*' "$log"
         grep -Eq 'HDA topology [0-9]+:[0-9]+: analog_routes=[1-9][0-9]* complete=1' "$log"
         if grep -Eq 'final reset timeout|query stopped|invalid widget range|invalid widget capabilities|invalid pin capabilities|invalid/incomplete connection list|discovery budget exhausted' "$log"; then cat "$log"; exit 1; fi
     fi
