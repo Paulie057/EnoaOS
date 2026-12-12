@@ -6,7 +6,7 @@ namespace audio {
 void init();
 bool available();
 unsigned hda_count(); // detected PCI HD Audio controllers; no playback support
-void probe_hda(); // explicit diagnostic; no DMA or playback
+void probe_hda(bool playback_test=false); // diagnostic; opt-in emulated-codec PCM test
 bool busy();
 const char* status();
 bool play_async(const char* path);
