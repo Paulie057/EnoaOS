@@ -22,7 +22,7 @@ for profile in intel amd; do
         args=(--nvme "$tmp/$profile.img" --cpu-model Opteron_G3 --smp 4 --mem 2048 --nic e1000e --usb --no-ps2 --hda)
     fi
     scenario=$'ci\nheslo1\nheslo1\nhardware-pc\n\n{w:4}ci\nheslo1\n{w:5}{!sendkey ctrl-t}{w:1}hwreport\n{w:3}'
-    scenario+=$'{log:20:=== END ENOA HARDWARE REPORT ===}audio hda\n'
+    scenario+=$'{log:20:=== END ENOA HARDWARE REPORT ===}{w:1}power timer\n{log:20:ACPI PM timer: advanced ticks=}{w:1}audio hda\n'
     if [[ $profile == amd ]]; then
         scenario+=$'{log:45:HDA topology}{w:2}audio hdatest\n{log:60:HDA test: PCM DMA complete, stopped and pages released}'
     else
@@ -34,6 +34,8 @@ for profile in intel amd; do
     grep -Fq '=== ENOA HARDWARE REPORT v1 ===' "$log"
     grep -Fq '=== END ENOA HARDWARE REPORT ===' "$log"
     grep -Eq 'ACPI platform=[a-z-]+ profile=[0-9]+ hw_reduced=[01] low_power_s0=[01]' "$log"
+    grep -Eq 'ACPI fixed power: reset=(io|memory|absent|invalid|unsupported) sleep_control=absent sleep_status=absent pm_timer=io timer_bits=(24|32)' "$log"
+    grep -Eq 'ACPI PM timer: advanced ticks=[1-9][0-9]* bits=(24|32) \(read-only\)' "$log"
     grep -Eq 'PCIe MCFG windows=[1-9][0-9]* \(inventory only; ECAM access disabled\)' "$log"
     grep -Eq 'PCI functions=[1-9][0-9]* omitted=0' "$log"
     # Q35 does not imply that every attached device has a PCIe capability.
