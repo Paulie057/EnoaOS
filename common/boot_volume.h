@@ -49,4 +49,42 @@ inline uint32_t crc32(const uint8_t* bytes,uint64_t size,bool header=false){
 inline bool partition_bounds(uint64_t sectors,uint64_t first,uint64_t last){
     return first>0&&first<=last&&last<sectors;
 }
+enum class GptEntries { Valid, Layout, Bounds, ZeroGuid, DuplicateGuid, Overlap };
+inline uint64_t read_le64(const uint8_t* p){
+    uint64_t v=0;for(unsigned i=0;i<8;i++)v|=uint64_t(p[i])<<(8*i);return v;
+}
+// Validate the entire bounded, CRC-checked primary table before publishing
+// any partition. Unused entries (zero type GUID) are ignored. Inclusive LBAs.
+inline GptEntries validate_gpt_entries(const uint8_t* data,uint64_t bytes,
+                                      uint32_t count,uint32_t stride,
+                                      uint64_t sectors,uint64_t first_usable,uint64_t last_usable){
+    if(!data||!count||count>1024||stride<128||stride>4096||(stride&(stride-1))||
+       uint64_t(count)*stride>bytes||!partition_bounds(sectors,first_usable,last_usable))
+        return GptEntries::Layout;
+    for(uint32_t i=0;i<count;i++){
+        const auto* a=data+uint64_t(i)*stride;
+        if(!nonzero(a,16))continue;
+        uint64_t first=read_le64(a+32),last=read_le64(a+40);
+        if(!partition_bounds(sectors,first,last)||first<first_usable||last>last_usable)
+            return GptEntries::Bounds;
+        if(!nonzero(a+16,16))return GptEntries::ZeroGuid;
+        for(uint32_t j=0;j<i;j++){
+            const auto* b=data+uint64_t(j)*stride;
+            if(!nonzero(b,16))continue;
+            if(equal(a+16,b+16,16))return GptEntries::DuplicateGuid;
+            if(first<=read_le64(b+40)&&read_le64(b+32)<=last)return GptEntries::Overlap;
+        }
+    }
+    return GptEntries::Valid;
+}
+inline const char* gpt_entries_error(GptEntries e){
+    switch(e){
+    case GptEntries::Layout:return "invalid table layout";
+    case GptEntries::Bounds:return "partition outside usable LBAs";
+    case GptEntries::ZeroGuid:return "zero partition GUID";
+    case GptEntries::DuplicateGuid:return "duplicate partition GUID";
+    case GptEntries::Overlap:return "overlapping partitions";
+    default:return "valid";
+    }
+}
 }

@@ -59,13 +59,17 @@ bool is_fat(const uint8_t* s) {
 }
 
 void scan(BlockDevice* disk) {
+    // Partition LBAs are interpreted as 512-byte sectors below.
+    if(disk->logical_block>512){
+        kprintf("BLOCK: %s partition scan unsupported logical sector size\n",disk->name);
+        return;
+    }
     auto* sec = (uint8_t*)kmalloc(block::SECTOR * 2);
     if (!sec)return;
     if (!block::read(disk, 0, 2, sec)) { kfree(sec); return; }
 
     auto* gpt = (GptHeader*)(sec + 512);
     if (!memcmp(gpt->sig, "EFI PART", 8)) {
-        if(disk->logical_block>512){kfree(sec);return;}
         uint32_t esize = gpt->entry_size, count = gpt->entry_count;
         // Current GPT parser supports 512-byte logical sectors only.
         if(!count||count>1024||esize<128||esize>4096||(esize&(esize-1))||gpt->header_size<92||gpt->header_size>512||
@@ -78,14 +82,18 @@ void scan(BlockDevice* disk) {
         if (!ents){kfree(sec);return;}
         if (block::read(disk, gpt->entries_lba, secs, ents)&&
             boot_volume::crc32(ents,uint64_t(count)*esize)==gpt->entries_crc) {
+            auto valid=boot_volume::validate_gpt_entries(ents,uint64_t(count)*esize,count,esize,
+                        disk->sectors,gpt->first_usable,gpt->last_usable);
+            if(valid!=boot_volume::GptEntries::Valid){
+                kprintf("GPT: %s rejected (%s)\n",disk->name,boot_volume::gpt_entries_error(valid));
+                kfree(ents);kfree(sec);return;
+            }
             for (uint32_t i = 0; i < count; i++) {
                 auto* e = (GptEntry*)(ents + i * esize);
                 static const uint8_t zero[16] = {};
                 if (!memcmp(e->type, zero, 16)) continue;
                 const char* t = !memcmp(e->type, ESP_GUID, 16) ? "EFI System" :
                                 !memcmp(e->type, BDP_GUID, 16) ? "Basic data" : "GPT";
-                if(!boot_volume::partition_bounds(disk->sectors,e->first,e->last)||
-                   e->first<gpt->first_usable||e->last>gpt->last_usable||!boot_volume::nonzero(e->guid,16))continue;
                 add_partition(disk, int(i)+1, e->first, e->last - e->first + 1, t,e->guid);
             }
         }
@@ -93,6 +101,11 @@ void scan(BlockDevice* disk) {
     } else if (is_fat(sec)) {
         // "superfloppy": filesystem directly on the disk, no partition table
     } else if (sec[510] == 0x55 && sec[511] == 0xAA) {
+        // Protective MBR is not a usable partition table if GPT is missing.
+        for(int i=0;i<4;i++)if(sec[446+i*16+4]==0xee){
+            kprintf("GPT: %s rejected (missing primary header)\n",disk->name);
+            kfree(sec);return;
+        }
         for (int i = 0; i < 4; i++) {
             const uint8_t* e = sec + 446 + i * 16;
             uint8_t type = e[4];

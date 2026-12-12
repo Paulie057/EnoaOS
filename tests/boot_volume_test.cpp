@@ -36,5 +36,29 @@ int main(){
     header[16]=1;header[17]=2;header[18]=3;header[19]=4;
     assert(crc32(header,sizeof header,true)==crc);
     header[20]=1;assert(crc32(header,sizeof header,true)!=crc);
-    std::puts("PASS: bounded firmware GPT identity parser and partition range validation");
+    uint8_t entries[3*128]{};
+    auto put=[](uint8_t* p,uint64_t n){for(unsigned i=0;i<8;i++)p[i]=uint8_t(n>>(8*i));};
+    auto entry=[&](unsigned i,unsigned guid,uint64_t first,uint64_t last){
+        auto* p=entries+i*128;memset(p,0,128);p[0]=1;p[16]=uint8_t(guid);
+        put(p+32,first);put(p+40,last);
+    };
+    auto validate=[&](){return validate_gpt_entries(entries,sizeof entries,3,128,1000,34,966);};
+    entry(0,1,100,199);entry(1,2,34,99);
+    assert(validate()==GptEntries::Valid);
+    entry(1,2,34,100);assert(validate()==GptEntries::Overlap);
+    entry(1,2,110,120);assert(validate()==GptEntries::Overlap);
+    entry(1,2,34,200);assert(validate()==GptEntries::Overlap);
+    entry(1,1,200,300);assert(validate()==GptEntries::DuplicateGuid);
+    entry(1,0,200,300);assert(validate()==GptEntries::ZeroGuid);
+    entry(1,2,200,967);assert(validate()==GptEntries::Bounds);
+    entry(1,2,33,99);assert(validate()==GptEntries::Bounds);
+    entry(1,2,200,199);assert(validate()==GptEntries::Bounds);
+    entry(1,2,200,966);assert(validate()==GptEntries::Valid);
+    entry(2,3,300,301);assert(validate()==GptEntries::Overlap);
+    entries[256]=0;assert(validate()==GptEntries::Valid);
+    assert(validate_gpt_entries(entries,sizeof entries-1,3,128,1000,34,966)==GptEntries::Layout);
+    assert(validate_gpt_entries(entries,sizeof entries,3,127,1000,34,966)==GptEntries::Layout);
+    assert(validate_gpt_entries(entries,sizeof entries,1025,128,1000,34,966)==GptEntries::Layout);
+    assert(validate_gpt_entries(entries,sizeof entries,3,128,1000,967,966)==GptEntries::Layout);
+    std::puts("PASS: bounded firmware GPT identity and whole-table integrity validation");
 }
