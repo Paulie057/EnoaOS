@@ -73,6 +73,20 @@ int main(){
     assert(select_slots(a,b,key,9).choice==SlotChoice::None);
     assert(select_slots({},broken,key,0).choice==SlotChoice::None);
     assert(select_slots({blob,sizeof blob-1},b,key,0).choice==SlotChoice::B);
+    // Staging must never select the newest valid disk slot for overwrite.
+    assert(plan_stage(a,{},false,{},false,key,0).target==SlotChoice::A);
+    assert(plan_stage(b,a,true,{},false,key,7).target==SlotChoice::B);
+    assert(plan_stage(b,{},false,a,true,key,7).target==SlotChoice::A);
+    assert(plan_stage(b,a,true,broken,true,key,7).target==SlotChoice::B);
+    assert(plan_stage(b,broken,true,a,true,key,7).target==SlotChoice::A);
+    assert(plan_stage(a,b,true,{},false,key,0).status==StageStatus::Rollback);
+    assert(plan_stage(a,{},false,{},false,key,7).status==StageStatus::Rollback);
+    assert(plan_stage(b,a,true,c,true,key,0).status==StageStatus::Conflict);
+    assert(plan_stage(b,broken,true,broken,true,key,0).status==StageStatus::NoSafeSlot);
+    assert(plan_stage(b,broken,true,{},false,key,0).target==SlotChoice::B);
+    assert(plan_stage(broken,a,true,{},false,key,0).status==StageStatus::InvalidSignature);
+    assert(plan_stage({},a,true,{},false,key,0).status==StageStatus::InvalidFormat);
+    assert(same_bytes(a,a)&&!same_bytes(a,b)&&!same_bytes(a,{blob,sizeof blob-1})&&!same_bytes({},{}));
     SessionStore disabled(disabled_key);
     assert(!disabled.enabled()&&disabled.install(blob,sizeof blob)==InstallStatus::Disabled);
     SessionStore store(key);

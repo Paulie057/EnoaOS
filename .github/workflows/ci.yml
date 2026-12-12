@@ -281,6 +281,31 @@ jobs:
       - name: Install graphically and export a Studio project
         run: make test-guides
 
+  security-definition-slots:
+    name: Experimental signed definition slots (QEMU)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install build and VM tools
+        run: |
+          sudo apt-get -o Acquire::Retries=3 -o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=- update
+          sudo apt-get install -y --no-install-recommends clang lld nasm python3-pil fonts-dejavu-core espeak-ng mtools dosfstools gdisk qemu-system-x86 qemu-utils ovmf xorriso python3-cryptography exfatprogs sbsigntool
+      - name: Build with independent ephemeral test public key
+        run: |
+          python3 tools/gen-security-slot-fixtures.py "$RUNNER_TEMP/enoa-security-fixtures"
+          make -j"$(nproc)" all SECURITY_DEFS_PUBKEY="$RUNNER_TEMP/enoa-security-fixtures/defs.pub"
+      - name: Stage and recover signed harmless definitions in the guest
+        run: bash scripts/security-slot-test.sh build/enoaos.img "$RUNNER_TEMP/enoa-security-fixtures" build/security-slots
+      - name: Upload definition slot serial logs only
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: enoaos-security-slots
+          path: build/security-slots/*.serial.txt
+          if-no-files-found: warn
+          retention-days: 30
+
   crypto-and-licensing:
     name: Crypto and license tests
     runs-on: ubuntu-24.04
