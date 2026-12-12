@@ -195,10 +195,15 @@ void reboot() {
     pit::wait_ms(1);
     cpu::outb(0xCF9, 0x06);
     pit::wait_ms(50);
-    // 8042 reset line; bounded because PCs without an i8042 read 0xFF here
-    for (int i = 0; i < 100000 && (cpu::inb(0x64) & 2); i++) cpu::pause();
-    cpu::outb(0x64, 0xFE);
-    pit::wait_ms(50);
+    // Never touch the legacy reset port when the firmware excludes i8042.
+    if(g.power.legacy_i8042_allowed()){
+        for(unsigned i=0;i<100000;i++){
+            uint8_t status=cpu::inb(0x64);
+            if(status==0xff)break;
+            if(!(status&2)){cpu::outb(0x64,0xfe);pit::wait_ms(50);break;}
+            cpu::pause();
+        }
+    }
     struct [[gnu::packed]] { uint16_t l; uint64_t b; } null_idt{0, 0};
     asm volatile("lidt %0; int3" :: "m"(null_idt)); // triple fault as last resort
     cpu::halt_forever();

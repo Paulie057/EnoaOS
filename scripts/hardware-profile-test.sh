@@ -34,6 +34,7 @@ for profile in intel amd; do
         grep -Fq 'HDA: no controller' "$log"
     else
         grep -Fq 'AuthenticAMD' "$log"
+        grep -Eq 'i8042: skipped \((firmware absent|unresponsive)\)' "$log"
         grep -Eq 'controller [0-9]+ queue depth=([2-9]|[1-5][0-9]|6[0-4])' "$log"
         if grep -Fq 'fenced:' "$log"; then cat "$log"; exit 1; fi
         grep -Fq 'HDA controllers=1 (detected only; driver pending)' "$log"

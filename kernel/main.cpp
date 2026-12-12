@@ -192,8 +192,15 @@ extern "C" [[noreturn]] void kmain(enoa::BootInfo* bi) {
     sched::init();
     timer::init();
     ok("Scheduler + LAPIC timer %u Hz (%u tiku/ms)", timer::HZ, lapic::timer_ticks_per_ms());
-    keyboard::init();           ok("PS/2 klavesnice pres IOAPIC");
-    ok("PS/2 mys: %s",mouse::init()?"pripravena":"nenalezena");
+    const auto& power=acpi::info().power;
+    if(!power.legacy_i8042_allowed()){
+        ok("i8042: skipped (firmware absent)");
+    }else if(cpu::inb(0x64)==0xff){
+        ok("i8042: skipped (unresponsive)");
+    }else{
+        keyboard::init();ok("PS/2 klavesnice pres IOAPIC");
+        ok("PS/2 mys: %s",mouse::init()?"pripravena":"nenalezena");
+    }
     syscall::init();            ok("syscall/sysret, ring 3");
     cpu::sti();
 

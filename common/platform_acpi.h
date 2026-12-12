@@ -22,6 +22,8 @@ struct Power {
     uint32_t flags=0;
     bool reduced() const{return flags&(1u<<20);}
     bool low_power_s0() const{return flags&(1u<<21);}
+    // Older/missing FADT information retains the bounded legacy probe.
+    bool legacy_i8042_allowed() const{return !boot_arch_known||(boot_arch&2);}
 };
 // Only called for authenticated-by-checksum ACPI tables already mapped
 // by discovery. No AML methods are executed and no register is written.
