@@ -240,6 +240,11 @@ extern "C" [[noreturn]] void kmain(enoa::BootInfo* bi) {
                 if(!boot_volume::equal(d->partition_guid,bi->boot_partition_guid,16))continue;
                 if(++identity_matches>1)panic("VFS: multiple EnoaOS root candidates; duplicate GPT identity");
             }
+            // 4Kn partition views are read-only; do not boot a writable system from them.
+            if(!boot_volume::installer_sector_supported(d->logical_block)){
+                if(identified)kprintf("  VFS: identified root uses unsupported native sector size\n");
+                continue;
+            }
             if(!fat32::probe(d))continue;
             auto* fs=fat32::mount(d);
             if(!fs)continue;
