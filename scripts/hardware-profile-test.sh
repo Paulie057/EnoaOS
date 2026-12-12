@@ -30,6 +30,8 @@ for profile in intel amd; do
         grep -Fq 'HDA: no controller' "$log"
     else
         grep -Fq 'AuthenticAMD' "$log"
+        grep -Eq 'controller [0-9]+ queue depth=([2-9]|[1-5][0-9]|6[0-4])' "$log"
+        if grep -Fq 'fenced:' "$log"; then cat "$log"; exit 1; fi
         grep -Fq 'HDA controllers=1 (detected only; driver pending)' "$log"
         grep -Eq 'HDA .*reset OK, codec mask=0x[1-9a-f][0-9a-f]*, output streams=[1-9]' "$log"
         if grep -Fq 'final reset timeout' "$log"; then exit 1; fi
