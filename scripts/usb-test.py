@@ -30,7 +30,10 @@ def expect(cond, what):
     if not cond:
         print(f"  FAIL  {what}\n---- serial ----\n{log}"); sys.exit(1)
     print(f"  ok    {what}")
-expect("PS/2 mys: nenalezena" in log, "machine has no PS/2 controller")
+expect(("i8042: skipped (firmware absent)" in log or
+        "i8042: skipped (unresponsive)" in log or "PS/2 mys: nenalezena" in log)
+       and "PS/2 mys: pripravena" not in log,
+       "machine has no active PS/2 controller")
 expect("[usb] xHCI" in log, "xHCI controller started (BIOS handoff, reset, rings)")
 expect("ci@usb-pc /Users/ci >" in log, "first-boot setup and login typed on the USB keyboard")
 expect("Klavesnice_USB:/?" in log.split("echo Klavesnice_USB:/?", 1)[-1], "shifted characters over USB")
