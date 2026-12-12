@@ -2,6 +2,7 @@
 // Copyright (c) 2026 EnoaSoft. All rights reserved.
 // FAT32 driver: read + write (files, directories, long file names, timestamps).
 #include "fat32.h"
+#include "../../common/fat32_geometry.h"
 #include "../drivers/rtc.h"
 #include "../lib/mutex.h"
 #include "../lib/string.h"
@@ -90,27 +91,24 @@ public:
     bool init() {
         uint8_t sec[512];
         if (!block::read(dev_, 0, 1, sec)) return false;
-        auto* b = (Bpb*)sec;
-        if (b->bytes_per_sector != 512 || !b->sectors_per_cluster || !b->fat_size32 || b->root_entries) return false;
-        spc_ = b->sectors_per_cluster;
-        fat_start_ = b->reserved_sectors;
-        fat_size_ = b->fat_size32;
-        fat_count_ = b->fat_count;
-        data_start_ = b->reserved_sectors + (uint64_t)b->fat_count * b->fat_size32;
-        root_cluster_ = b->root_cluster;
-        uint64_t total = b->total32 ? b->total32 : b->total16;
-        clusters_ = (uint32_t)((total - data_start_) / spc_);
-        cluster_bytes_ = spc_ * 512;
-        fsinfo_ = b->fsinfo_sector;
-        cbuf_ = (uint8_t*)kmalloc(cluster_bytes_);
-        sbuf_ = (uint8_t*)kmalloc(cluster_bytes_);
-        if (fsinfo_ && block::read(dev_, fsinfo_, 1, sec) && *(uint32_t*)sec == 0x41615252) {
-            free_clusters_ = *(uint32_t*)(sec + 488);
-            next_free_ = *(uint32_t*)(sec + 492);
+        fat32_geometry::Geometry g;
+        if(!fat32_geometry::parse(sec,dev_->sectors,dev_->logical_block,g))return false;
+        spc_=g.spc512;fat_start_=g.fat_start;fat_size_=g.fat512;fat_count_=g.fats;
+        data_start_=g.data_start;root_cluster_=g.root;clusters_=g.clusters;
+        cluster_bytes_=spc_*512;fsinfo_=g.fsinfo;
+        writable_=g.writable&&dev_->write!=nullptr;
+        cbuf_=(uint8_t*)kmalloc(cluster_bytes_);
+        sbuf_=(uint8_t*)kmalloc(cluster_bytes_);
+        if(!cbuf_||!sbuf_)return false;
+        if(fsinfo_&&block::read(dev_,fsinfo_,1,sec)&&
+           *(uint32_t*)sec==0x41615252&&*(uint32_t*)(sec+484)==0x61417272&&
+           *(uint32_t*)(sec+508)==0xaa550000u){
+            free_clusters_=*(uint32_t*)(sec+488);
+            next_free_=*(uint32_t*)(sec+492);
         }
-        if (free_clusters_ > clusters_) free_clusters_ = count_free();
-        if (next_free_ < 2 || next_free_ >= clusters_ + 2) next_free_ = 2;
-        writable_ = dev_->write != nullptr;
+        // Never perform an unbounded allocation-table scan on a read-only mount.
+        if(free_clusters_>clusters_)free_clusters_=writable_?count_free():0;
+        if(next_free_<2||next_free_>=clusters_+2)next_free_=2;
         return cbuf_ && sbuf_;
     }
 
@@ -298,10 +296,10 @@ private:
 
     static const char* strchr_(const char* s, char c) { for (; *s; s++) if (*s == c) return s; return nullptr; }
 
-    bool valid(uint32_t cl) const { return cl >= 2 && cl < EOC; }
+    bool valid(uint32_t cl) const { return cl >= 2 && cl < clusters_+2 && cl < EOC; }
 
-    bool read_cluster(uint32_t cl, uint8_t* buf)        { return block::read(dev_, data_start_ + (uint64_t)(cl - 2) * spc_, spc_, buf); }
-    bool write_cluster(uint32_t cl, const uint8_t* buf) { return block::write(dev_, data_start_ + (uint64_t)(cl - 2) * spc_, spc_, buf); }
+    bool read_cluster(uint32_t cl, uint8_t* buf)        { return valid(cl)&&block::read(dev_, data_start_ + (uint64_t)(cl - 2) * spc_, spc_, buf); }
+    bool write_cluster(uint32_t cl, const uint8_t* buf) { return writable_&&valid(cl)&&block::write(dev_, data_start_ + (uint64_t)(cl - 2) * spc_, spc_, buf); }
 
     bool load_fat_sector(uint64_t lba) {
         if (lba == fat_lba_) return true;
@@ -311,12 +309,14 @@ private:
     }
 
     uint32_t fat_get(uint32_t cl) {
+        if(!valid(cl))return EOC_MARK;
         uint64_t off = (uint64_t)cl * 4;
         if (!load_fat_sector(fat_start_ + off / 512)) return EOC_MARK;
         return *(uint32_t*)(fat_sec_ + off % 512) & 0x0FFFFFFF;
     }
 
     void fat_set(uint32_t cl, uint32_t val) {
+        if(!writable_||!valid(cl))return;
         uint64_t off = (uint64_t)cl * 4;
         uint64_t rel = off / 512;
         if (!load_fat_sector(fat_start_ + rel)) return;
@@ -514,7 +514,9 @@ private:
         char lfn[128]; bool have_lfn = false; uint32_t lfn_count = 0;
         bool ok = true;
         uint32_t index = 0;
+        unsigned visited=0;
         while (valid(cl)) {
+            if(++visited>clusters_||index>=65536){ok=false;break;}
             if (!read_cluster(cl, buf)) { ok = false; break; }
             for (uint32_t i = 0; i < cluster_bytes_ / 32; i++, index++) {
                 auto* e = (RawEntry*)(buf + i * 32);
@@ -593,6 +595,7 @@ vfs::FileSystem* mount(BlockDevice* dev) {
 }
 
 int format(BlockDevice* dev, const char* label, uint64_t hidden) {
+    if(!dev||!dev->write||(dev->logical_block&&dev->logical_block!=512))return vfs::E_ROFS;
     uint64_t total = dev->sectors;
     if (total < 66600) return vfs::E_NOSPC;                         // ~33 MiB minimum for FAT32
     if (total > 0xFFFFFFFFULL) total = 0xFFFFFFFFULL;
@@ -605,6 +608,7 @@ int format(BlockDevice* dev, const char* label, uint64_t hidden) {
     uint32_t fat_size = (uint32_t)((tmp1 + tmp2 - 1) / tmp2);
 
     auto* sec = (uint8_t*)kcalloc(1, 512);
+    if(!sec)return vfs::E_NOSPC;
     // ---- boot sector
     uint8_t* b = sec;
     b[0] = 0xEB; b[1] = 0x58; b[2] = 0x90;
@@ -644,6 +648,7 @@ int format(BlockDevice* dev, const char* label, uint64_t hidden) {
     // ---- FATs (zeroed, then media/EOC/root entries)
     constexpr uint32_t CHUNK = 128;           // sectors per write
     auto* zero = (uint8_t*)kcalloc(CHUNK, 512);
+    if(!zero){kfree(sec);return vfs::E_NOSPC;}
     for (uint32_t f = 0; f < nfats && ok; f++) {
         uint64_t start = reserved + (uint64_t)f * fat_size;
         for (uint32_t s = 0; s < fat_size && ok; s += CHUNK) {

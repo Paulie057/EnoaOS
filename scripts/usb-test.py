@@ -9,7 +9,7 @@
    a 4 KiB-sector drive on a root port
 usage: scripts/usb-test.py DISK.img OVMF_CODE OVMF_VARS
 """
-import shutil, subprocess, sys, tempfile
+import shutil, struct, subprocess, sys, tempfile
 from pathlib import Path
 
 DISK, CODE, VARS = sys.argv[1:4]
@@ -47,11 +47,39 @@ expect(blocks[2].lstrip().startswith("2 zarizeni") and " mys " in blocks[2], "re
 # ---- 2. hubs and drives
 def fat_image(path, label, files):
     subprocess.run(["qemu-img", "create", "-f", "raw", str(path), "64M"], check=True, capture_output=True)
-    subprocess.run(["sgdisk", "-n", "1:2048:0", "-t", "1:0700", str(path)], check=True, capture_output=True)
-    subprocess.run(["mformat", "-i", f"{path}@@1M", "-F", "-v", label, "::"], check=True)
+    subprocess.run(["sgdisk", "-n", "1:2048:+62M", "-t", "1:0700", str(path)], check=True, capture_output=True)
+    # Format a separate image of the exact partition length. Formatting
+    # directly at an offset can include the trailing GPT and alignment gap
+    # in the BPB volume length, which a bounds-checking driver must reject.
+    with path.open("rb") as disk:
+        disk.seek(512)
+        header = disk.read(512)
+        assert header[:8] == b"EFI PART"
+        table = struct.unpack_from("<Q", header, 72)[0]
+        disk.seek(table * 512)
+        entry = disk.read(128)
+        first, last = struct.unpack_from("<QQ", entry, 32)
+    assert first == 2048 and first <= last
+    sectors = last - first + 1
+    part = work / (path.name + ".part")
+    with part.open("wb") as file:
+        file.truncate(sectors * 512)
+    subprocess.run(["mformat", "-i", str(part), "-F", "-v", label, "::"], check=True)
     for name, text in files.items():
         (work / name).write_text(text)
-        subprocess.run(["mcopy", "-i", f"{path}@@1M", str(work / name), "::/" + name], check=True)
+        subprocess.run(["mcopy", "-i", str(part), str(work / name), "::/" + name], check=True)
+    with part.open("rb") as file:
+        bpb = file.read(512)
+        bps = struct.unpack_from("<H", bpb, 11)[0]
+        total = struct.unpack_from("<I", bpb, 32)[0] or struct.unpack_from("<H", bpb, 19)[0]
+        print(f"  FAT32 fixture: BPB={total} sectors, partition={sectors} sectors, BPS={bps}")
+        assert bps == 512 and 0 < total <= sectors
+        assert part.stat().st_size == sectors * 512
+        file.seek(0)
+        with path.open("r+b") as disk:
+            disk.seek(first * 512)
+            shutil.copyfileobj(file, disk)
+    part.unlink()
 flash = work / "flash.img"; fat_image(flash, "FLASH", {"hello.txt": "Ahoj z flashky\n"})
 big = work / "big4k.img"
 subprocess.run(["qemu-img", "create", "-f", "raw", str(big), "64M"], check=True, capture_output=True)
