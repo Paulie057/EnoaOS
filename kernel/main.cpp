@@ -181,7 +181,7 @@ extern "C" [[noreturn]] void kmain(enoa::BootInfo* bi) {
     for (ctor_fn* c = __init_array_start; c < __init_array_end; c++) (*c)();
     ok("Heap: kmalloc/new na 0x%lx", vmm::HEAP_BASE);
 
-    acpi::init(bi->rsdp_phys);
+    acpi::init(bi);
     ok("ACPI %s: %u CPU, %u IOAPIC, %u tabulek", acpi::info().oem, acpi::info().cpu_count,
        acpi::info().ioapic_count, acpi::info().table_count);
     lapic::init();

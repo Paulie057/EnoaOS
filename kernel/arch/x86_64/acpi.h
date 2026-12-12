@@ -2,6 +2,7 @@
 // Copyright (c) 2026 EnoaSoft. All rights reserved.
 #pragma once
 #include <stdint.h>
+#include "../../../common/bootinfo.h"
 
 // ACPI table discovery: MADT (CPUs, IOAPICs, IRQ overrides) and FADT (power off).
 namespace acpi {
@@ -36,7 +37,7 @@ struct Info {
     char     tables[32][5];
 };
 
-void init(uint64_t rsdp_phys);
+void init(const enoa::BootInfo* bi);
 const Info& info();
 const SdtHeader* find(const char sig[4]);
 
