@@ -14,6 +14,7 @@
 #include "../../common/wav_pcm.h"
 #include "../../common/hda_probe.h"
 #include "../../common/hda_topology.h"
+#include "../../common/hda_stream.h"
 #include "../lib/mutex.h"
 
 namespace {
@@ -132,7 +133,11 @@ struct HdaIo{
     bool idle(){return !((*(volatile uint8_t*)(r+0x4c)|*(volatile uint8_t*)(r+0x5c))&2);}
     void wait(){sched::sleep_ms(1);}
 };
-void discover_codecs(volatile uint8_t* r,unsigned mask){
+struct HdaTestRoute {
+    uint8_t codec=0,pin=0,converter=0,input=0;
+    bool valid=false;
+};
+void discover_codecs(volatile uint8_t* r,unsigned mask,HdaTestRoute* test=nullptr){
     HdaIo io{r};
     unsigned budget=hda_probe::MAX_QUERIES;
     auto read=[&](unsigned codec,unsigned node,unsigned id,uint32_t& value,hda_probe::Query query=hda_probe::Query::Parameter){
@@ -243,6 +248,12 @@ void discover_codecs(volatile uint8_t* r,unsigned mask){
                     hda_topology::Route route;
                     if(graph.plan(w,route)){
                         ++routes;
+                        // First runtime test deliberately limited to known emulated codecs
+                        // and direct analog paths. Real codecs need power/amp/EAPD policy.
+                        if(test&&!test->valid&&route.count==2&&
+                           (id==0x1af40010u||id==0x1af40020u||id==0x1af40030u)){
+                            *test={uint8_t(codec),route.node[0],route.node[1],route.input_index[0],true};
+                        }
                         kprintf("  HDA route candidate %u:%u <- converter %u hops=%u\n",
                             codec,w,unsigned(route.node[route.count-1]),route.count-1);
                         for(unsigned hop=0;hop+1<route.count;hop++)
@@ -257,6 +268,87 @@ void discover_codecs(volatile uint8_t* r,unsigned mask){
         }
     }
 }
+struct HdaStreamIo {
+    volatile uint8_t* p;
+    uint8_t r8(unsigned off){return p[off];}
+    uint16_t r16(unsigned off){return *(volatile uint16_t*)(p+off);}
+    uint32_t r32(unsigned off){return *(volatile uint32_t*)(p+off);}
+    void w8(unsigned off,uint8_t v){p[off]=v;}
+    void w16(unsigned off,uint16_t v){*(volatile uint16_t*)(p+off)=v;}
+    void w32(unsigned off,uint32_t v){*(volatile uint32_t*)(p+off)=v;}
+    void wait(){sched::sleep_ms(10);}
+    void fence(){asm volatile("mfence" ::: "memory");}
+};
+// Explicit, short, low-amplitude test; never called at boot or for an
+// unrecognized codec. Completion means the final BDL was fetched, not that
+// the last sample reached a speaker. On failed stop, retain the DMA pages.
+void run_hda_test(const pci::Device& d,volatile uint8_t* r,unsigned caps,
+                  const HdaTestRoute& route,bool& fenced){
+    if(!route.valid||!((caps>>12)&15)){
+        kprintf("  HDA test: no supported emulated direct output\n");return;
+    }
+    HdaIo codec{r};
+    auto verb=[&](uint8_t nid,uint32_t payload){
+        uint32_t answer=0;
+        uint32_t word=(uint32_t(route.codec)<<28)|(uint32_t(nid)<<20)|payload;
+        return hda_probe::execute(codec,route.codec,word,answer)==hda_probe::Result::Ok;
+    };
+    constexpr unsigned frames=24000,bytes=frames*4;
+    hda_dma::Layout l;
+    if(!hda_dma::layout(bytes,l))return;
+    unsigned pages=(l.cyclic_bytes+4095)/4096;
+    auto data=pmm::alloc_pages(pages),list=pmm::alloc_page();
+    if(!data||!list){
+        if(data)pmm::free_pages(data,pages);
+        if(list)pmm::free_page(list);
+        kprintf("  HDA test: DMA allocation failed\n");return;
+    }
+    auto* pcm=(int16_t*)pmm::phys_to_virt(data);
+    auto* bdl=(hda_dma::Descriptor*)pmm::phys_to_virt(list);
+    bool dma64=caps&1;
+    if(!hda_dma::build(bytes,data,pages*4096,list,dma64,bdl,hda_dma::MAX_BDL,l)){
+        pmm::free_pages(data,pages);pmm::free_page(list);
+        kprintf("  HDA test: DMA address/layout rejected\n");return;
+    }
+    // A soft 400 Hz triangle tone followed by 100 ms of silence.
+    // Zeroed allocation also supplies BDL alignment padding.
+    for(unsigned i=0;i<19200;i++){
+        unsigned phase=i%120;
+        int sample=(phase<60?int(phase):120-int(phase))*16-480;
+        pcm[i*2]=pcm[i*2+1]=int16_t(sample);
+    }
+    bdl[l.entries-1].flags=1; // completion status on final entry only
+    unsigned index=(caps>>8)&15; // first dedicated output stream, after input streams
+    HdaStreamIo stream{r+0x80+0x20*index};
+    bool prepared=hda_stream::prepare(stream,l,list,dma64,1);
+    // Reset cleared stream tag; only configure the selected codec.
+    bool configured=prepared&&verb(route.pin,0x70100u|route.input)&&
+        verb(route.pin,0x70740u)&&verb(route.converter,0x20000u|hda_dma::FORMAT)&&
+        verb(route.converter,0x70610u);
+    bool fetched=false,enabled=false;
+    if(configured){
+        uint16_t cmd=pci::read16(d,4);
+        pci::write16(d,4,cmd|4);
+        enabled=bool(pci::read16(d,4)&4);
+        if(enabled&&hda_stream::start(stream))
+            fetched=hda_stream::completion(stream,200)==hda_stream::Completion::Fetched;
+    }
+    bool stopped=hda_stream::stop(stream);
+    // Disable PCI DMA even if stream stop failed. Never recycle uncertain pages.
+    pci::write16(d,4,pci::read16(d,4)&~4u);
+    bool dma_off=!(pci::read16(d,4)&4);
+    if(stopped&&dma_off){
+        pmm::free_pages(data,pages);pmm::free_page(list);
+    }else{
+        fenced=true;
+        kprintf("  HDA test: DMA stop unconfirmed, controller fenced and pages retained\n");
+    }
+    if(fetched&&stopped&&dma_off)
+        kprintf("  HDA test: PCM DMA complete, stopped and pages released\n");
+    else
+        kprintf("  HDA test: failed prepare=%u codec=%u master=%u fetched=%u stop=%u\n",
+            unsigned(prepared),unsigned(configured),unsigned(enabled),unsigned(fetched),unsigned(stopped&&dma_off));
+}
 }
 unsigned hda_count(){
     unsigned n=0;
@@ -270,13 +362,15 @@ unsigned hda_count(){
 // Intel HDA 1.0a: GCAP 0x00, GCTL.CRST 0x08, STATESTS 0x0e.
 // Firmware may leave PCI bus mastering enabled with every DMA engine idle.
 // Refuse active engines; keep bus mastering disabled throughout the probe.
-void probe_hda(){
+void probe_hda(bool playback_test){
     MutexGuard guard(hda_probe_lock);
+    static bool fenced[256]{};
     unsigned found=0;
     for(int i=0;i<pci::count();i++){
         const auto& d=pci::get(i);
         if(d.class_code!=4||d.subclass!=3)continue;
         ++found;
+        if(i>=256||fenced[i]){kprintf("  HDA: controller fenced, reboot required\n");continue;}
         uint32_t lo=pci::read32(d,0x10);
         uint16_t cmd=pci::read16(d,4);
         uint64_t bar=pci::bar_address(d,0);
@@ -339,12 +433,15 @@ void probe_hda(){
             unsigned mask=statests&0x7fff;
             kprintf("  HDA %04x:%04x: reset OK, codec mask=0x%x, output streams=%u\n",
                 d.vendor,d.device,mask,(caps>>12)&15);
-            discover_codecs(r,mask);
+            HdaTestRoute route;
+            discover_codecs(r,mask,playback_test?&route:nullptr);
+            if(playback_test)run_hda_test(d,r,caps,route,fenced[i]);
         }else kprintf("  HDA %04x:%04x: reset timeout\n",d.vendor,d.device);
         gctl=0; // leave experimental controller quiescent
         bool stopped=wait_reset(false);
         if(!stopped)kprintf("  HDA: final reset timeout\n");
-        pci::write16(d,4,stopped?cmd:cmd&~4u);
+        if(!stopped)fenced[i]=true;
+        pci::write16(d,4,stopped&&!fenced[i]?cmd:cmd&~4u);
     }
     if(!found)kprintf("  HDA: no controller\n");
 }
