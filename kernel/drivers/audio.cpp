@@ -13,6 +13,7 @@
 #include "../sched/timer.h"
 #include "../../common/wav_pcm.h"
 #include "../../common/hda_probe.h"
+#include "../../common/hda_topology.h"
 #include "../lib/mutex.h"
 
 namespace {
@@ -134,11 +135,10 @@ struct HdaIo{
 void discover_codecs(volatile uint8_t* r,unsigned mask){
     HdaIo io{r};
     unsigned budget=hda_probe::MAX_QUERIES;
-    auto read=[&](unsigned codec,unsigned node,unsigned id,uint32_t& value,bool config_default=false){
+    auto read=[&](unsigned codec,unsigned node,unsigned id,uint32_t& value,hda_probe::Query query=hda_probe::Query::Parameter){
         if(!budget){kprintf("  HDA: discovery budget exhausted\n");return false;}
         --budget;
-        auto status=config_default?hda_probe::get_pin_default(io,uint8_t(codec),uint8_t(node),value):
-            hda_probe::get(io,uint8_t(codec),uint8_t(node),uint8_t(id),value);
+        auto status=hda_probe::read(io,uint8_t(codec),uint8_t(node),uint8_t(id),value,query);
         if(status!=hda_probe::Result::Ok){
             kprintf("  HDA: codec %u query stopped (status=%u)\n",codec,unsigned(status));return false;
         }
@@ -175,6 +175,7 @@ void discover_codecs(volatile uint8_t* r,unsigned mask){
             kprintf("  HDA audio group %u:%u: widgets=%u output=%u input=%u pins=%u\n",
                 codec,n,widgets.count,outputs,inputs,pins);
             unsigned analog_pins=0,pcm_converters=0;
+            hda_topology::Graph graph;
             uint32_t group_rates=0,group_formats=0;
             bool group_read=false;
             for(unsigned w=widgets.first;w<widgets.first+widgets.count;w++){
@@ -192,26 +193,63 @@ void discover_codecs(volatile uint8_t* r,unsigned mask){
                         rates=group_rates;formats=group_formats;
                     }
                     bool pcm=hda_probe::pcm48_stereo16(caps,rates,formats);
-                    if(pcm)++pcm_converters;
+                    if(pcm){++pcm_converters;graph.kind[w]=hda_topology::Kind::Converter;}
                     kprintf("  HDA converter %u:%u: rates=%08x formats=%08x analog_pcm48_s16=%u\n",
                         codec,w,rates,formats,unsigned(pcm));
                 }else if(kind==4){
                     uint32_t pc=0,config=0;
-                    if(!read(codec,w,0x0c,pc)||!read(codec,w,0,config,true))return;
+                    if(!read(codec,w,0x0c,pc)||!read(codec,w,0,config,hda_probe::Query::PinDefault))return;
                     if(pc==0xffffffffu||config==0xffffffffu){
                         kprintf("  HDA: invalid pin capabilities/configuration\n");return;
                     }
                     auto pin=hda_probe::pin(pc,config);
                     bool candidate=!(caps&(1u<<9))&&pin.analog_output_candidate();
-                    if(candidate)++analog_pins;
+                    if(candidate){++analog_pins;graph.kind[w]=hda_topology::Kind::Pin;}
                     kprintf("  HDA pin %u:%u: device=%u connectivity=%u location=%u association=%u sequence=%u output=%u input=%u headphone=%u digital_display=%u analog_candidate=%u\n",
                         codec,w,pin.device,pin.connectivity,pin.location,pin.association,pin.sequence,
                         unsigned(pin.output),unsigned(pin.input),unsigned(pin.headphone),
                         unsigned(pin.digital_display),unsigned(candidate));
                 }
+                if(!(caps&(1u<<9))){
+                    if(kind==2)graph.kind[w]=hda_topology::Kind::Mixer;
+                    if(kind==3)graph.kind[w]=hda_topology::Kind::Selector;
+                }
             }
             kprintf("  HDA output inventory %u:%u: analog_pins=%u pcm48_s16_converters=%u (routing not verified)\n",
                 codec,n,analog_pins,pcm_converters);
+            // Connection lists point from each sink widget toward its sources.
+            // No selector, amplifier, power or stream registers are changed.
+            bool valid_graph=true;
+            for(unsigned w=widgets.first;w<widgets.first+widgets.count;w++){
+                auto kind=graph.kind[w];
+                if(kind!=hda_topology::Kind::Pin&&kind!=hda_topology::Kind::Mixer&&kind!=hda_topology::Kind::Selector)continue;
+                if(!(widget_caps[w]&(1u<<8)))continue;
+                uint32_t length=0;
+                if(!read(codec,w,0x0e,length))return;
+                hda_topology::Connections links;
+                bool ok=hda_topology::decode(length,widgets.first,widgets.first+widgets.count,
+                    [&](unsigned index,uint32_t& word){
+                        return read(codec,w,index,word,hda_probe::Query::ConnectionList);
+                    },links);
+                if(!ok){
+                    kprintf("  HDA: invalid/incomplete connection list %u:%u\n",codec,w);
+                    valid_graph=false;break;
+                }
+                graph.connect(w,links);
+            }
+            unsigned routes=0;
+            if(valid_graph){
+                for(unsigned w=widgets.first;w<widgets.first+widgets.count;w++){
+                    uint8_t converter=0;unsigned hops=0;
+                    if(graph.route(w,converter,hops)){
+                        ++routes;
+                        kprintf("  HDA route candidate %u:%u <- converter %u hops=%u\n",
+                            codec,w,unsigned(converter),hops);
+                    }
+                }
+            }
+            kprintf("  HDA topology %u:%u: analog_routes=%u complete=%u (no playback)\n",
+                codec,n,routes,unsigned(valid_graph));
         }
     }
 }
