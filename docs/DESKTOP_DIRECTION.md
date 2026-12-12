@@ -149,3 +149,7 @@ After the exact-reference Gemini review, improve the real guest's most visible d
 ## Full owner-approved reference set
 
 All six original submissions are preserved in docs/images (including the identical duplicate Files concept). The full review uses these and six actual guest PNGs, including Settings and the harmless Security fixture center, in one bounded request. The brief is docs/AURORA_DESIGN_REVIEW.md. Offline contract test verifies exact SHA-256 reference bytes and every image slot; transient API errors are retried at most twice. No design review output is automatically executed. Functional tests remain mandatory.
+
+## Aurora Start and login composition
+
+PR33 screenshots showed a small bottom launcher and undersized login card. At 1000x700 or larger, Start is now a centered 64%-width, 76%-height two-column glass dashboard with eight working app tiles, three real quick actions, live CPU/RAM and network/audio status. Login uses a 41%-width, 74%-height glass card with larger avatar, proportional text, masked input and explicit keyboard submission. Existing narrow layouts and authentication remain unchanged. No fake search, recent files, weather, cloud or protection status. Host pointer regression tests cover new quick actions. Guest screenshots and complete Gemini review remain CI gates.

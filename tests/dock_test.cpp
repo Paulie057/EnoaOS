@@ -9,8 +9,16 @@ int main(){for(unsigned w:{400u,800u,1280u})for(unsigned h:{300u,600u,800u}){
  console::init(fb);console::set_desktop(true);console::pointer_enable();int dw=w>=680?612:w-24,x=(w-dw)/2,step=(dw-16)/10;
  for(int i=0;i<10;i++){console::pointer_event(-2000,-2000,0);int keys[]={31,20,28,30,2,5,console::DesktopTrash,console::AssistantOpen,console::SecurityOpen,console::TasksOpen};assert(console::pointer_event(x+8+i*step+step/2,h-38,1)==keys[i]);console::pointer_event(0,0,0);}
  console::FileRow rows[1]{};console::show_files("/",rows,1,0,"","test");console::toggle_start();assert(console::overlay()==console::Overlay::Start);
- bool wide=w>=640&&h>=500;int lw=wide?(w>=780?720:w-32):w-32,lh=wide?324:188,ly=int(h)-72-lh-12;if(ly<32)ly=32;int lx=(w-lw)/2,cw=(lw-56)/4,cy=ly+(wide?76:48);
- console::pointer_event(-2000,-2000,0);assert(console::pointer_event(lx+16+cw+8+cw/2,cy+20,1)=='\n');assert(console::selected_item()==4);console::pointer_event(0,0,0);
+ bool wide=w>=640&&h>=500,dashboard=w>=1000&&h>=700;int lw=dashboard?w*64/100:wide?(w>=780?720:w-32):w-32,lh=dashboard?h*76/100:wide?324:188,ly=int(h)-72-lh-12;if(ly<32)ly=32;int lx=(w-lw)/2,cw=dashboard?(lw*66/100-56)/4:(lw-56)/4,cy=ly+(dashboard?122:wide?76:48);
+ console::pointer_event(-2000,-2000,0);assert(console::pointer_event(lx+(dashboard?20:16)+cw+8+cw/2,cy+20,1)=='\n');assert(console::selected_item()==4);console::pointer_event(0,0,0);
+ if(dashboard){
+   for(int i=0;i<3;i++){
+     console::pointer_event(-2000,-2000,0);
+     assert(console::pointer_event(lx+lw*66/100+30,ly+135+i*58,1)=='\n');
+     const unsigned expected[]={1,9,8};assert(console::selected_item()==expected[i]);
+     console::pointer_event(0,0,0);
+   }
+ }
  console::toggle_start();assert(console::overlay()==console::Overlay::Files);
  console::show_terminal(false);
  auto click=[](int x,int y) {console::pointer_event(-2000,-2000,0);return console::pointer_event(x,y,1);};

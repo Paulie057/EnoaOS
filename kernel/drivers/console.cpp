@@ -613,7 +613,8 @@ int dock_hit(int x, int y) {
 }
 
 bool launcher_spacious(){return fb_w>=640&&fb_h>=500;}
-Surface launcher_box(){int w=launcher_spacious()?(fb_w>=780?720:fb_w-32):fb_w-32,h=launcher_spacious()?324:188;int y=int(fb_h)-72-h-12;if(y<32)y=32;y+=int(MOTION_STEPS-launcher_phase)*2;return {(int(fb_w)-w)/2,y,w,h};}
+bool launcher_dashboard(){return fb_w>=1000&&fb_h>=700;}
+Surface launcher_box(){int w=launcher_dashboard()?int(fb_w)*64/100:launcher_spacious()?(fb_w>=780?720:fb_w-32):fb_w-32,h=launcher_dashboard()?int(fb_h)*76/100:launcher_spacious()?324:188;int y=int(fb_h)-72-h-12;if(y<32)y=32;y+=int(MOTION_STEPS-launcher_phase)*2;return {(int(fb_w)-w)/2,y,w,h};}
 void app_icon(unsigned x,unsigned y,unsigned id,unsigned size){
     static constexpr uint32_t art[][64*64]={
 #include "desktop-icons.inc"
@@ -937,14 +938,80 @@ constexpr unsigned launcher_order[]={0,4,5,1,6,7,8,9};
 constexpr unsigned launcher_icons[]={0,1,4,2,7,5,8,9};
 const char* launcher_labels[]={"Terminál","Soubory","Web","Nastavení","EnoaK","Studio","Ochrana","Úlohy"};
 Surface launcher_tile(Surface b,unsigned i){
+    if(launcher_dashboard()){
+        int main=b.w*66/100,cw=(main-56)/4;
+        return {b.x+20+int(i%4)*(cw+8),b.y+122+int(i/4)*98,cw,90};
+    }
     int cw=(b.w-56)/4;
     return {b.x+16+int(i%4)*(cw+8),b.y+76+int(i/4)*94,cw,86};
 }
 Surface launcher_action(Surface b,unsigned i){
+    if(launcher_dashboard())return {b.x+b.w-252+int(i)*118,b.y+b.h-55,110,36};
     int fw=(b.w-40)/2;
     return {b.x+16+int(i)*(fw+8),b.y+b.h-44,fw,28};
 }
+Surface launcher_quick(Surface b,unsigned i){
+    int main=b.w*66/100;
+    return {b.x+main+12,b.y+122+int(i)*58,b.w-main-32,48};
+}
+constexpr unsigned launcher_quick_order[]={1,9,8};
+void paint_launcher_dashboard(){
+    auto b=launcher_box();
+    constexpr unsigned ink=0x102D43,muted=0x415B71;
+    shadow(b.x,b.y,b.w,b.h);
+    round_rect(b.x,b.y,b.w,b.h,23,0xBBE9FF,180);
+    round_rect(b.x+1,b.y+1,b.w-2,b.h-2,22,0xE2F3FF,218);
+    app_icon(b.x+24,b.y+20,3,50);
+    display_text(b.x+88,b.y+22,b.w-112,"EnoaOS",ink);
+    body_text(b.x+88,b.y+51,b.w-112,"Váš prostor pro práci, tvorbu i zábavu.",muted);
+    int main=b.w*66/100,rx=b.x+main+12,rw=b.w-main-32;
+    body_text(b.x+20,b.y+96,main-40,"Připnuté aplikace",ink);
+    body_text(rx,b.y+96,rw,"Rychlé akce",ink);
+    for(unsigned i=0;i<8;i++){
+        auto t=launcher_tile(b,i);
+        bool selected=selection==launcher_order[i];
+        round_rect(t.x,t.y,t.w,t.h,12,selected?0x87BFE9:0xF5FAFF,selected?245:218);
+        app_icon(t.x+(t.w-44)/2,t.y+8,launcher_icons[i],44);
+        int tw=body_width(launcher_labels[i]),inset=tw<t.w-8?(t.w-tw)/2:4;
+        body_text(t.x+inset,t.y+61,t.w-inset-4,launcher_labels[i],ink);
+    }
+    const char* labels[]={"Nastavení","Správce úloh","Enoa Security"};
+    const unsigned icons[]={2,9,8};
+    for(unsigned i=0;i<3;i++){
+        auto q=launcher_quick(b,i);
+        round_rect(q.x,q.y,q.w,q.h,10,selection==launcher_quick_order[i]?0xB3D8F5:0xF5FAFF,235);
+        app_icon(q.x+9,q.y+9,icons[i],30);
+        body_text(q.x+48,q.y+14,q.w-56,labels[i],ink);
+    }
+    int cy=b.y+326;
+    body_text(b.x+20,cy,main-40,"Přehled systému",ink);
+    int cw=(main-48)/2;
+    const char* headings[]={"Procesor","Paměť"};
+    const char* values[]={task_snapshot.cpu,task_snapshot.memory};
+    for(int i=0;i<2;i++){
+        int x=b.x+20+i*(cw+8);
+        round_rect(x,cy+28,cw,76,12,0xF5FAFF,228);
+        body_text(x+12,cy+38,cw-24,headings[i],muted);
+        display_text(x+12,cy+59,cw-24,values[i][0]?values[i]:"--",ink);
+    }
+    body_text(rx,b.y+310,rw,"Připojení",ink);
+    round_rect(rx,b.y+338,rw,92,12,0xF5FAFF,228);
+    body_text(rx+12,b.y+350,rw-24,"Síť",muted);
+    body_text(rx+12,b.y+373,rw-24,net_label,ink);
+    body_text(rx+12,b.y+399,rw-24,audio_ready?"Zvuk: dostupný":"Zvuk: nedostupný",muted);
+    int fy=b.y+b.h-66;
+    console::fill_rect(b.x+20,fy,b.w-40,1,0xA9CBDF);
+    body_text(b.x+22,fy+21,b.w-292,"Tab / šipky: výběr  •  Enter: otevřít",muted);
+    for(unsigned i=0;i<2;i++){
+        auto a=launcher_action(b,i);
+        round_rect(a.x,a.y,a.w,a.h,10,selection==(i?3u:2u)?0x9CCBEF:0xF3FAFF,235);
+        const char* label=i?"Vypnout":"Odhlásit";
+        unsigned tw=body_width(label);
+        body_text(a.x+(a.w-tw)/2,a.y+9,a.w-16,label,ink);
+    }
+}
 void paint_start() {
+ if(launcher_dashboard()){paint_launcher_dashboard();return;}
  if(launcher_spacious()){
     auto b=launcher_box();
     shadow(b.x,b.y,b.w,b.h);
@@ -1250,7 +1317,48 @@ void paint_files(){
  text(x+16,y+h-24,status,0x4C6881,APP_BG);
 }
 
+void paint_login_dashboard(){
+    unsigned w=fb_w*41/100,h=fb_h*74/100,x=(fb_w-w)/2,y=(fb_h-h)/2;
+    unsigned center=fb_w/2;
+    shadow(x,y,w,h);
+    round_rect(x,y,w,h,34,0xC8F6FF,190);
+    round_rect(x+1,y+1,w-2,h-2,33,0x306C9F,166);
+    auto label=[&](unsigned yy,const char* text,uint32_t color){
+        unsigned tw=body_width(text);
+        unsigned left=tw<w-32?center-tw/2:x+16;
+        body_text(left,yy,w-32-(left-x-16),text,color);
+    };
+    app_icon(center-105,y+28,3,48);
+    display_text(center-46,y+38,160,"EnoaOS",0xFFFFFF);
+    display_text(center-64,y+94,200,"Vítej zpět",0xFFFFFF);
+    label(y+123,"Přihlášení do EnoaOS",0xDCEFFF);
+    int ay=y+214,r=48;
+    for(int dy=-r;dy<=r;dy++)for(int dx=-r;dx<=r;dx++){
+        int d=dx*dx+dy*dy;
+        if(d>r*r)continue;
+        unsigned c=d>(r-2)*(r-2)?0xD5F6FF:mix(0x398DDD,0x18477E,unsigned(dy+r),2*r);
+        console::fill_rect(center+dx,ay+dy,1,1,c);
+    }
+    for(int dy=-12;dy<=12;dy++)for(int dx=-12;dx<=12;dx++)
+        if(dx*dx+dy*dy<=144)console::fill_rect(center+dx,ay-12+dy,1,1,0xE8F7FF);
+    round_rect(center-24,ay+7,48,25,12,0xE8F7FF);
+    label(y+278,login_name[0]?login_name:"Uživatelský účet",0xF2FAFF);
+    unsigned fx=x+48,fw=w-96,fy=y+320;
+    round_rect(fx,fy,fw,46,13,0xC0E9FF,210);
+    round_rect(fx+1,fy+1,fw-2,44,12,0x214D79,175);
+    if(password_field){
+        char mask[30];unsigned n=password_chars<28?password_chars:28;
+        for(unsigned i=0;i<n;i++)mask[i]='*';mask[n]=0;
+        body_text(fx+18,fy+13,fw-36,n?mask:"Heslo",0xF0FAFF);
+    }else body_text(fx+18,fy+13,fw-36,login_name[0]?login_name:"Uživatelské jméno",0xF0FAFF);
+    round_rect(fx,fy+62,fw,48,13,0x9CEAFF,210);
+    round_rect(fx+1,fy+63,fw-2,46,12,0x087BD0,235);
+    label(fy+76,password_field?"Enter: Přihlásit":"Enter: Pokračovat",0xFFFFFF);
+    label(fy+125,auth_message,0xE4F5FF);
+    label(y+h-37,input_cz?"CZ QWERTZ | Ctrl+Alt+U: US":"US QWERTY | Ctrl+Alt+C: CZ",0xD2EAFF);
+}
 void paint_auth() {
+    if(active_overlay==console::Overlay::Login&&fb_w>=1000&&fb_h>=700){paint_login_dashboard();return;}
     uint32_t center = fb_w / 2;
     bool large = fb_w >= 800 && fb_h >= 600;
     uint32_t w = large ? 480 : fb_w - 32;
@@ -2168,6 +2276,7 @@ int pointer_event(int dx,int dy,uint8_t b){
     if(!b.contains(mx,my)){sync_focus();repaint();}
     else{
         for(unsigned i=0;i<8;i++)if(launcher_tile(b,i).contains(mx,my)){selection=launcher_order[i];key='\n';break;}
+        if(launcher_dashboard())for(unsigned i=0;i<3;i++)if(launcher_quick(b,i).contains(mx,my)){selection=launcher_quick_order[i];key='\n';break;}
         for(unsigned i=0;i<2;i++)if(launcher_action(b,i).contains(mx,my)){selection=i?3:2;key='\n';break;}
     }
  }
