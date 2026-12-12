@@ -2,6 +2,7 @@
 // Copyright (c) 2026 EnoaSoft. All rights reserved.
 #include "../common/hda_probe.h"
 #include "../common/hda_topology.h"
+#include "../common/hda_dma.h"
 #include <cassert>
 #include <cstdio>
 
@@ -99,8 +100,42 @@ int main(){
     assert(!graph.route(5,converter,hops)); // cycle without converter
     assert(l.append(2,false,2,10));graph.connect(4,l);
     assert(graph.route(5,converter,hops)&&converter==2&&hops==3);
+    Route route;
+    assert(graph.plan(5,route)&&route.count==4);
+    assert(route.node[0]==5&&route.node[1]==3&&route.node[2]==4&&route.node[3]==2);
+    assert(route.input_index[0]==0&&route.input_index[1]==0&&route.input_index[2]==1);
+    // Replace, rather than union, connection lists.
+    l.count=0;assert(l.append(3,false,2,10));graph.connect(4,l);
+    assert(!graph.plan(5,route)&&route.count==0);
+    // The first occurrence of a repeated target provides its selector index.
+    assert(l.append(2,false,2,10));assert(l.append(2,false,2,10));graph.connect(4,l);
+    assert(graph.plan(5,route)&&route.input_index[2]==1);
     l.count=0;assert(l.append(5,false,2,10));graph.connect(6,l);
     assert(!graph.route(6,converter,hops)); // never traverse another pin
     assert(!graph.route(128,converter,hops));
-    puts("PASS: HDA bounded commands, pin/PCM capability and analog topology decoding");
+    hda_dma::Descriptor bdl[hda_dma::MAX_BDL]{};
+    hda_dma::Layout dma_layout;
+    using hda_dma::build;
+    assert(build(4,0x10000,256,0x20000,false,bdl,256,dma_layout));
+    assert(dma_layout.entries==2&&dma_layout.cyclic_bytes==256&&dma_layout.padding_bytes==252);
+    assert(bdl[0].address==0x10000&&bdl[0].bytes==128&&bdl[1].address==0x10080&&bdl[1].bytes==128);
+    assert(build(8196,0x10000,8320,0x20000,false,bdl,256,dma_layout));
+    assert(bdl[0].bytes==8192&&bdl[1].bytes==128&&dma_layout.padding_bytes==124);
+    assert(build(hda_dma::MAX_BYTES,0x100000000ULL,hda_dma::MAX_BYTES,0x20000,true,bdl,256,dma_layout));
+    uint32_t sum=0;
+    for(unsigned i=0;i<dma_layout.entries;i++){
+        assert(bdl[i].bytes&&!(bdl[i].bytes&127)&&!(bdl[i].address&127)&&bdl[i].flags==0);
+        sum+=bdl[i].bytes;
+    }
+    assert(sum==dma_layout.cyclic_bytes&&sum==hda_dma::MAX_BYTES);
+    assert(!build(4,0x100000000ULL,256,0x20000,false,bdl,256,dma_layout));
+    assert(!build(4,0xffffff80ULL,256,0x20000,false,bdl,256,dma_layout));
+    assert(!build(4,0x10001,256,0x20000,false,bdl,256,dma_layout));
+    assert(!build(4,0x10000,255,0x20000,false,bdl,256,dma_layout));
+    assert(!build(4,0x10000,256,0x10080,false,bdl,256,dma_layout));
+    assert(!build(4,0x10000,256,0x20000,false,bdl,1,dma_layout));
+    assert(!build(3,0x10000,256,0x20000,false,bdl,256,dma_layout));
+    assert(!build(hda_dma::MAX_BYTES+4,0x10000,256,0x20000,false,bdl,256,dma_layout));
+    assert(!dma_layout.entries);
+    puts("PASS: HDA bounded commands, PCM, ordered analog routes and DMA descriptor staging");
 }
