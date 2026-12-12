@@ -525,7 +525,7 @@ test-wav:
 	$(BUILD)/tests/wav_pcm_test
 
 # Host-side desktop rendering tests (no QEMU needed).
-test-desktop: $(FONT_INC) test-wallpaper-bmp test-window-stack test-window-geometry test-assistant test-elf-image test-pe-image test-wav test-security-scan test-boot-volume
+test-desktop: $(FONT_INC) test-security-defs test-wallpaper-bmp test-window-stack test-window-geometry test-assistant test-elf-image test-pe-image test-wav test-security-scan test-boot-volume
 	@mkdir -p $(BUILD)/tests
 	$(CXX) -std=c++20 -O2 -Wall -Wextra -I$(BUILD)/gen tests/desktop_test.cpp kernel/drivers/console.cpp -o $(BUILD)/tests/desktop_test
 	$(BUILD)/tests/desktop_test
@@ -686,3 +686,9 @@ test-wallpaper-bmp:
 	mkdir -p $(BUILD)/tests
 	$(CXX) -std=c++20 -O2 -Wall -Wextra tests/wallpaper_bmp_test.cpp -o $(BUILD)/tests/wallpaper_bmp_test
 	$(BUILD)/tests/wallpaper_bmp_test
+
+.PHONY: test-security-defs
+test-security-defs:
+	@mkdir -p $(BUILD)/tests
+	$(CXX) -std=c++20 -O2 -Wall -Wextra tests/security_defs_test.cpp kernel/lib/ed25519.cpp -o $(BUILD)/tests/security_defs_test
+	$(BUILD)/tests/security_defs_test
