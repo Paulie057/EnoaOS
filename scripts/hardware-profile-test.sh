@@ -22,10 +22,15 @@ for profile in intel amd; do
         args=(--nvme "$tmp/$profile.img" --cpu-model Opteron_G3 --smp 4 --mem 2048 --nic e1000e --usb --no-ps2 --hda)
     fi
     scenario=$'ci\nheslo1\nheslo1\nhardware-pc\n\n{w:4}ci\nheslo1\n{w:5}{!sendkey ctrl-t}{w:1}hwreport\n{w:3}'
-    scenario+=$'{log:20:=== END ENOA HARDWARE REPORT ===}audio hda\n{w:4}'
+    scenario+=$'{log:20:=== END ENOA HARDWARE REPORT ===}audio hda\n'
+    if [[ $profile == amd ]]; then
+        scenario+=$'{log:45:HDA topology}{w:2}audio hdatest\n{log:60:HDA test: PCM DMA complete, stopped and pages released}'
+    else
+        scenario+=$'{log:20:HDA: no controller}'
+    fi
+    log="$out/$profile.serial.txt"
     python3 scripts/qemu-scenario.py "$out/$profile" --ovmf-code "$code" --ovmf-vars "$vars" \
         --boot-wait 25 --end-wait 2 "${args[@]}" -- "$scenario"
-    log="$out/$profile.serial.txt"
     grep -Fq '=== ENOA HARDWARE REPORT v1 ===' "$log"
     grep -Fq '=== END ENOA HARDWARE REPORT ===' "$log"
     grep -Eq 'ACPI platform=[a-z-]+ profile=[0-9]+ hw_reduced=[01] low_power_s0=[01]' "$log"
@@ -54,7 +59,15 @@ for profile in intel amd; do
         grep -Eq 'HDA .*reset OK, codec mask=0x[1-9a-f][0-9a-f]*, output streams=[1-9]' "$log"
         grep -Eq 'HDA codec [0-9]+: vendor=[0-9a-f]{4} device=[0-9a-f]{4} revision=[0-9a-f]{8}' "$log"
         grep -Eq 'HDA audio group [0-9]+:[0-9]+: widgets=[1-9][0-9]* output=[1-9][0-9]* input=[0-9]+ pins=[1-9][0-9]*' "$log"
-        if grep -Eq 'final reset timeout|query stopped|invalid widget range' "$log"; then cat "$log"; exit 1; fi
+        grep -Eq 'HDA converter [0-9]+:[0-9]+: rates=[0-9a-f]{8} formats=[0-9a-f]{8} analog_pcm48_s16=1' "$log"
+        grep -Eq 'HDA pin [0-9]+:[0-9]+: .*output=1 .*analog_candidate=1' "$log"
+        grep -Eq 'HDA output inventory [0-9]+:[0-9]+: analog_pins=[1-9][0-9]* pcm48_s16_converters=[1-9][0-9]*' "$log"
+        grep -Eq 'HDA route candidate [0-9]+:[0-9]+ <- converter [0-9]+ hops=[1-9][0-9]*' "$log"
+        grep -Eq 'HDA route step: nid=[1-9][0-9]* input=[0-9]+ source=[1-9][0-9]*' "$log"
+        grep -Eq 'HDA topology [0-9]+:[0-9]+: analog_routes=[1-9][0-9]* complete=1' "$log"
+        grep -Fq 'HDA test: PCM DMA complete, stopped and pages released' "$log"
+        if grep -Eq 'HDA test: failed|HDA test: DMA stop unconfirmed' "$log"; then cat "$log"; exit 1; fi
+        if grep -Eq 'final reset timeout|query stopped|invalid widget range|invalid widget capabilities|invalid pin capabilities|invalid/incomplete connection list|discovery budget exhausted' "$log"; then cat "$log"; exit 1; fi
     fi
     if grep -Fq 'KERNEL PANIC' "$log"; then cat "$log"; exit 1; fi
 done
@@ -168,7 +181,7 @@ python3 scripts/qemu-scenario.py "$out/distinct-root" --qdrive "if=none,id=chose
     --device "ide-hd,drive=other,bus=ide.1" --qdrive "if=none,id=overlap,format=raw,file=$tmp/overlap.img" \
     --device "ide-hd,drive=overlap,bus=ide.2" --nic none --nvme4k "$tmp/native4k.img" \
     --ovmf-code "$code" --ovmf-vars "$vars" --boot-wait 25 --end-wait 2 -- \
-    $'ci\nheslo1\nheslo1\n4kn-test\n\n{w:4}ci\nheslo1\n{w:5}{!sendkey ctrl-t}{w:1}mountro nvme0n1p1\n{log:20:mountro: nvme0n1p1 (fat32)}cat /media/nvme0n1p1/PROBE.TXT\n{log:20:ENO_NATIVE_4KN_FILE_OK}mkdir /media/nvme0n1p1/DENIED\n{log:20:jen pro cteni}'
+    $'ci\nheslo1\nheslo1\n4kn-test\n\n{w:4}ci\nheslo1\n{w:5}{!sendkey ctrl-t}{w:1}mountro nvme0n1p1\n{log:20:mountro: nvme0n1p1 (fat32)}cat /media/nvme0n1p1/PROBE.TXT\n{log:20:ENO_NATIVE_4KN_FILE_OK}mkdir /media/nvme0n1p1/DENIED\n{log:20:jen pro cteni}{w:1}disktest nvme0n1p1\n{log:20:disktest: odmitnuto (jen testovaci cele disky)}{w:1}disktest nvme0n1\n{log:20:disktest: odmitnuto (disk obsahuje oddily)}'
 grep -Fq 'VFS: GPT boot partition identity available' "$out/distinct-root.serial.txt"
 grep -Fq 'VFS: / = sata0p1' "$out/distinct-root.serial.txt"
 cmp "$tmp/other-before.img" "$tmp/other.img"
@@ -178,6 +191,8 @@ grep -Eq 'GPT: nvme[0-9]+n1 p1 native_lba=256-1023 offset512=2048 count512=6144 
 grep -Fq 'mountro: nvme0n1p1 (fat32) -> /media/nvme0n1p1 read-only' "$out/distinct-root.serial.txt"
 grep -Fq 'ENO_NATIVE_4KN_FILE_OK' "$out/distinct-root.serial.txt"
 grep -Fq 'mkdir /media/nvme0n1p1/DENIED: jen pro cteni' "$out/distinct-root.serial.txt"
+grep -Fq 'disktest: odmitnuto (jen testovaci cele disky)' "$out/distinct-root.serial.txt"
+grep -Fq 'disktest: odmitnuto (disk obsahuje oddily)' "$out/distinct-root.serial.txt"
 cmp "$tmp/native4k-before.img" "$tmp/native4k.img"
 # Two identical system images must never be treated as an unambiguous root.
 cp --reflink=auto "$image" "$tmp/duplicate1.img"
