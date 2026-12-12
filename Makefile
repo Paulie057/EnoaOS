@@ -525,7 +525,7 @@ test-wav:
 	$(BUILD)/tests/wav_pcm_test
 
 # Host-side desktop rendering tests (no QEMU needed).
-test-desktop: $(FONT_INC) test-wallpaper-bmp test-window-stack test-window-geometry test-assistant test-elf-image test-pe-image test-wav test-security-scan test-boot-volume
+test-desktop: $(FONT_INC) test-ethernet-dma test-wallpaper-bmp test-window-stack test-window-geometry test-assistant test-elf-image test-pe-image test-wav test-security-scan test-boot-volume
 	@mkdir -p $(BUILD)/tests
 	$(CXX) -std=c++20 -O2 -Wall -Wextra -I$(BUILD)/gen tests/desktop_test.cpp kernel/drivers/console.cpp -o $(BUILD)/tests/desktop_test
 	$(BUILD)/tests/desktop_test
@@ -686,3 +686,9 @@ test-wallpaper-bmp:
 	mkdir -p $(BUILD)/tests
 	$(CXX) -std=c++20 -O2 -Wall -Wextra tests/wallpaper_bmp_test.cpp -o $(BUILD)/tests/wallpaper_bmp_test
 	$(BUILD)/tests/wallpaper_bmp_test
+
+.PHONY: test-ethernet-dma
+test-ethernet-dma:
+	@mkdir -p $(BUILD)/tests
+	$(CXX) -std=c++20 -O2 -Wall -Wextra -Werror tests/ethernet_dma_test.cpp -o $(BUILD)/tests/ethernet_dma_test
+	$(BUILD)/tests/ethernet_dma_test
