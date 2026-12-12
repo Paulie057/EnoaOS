@@ -41,6 +41,7 @@ private:
     const uint8_t* entries_=nullptr;
     uint64_t sequence_=0;
     uint32_t count_=0;
+    friend class SessionStore;
     friend Status verify(const uint8_t*,size_t,const uint8_t*,uint64_t,Verified&);
 };
 // Trust key and minimum sequence are supplied by a trusted caller, not by

@@ -42,4 +42,13 @@ with tempfile.TemporaryDirectory() as tmp:
     (root/"digests.txt").write_text(hashes[0]+"\n"+hashes[0]+"\n")
     run(*args[:-1], "duplicate.bin", ok=False)
     assert not (root/"duplicate.bin").exists()
+    generator = tool.with_name("mk-security-key.py")
+    # Distinct key succeeds, reuse of a trust anchor fails. Empty disables.
+    args = [sys.executable, str(generator)]
+    anchors = [str(root/"foreign.key")]*3
+    assert subprocess.check_output(args+["",*anchors]).strip() == b",".join([b"0x00"]*32)
+    expected = ",".join("0x%02x" % b for b in (root/"public.key").read_bytes()).encode()
+    assert subprocess.check_output(args+[str(root/"public.key"),*anchors]).strip() == expected
+    assert subprocess.run(args+[str(root/"foreign.key"),*anchors],capture_output=True).returncode != 0
+    assert subprocess.run(args+[str(root/"defs.bin"),*anchors],capture_output=True).returncode != 0
 print("PASS: offline definitions signing, verification, rollback, tampering and exclusive output")

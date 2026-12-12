@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-EnoaSoft-Source-Available
 // Copyright (c) 2026 EnoaSoft. All rights reserved.
-#include "../kernel/sys/security_defs.h"
+#include "../kernel/sys/security_session_store.h"
 #include <cassert>
 #include <cstdio>
 #include <cstring>
@@ -56,6 +56,27 @@ int main(){
     assert(verify(bad,sizeof bad,key,0,db)==Status::Signature);
     reset();bad[8]=9;assert(verify(bad,sizeof bad,key,0,db)==Status::Signature);
     reset();bad[sizeof bad-1]^=1;assert(verify(bad,sizeof bad,key,0,db)==Status::Signature);
+    // Real independent Ed25519 fixtures, sequence 7 conflict and sequence 8 update.
+    uint8_t conflict[sizeof blob],newer[sizeof blob],disabled_key[32]{};
+    hex("454e4f41534947310700000000000000020000000000000044728293672287a2c58f89eba3c0d9c6264ada59611c9b6eb0a52726d9241a1e0907d0facc95a723b234f4fa155c06ee288dd060252b80507c51a9e1723ab6f1511cacefbefecd358bb1e373f3b63263be1514fe03c4232ff216a73f733fc1b6a1dd802a413fa6dee6c26de1d21d6c0a1225757c0b0abf004f8eeb5c09e831ae0388c92639b06fd5a53c42c9490bd64325b858b4f70dbf4a269752cbc89b01323cb692c8b535e9dbbc0cf37738770bb9b38a3163d620cd22cd54c46bfcd93907",conflict,sizeof conflict);
+    hex("454e4f41534947310800000000000000020000000000000044728293672287a2c58f89eba3c0d9c6264ada59611c9b6eb0a52726d9241a1e0907d0facc95a723b234f4fa155c06ee288dd060252b80507c51a9e1723ab6f1511cacefbefecd358bb1e373f3b63263be1514fe03c4232ff216a73f733fc1b6a1dd802a413fa6dee6c26de1d21d6c0a1225757c0b0abf004f8eeb5c09e831ae5dc21ab7023b85204343fed0b107908c8e0b84d74ca1e18b323541a0a6a2f9a682a68e152b905242779925e41fa203c9ea2ab64db85b86f520355bf7a3097807",newer,sizeof newer);
+    SessionStore disabled(disabled_key);
+    assert(!disabled.enabled()&&disabled.install(blob,sizeof blob)==InstallStatus::Disabled);
+    SessionStore store(key);
+    assert(store.enabled()&&store.count()==0);
+    assert(store.scan(1,scratch,sizeof scratch,[](uint8_t*,unsigned){assert(false);return 0;},[](){}).verdict==ScanVerdict::Unavailable);
+    assert(store.install(blob,sizeof blob)==InstallStatus::Installed);
+    assert(store.sequence()==7&&store.count()==2);
+    assert(store.install(blob,sizeof blob)==InstallStatus::Unchanged);
+    assert(store.install(conflict,sizeof conflict)==InstallStatus::Conflict);
+    assert(store.install(bad,sizeof bad)==InstallStatus::Signature);
+    assert(store.sequence()==7&&store.contains(blob+HEADER+DIGEST));
+    assert(store.install(newer,sizeof newer)==InstallStatus::Installed);
+    assert(store.sequence()==8&&store.contains(newer+HEADER+DIGEST));
+    assert(!store.contains(blob+HEADER+DIGEST));
+    assert(store.install(blob,sizeof blob)==InstallStatus::Rollback);
+    memcpy(digest,newer+HEADER+DIGEST,64);memset(newer,0,sizeof newer);
+    assert(store.contains(digest)&&store.sequence()==8);
     key[0]^=1;assert(verify(blob,sizeof blob,key,0,db)==Status::Signature);
     assert(db.count()==0);
     puts("PASS: authenticated bounded Security definition format, lookup, tampering and rollback floor");

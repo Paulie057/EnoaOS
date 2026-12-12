@@ -33,6 +33,7 @@
 #include "sys/studio.h"
 #include "sys/security_scan.h"
 #include "sys/security_defs.h"
+#include "sys/security_session_store.h"
 #include "sys/system.h"
 #include "sys/updater.h"
 #include "sys/update_channel.h"
@@ -1263,6 +1264,72 @@ void cmd_secdefs(const char* arg){
     kprintf("  secdefs: diagnostic only; no system protection or file changes\n");
 }
 
+constexpr uint8_t pinned_security_key[32]={
+#include "security_defs_pubkey.inc"
+};
+constinit security_defs::SessionStore session_definitions(pinned_security_key);
+
+// Experimental boot-lifetime, serialized definition store. No trust
+// enrollment from disk, no persistent rollback claim, no execution policy.
+void cmd_secdb(const char* arg){
+    char mode[12],path[vfs::PATH_MAX];
+    const char* p=arg;
+    if(!secdefs_token(p,mode,sizeof mode)){kprintf("  Pouziti: secdb status|load DB|scan SOUBOR\n");return;}
+    while(*p==' ')++p;
+    if(!strcmp(mode,"status")&&!*p){
+        if(!session_definitions.enabled())kprintf("  secdb: DISABLED (no build-time key)\n");
+        else kprintf("  secdb: EXPERIMENTAL_VOLATILE sequence=%lu entries=%u\n",session_definitions.sequence(),session_definitions.count());
+        return;
+    }
+    bool load=!strcmp(mode,"load"),scan=!strcmp(mode,"scan");
+    if((!load&&!scan)||!*p){err("  secdb: INVALID_ARGUMENT\n");return;}
+    if(!users::current()||!users::current()->admin){err("  secdb: pouze administrator\n");return;}
+    if(!session_definitions.enabled()){err("  secdb: DISABLED (no build-time key)\n");return;}
+    if(!resolve(p,path))return;
+    if(load){
+        vfs::Inode node;
+        if(!vfs::lookup(path,node)||node.dir||node.size<security_defs::HEADER+security_defs::SIGNATURE||
+           node.size>security_defs::MAX_BYTES){err("  secdb: INVALID_DATABASE_SIZE\n");return;}
+        uint64_t size=node.size;
+        auto* bytes=(uint8_t*)kmalloc(size);
+        if(!bytes){err("  secdb: MEMORY_ERROR\n");return;}
+        if(!secdefs_read(path,bytes,size)){kfree(bytes);err("  secdb: DATABASE_READ_ERROR\n");return;}
+        auto result=session_definitions.install(bytes,size);
+        kfree(bytes);
+        const char* verdict="DISABLED";
+        switch(result){
+        case security_defs::InstallStatus::Installed:verdict="INSTALLED_VOLATILE";break;
+        case security_defs::InstallStatus::Unchanged:verdict="UNCHANGED";break;
+        case security_defs::InstallStatus::Format:verdict="INVALID_FORMAT";break;
+        case security_defs::InstallStatus::Signature:verdict="INVALID_SIGNATURE";break;
+        case security_defs::InstallStatus::Rollback:verdict="ROLLBACK_REJECTED";break;
+        case security_defs::InstallStatus::Conflict:verdict="SEQUENCE_CONFLICT";break;
+        default:break;
+        }
+        kprintf("  secdb: %s sequence=%lu entries=%u\n",verdict,session_definitions.sequence(),session_definitions.count());
+        return;
+    }
+    if(!session_definitions.count()){err("  secdb: UNAVAILABLE\n");return;}
+    auto* file=vfs::open(path,vfs::O_READ);
+    if(!file||file->node.dir){if(file)vfs::close(file);err("  secdb: FILE_READ_ERROR\n");return;}
+    auto* scratch=(uint8_t*)kmalloc(4096);
+    if(!scratch){vfs::close(file);err("  secdb: MEMORY_ERROR\n");return;}
+    auto result=session_definitions.scan(file->node.size,scratch,4096,
+        [&](uint8_t* data,unsigned n){return vfs::read(file,data,n);},[](){sched::yield();});
+    vfs::close(file);kfree(scratch);
+    const char* verdict="UNAVAILABLE";
+    switch(result.verdict){
+    case security_defs::ScanVerdict::DefinitionMatch:verdict="DEFINITION_MATCH";break;
+    case security_defs::ScanVerdict::TestMatch:verdict="TEST_SIGNATURE_MATCH";break;
+    case security_defs::ScanVerdict::NoKnownMatch:verdict="NO_KNOWN_MATCH";break;
+    case security_defs::ScanVerdict::ReadError:verdict="READ_ERROR";break;
+    case security_defs::ScanVerdict::TooLarge:verdict="TOO_LARGE";break;
+    default:break;
+    }
+    kprintf("  secdb: %s (%lu bytes) sequence=%lu\n",verdict,result.file.bytes,result.definition_sequence);
+    kprintf("  secdb: experimental manual scan only; no file changes or launch blocking\n");
+}
+
 void security_key(int c){
     unsigned n=strlen(security_input);
     if(c==27){security_decoder.reset();IrqGuard g;console::minimize_focused();return;}
@@ -1811,6 +1878,7 @@ const Cmd CMDS[] = {
     {"security", cmd_security, "Enoa Security: centrum ochrany (open|status)"},
     {"secscan",  cmd_secscan,  "Enoa Security: testovaci kontrola souboru"},
     {"secdefs",  cmd_secdefs,  "Enoa Security: lokalni diagnostika podpisu (verify|scan)"},
+    {"secdb", cmd_secdb, "Enoa Security: experimentální databáze (status|load|scan)"},
     {"peimports",cmd_peimports,"EWCL staticke importy funkci PE (bez spusteni)"},
     {"pecheck",  cmd_pecheck,  "EWCL izolovane mapovani (move SOUBOR; bez spusteni)"},
     {"exeinfo",  cmd_exeinfo,  "inspekce ELF a Windows PE bez spusteni"},
