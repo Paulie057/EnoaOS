@@ -108,3 +108,5 @@ The explicit terminal command `audio hda` probes assigned PCI memory BARs, check
 ## Whole-table GPT validation
 
 Before publishing partition views, the 512-byte primary GPT parser now validates every used entry and rejects the whole table on invalid ranges, zero or duplicate per-disk partition GUIDs, or overlapping inclusive LBA ranges, even when both CRCs match. Unused entries remain ignored and adjacent non-overlapping partitions are valid. A protective MBR without the primary GPT header is not exposed as legacy MBR. Native 4Kn partition scanning is explicitly refused rather than misinterpreting LBAs. This does not authenticate metadata, repair a backup GPT, revoke already-open handles, or certify hardware safety. Host tests exercise adjacency, containment, shared endpoints, duplicate/zero GUIDs and malformed bounds. Physical tests remain outstanding.
+
+The modern QEMU profile attaches a synthetic CRC-consistent overlapping data disk beside the explicitly chosen boot disk and verifies rejection and unchanged disk bytes.

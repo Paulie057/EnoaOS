@@ -41,14 +41,44 @@ cp --reflink=auto "$image" "$tmp/root.img"
 cp --reflink=auto "$image" "$tmp/other.img"
 sgdisk -G "$tmp/other.img" >/dev/null
 cp "$tmp/other.img" "$tmp/other-before.img"
+# CRC-consistent overlapping GPT on a separate synthetic data disk.
+truncate -s 64M "$tmp/overlap.img"
+sgdisk -o -n 1:2048:+8M -t 1:0700 "$tmp/overlap.img" >/dev/null
+python3 - "$tmp/overlap.img" <<'PY'
+import struct
+import sys
+import zlib
+with open(sys.argv[1], "r+b") as f:
+    f.seek(512)
+    header = bytearray(f.read(512))
+    assert header[:8] == b"EFI PART"
+    lba, count, stride = struct.unpack_from("<QII", header, 72)
+    assert count >= 2 and stride >= 128
+    f.seek(lba * 512)
+    table = bytearray(f.read(count * stride))
+    assert not any(table[stride:2*stride])
+    table[stride:2*stride] = table[:stride]
+    table[stride+16] ^= 0x80
+    struct.pack_into("<I", header, 88, zlib.crc32(table))
+    struct.pack_into("<I", header, 16, 0)
+    struct.pack_into("<I", header, 16, zlib.crc32(header[:struct.unpack_from("<I", header, 12)[0]]))
+    f.seek(lba * 512)
+    f.write(table)
+    f.seek(512)
+    f.write(header)
+PY
+cp "$tmp/overlap.img" "$tmp/overlap-before.img"
 # Use explicit firmware boot index for root on Q35's first SATA port.
 python3 scripts/qemu-scenario.py "$out/distinct-root" --qdrive "if=none,id=chosen,format=raw,file=$tmp/root.img" \
     --device "ide-hd,drive=chosen,bus=ide.0,bootindex=0" --qdrive "if=none,id=other,format=raw,file=$tmp/other.img" \
-    --device "ide-hd,drive=other,bus=ide.1" --nic none \
+    --device "ide-hd,drive=other,bus=ide.1" --qdrive "if=none,id=overlap,format=raw,file=$tmp/overlap.img" \
+    --device "ide-hd,drive=overlap,bus=ide.2" --nic none \
     --ovmf-code "$code" --ovmf-vars "$vars" --boot-wait 25 --end-wait 2 -- ""
 grep -Fq 'VFS: GPT boot partition identity available' "$out/distinct-root.serial.txt"
 grep -Fq 'VFS: / = sata0p1' "$out/distinct-root.serial.txt"
 cmp "$tmp/other-before.img" "$tmp/other.img"
+grep -Fq "rejected (overlapping partitions)" "$out/distinct-root.serial.txt"
+cmp "$tmp/overlap-before.img" "$tmp/overlap.img"
 # Two identical system images must never be treated as an unambiguous root.
 cp --reflink=auto "$image" "$tmp/duplicate1.img"
 cp --reflink=auto "$image" "$tmp/duplicate2.img"
