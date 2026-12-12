@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-EnoaSoft-Source-Available
 // Copyright (c) 2026 EnoaSoft. All rights reserved.
 #include "../common/boot_volume.h"
+#include "../common/fat32_geometry.h"
 #include <cassert>
 #include <cstdio>
 #include <cstring>
@@ -76,5 +77,22 @@ int main(){
            start==8&&length==UINT64_MAX-15);
     assert(installer_sector_supported(0)&&installer_sector_supported(512));
     assert(!installer_sector_supported(4096)&&!installer_sector_supported(2048));
-    std::puts("PASS: bounded firmware GPT identity, whole-table integrity and native LBA translation");
+    uint8_t bpb[512]{};
+    auto put16=[&](unsigned at,unsigned v){bpb[at]=uint8_t(v);bpb[at+1]=uint8_t(v>>8);};
+    auto put32=[&](unsigned at,uint32_t v){put16(at,v&65535);put16(at+2,v>>16);};
+    put16(510,0xaa55);put16(11,4096);bpb[13]=1;put16(14,32);bpb[16]=1;
+    put32(32,768);put32(36,1);put32(44,2);put16(48,1);
+    fat32_geometry::Geometry g;
+    assert(fat32_geometry::parse(bpb,6144,4096,g));
+    assert(g.units==8&&g.spc512==8&&g.fat512==8&&g.fat_start==256&&g.data_start==264);
+    assert(g.clusters==735&&g.root==2&&g.fsinfo==8&&!g.writable);
+    assert(!fat32_geometry::parse(bpb,6143,4096,g));
+    put32(44,737);assert(!fat32_geometry::parse(bpb,6144,4096,g));put32(44,2);
+    bpb[13]=3;assert(!fat32_geometry::parse(bpb,6144,4096,g));bpb[13]=1;
+    put32(36,800);assert(!fat32_geometry::parse(bpb,6144,4096,g));put32(36,1);
+    put16(11,512);assert(!fat32_geometry::parse(bpb,6144,4096,g));
+    put32(36,8);assert(fat32_geometry::parse(bpb,6144,512,g)&&g.writable&&g.data_start==40);
+    put16(40,0x81);assert(!fat32_geometry::parse(bpb,6144,512,g));
+    bpb[16]=2;assert(fat32_geometry::parse(bpb,6144,512,g)&&!g.writable&&g.fat_start==40);
+    std::puts("PASS: GPT native LBA translation and validated read-only FAT32 geometry");
 }
