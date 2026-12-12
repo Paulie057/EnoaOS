@@ -14,6 +14,7 @@
 #include "../common/bootstate.h"
 #include "../common/bootinfo.h"
 #include "../common/boot_volume.h"
+#include "../common/firmware_validation.h"
 
 using namespace enoa;
 
@@ -172,6 +173,7 @@ static void setup_gop(BootInfo* bi) {
     // Real PCs: the largest mode up to 1920x1200 with the aspect ratio of the
     // mode the firmware started in, which is normally the panel's native one.
     // \EnoaOS\boot.cfg can ask for an exact resolution or the native maximum.
+    if(!gop->Mode||!gop->Mode->Info||gop->Mode->SizeOfInfo<sizeof(EFI_GRAPHICS_OUTPUT_MODE_INFORMATION))fail(L"GOP: neplatne informace o rezimu");
     auto* cur = gop->Mode->Info;
     uint32_t max_w = 1280, max_h = 800;
     bool real = !hypervisor();
@@ -181,10 +183,12 @@ static void setup_gop(BootInfo* bi) {
     uint32_t best = gop->Mode->Mode; uint64_t best_px = 0; bool exact = false;
     for (int pass = 0; pass < 2 && !best_px; pass++)
         for (uint32_t m = 0; m < gop->Mode->MaxMode; m++) {
-            EFI_GRAPHICS_OUTPUT_MODE_INFORMATION* info; UINTN sz;
-            if (EFI_ERROR(gop->QueryMode(gop, m, &sz, &info))) continue;
-            if (info->PixelFormat > PixelBlueGreenRedReserved8BitPerColor) continue;
-            uint32_t w = info->HorizontalResolution, h = info->VerticalResolution;
+            EFI_GRAPHICS_OUTPUT_MODE_INFORMATION* info=nullptr; UINTN sz=0;
+            if (EFI_ERROR(gop->QueryMode(gop,m,&sz,&info))||!info)continue;
+            bool valid=sz>=sizeof(*info)&&firmware::gop_geometry(info->HorizontalResolution,info->VerticalResolution,info->PixelsPerScanLine,info->PixelFormat);
+            uint32_t w=valid?info->HorizontalResolution:0,h=valid?info->VerticalResolution:0;
+            BS->FreePool(info);
+            if(!valid)continue;
             if (cfg_width && w == cfg_width && h == cfg_height) { best = m; exact = true; best_px = 1; break; }
             if (w > max_w || h > max_h) continue;
             if (real && pass == 0 && aspect && (uint64_t)w * 1000 / h != aspect) continue;   // keep the panel's shape
@@ -195,7 +199,12 @@ static void setup_gop(BootInfo* bi) {
     if (best != gop->Mode->Mode && EFI_ERROR(gop->SetMode(gop, best))) gop->SetMode(gop, gop->Mode->Mode);
     if (!gop->Mode->FrameBufferBase) fail(L"graficka karta nema linearni framebuffer (GOP BltOnly)");
 
+    if(!gop->Mode||!gop->Mode->Info||gop->Mode->SizeOfInfo<sizeof(EFI_GRAPHICS_OUTPUT_MODE_INFORMATION))
+        fail(L"GOP: neplatny aktivni rezim");
     auto* info = gop->Mode->Info;
+    if(!firmware::framebuffer(info->HorizontalResolution,info->VerticalResolution,info->PixelsPerScanLine,
+                              info->PixelFormat,gop->Mode->FrameBufferBase,gop->Mode->FrameBufferSize))
+        fail(L"GOP: neplatne rozmery nebo rozsah framebufferu");
     bi->fb.phys   = gop->Mode->FrameBufferBase;
     bi->fb.virt   = HHDM_BASE + bi->fb.phys;
     bi->fb.width  = info->HorizontalResolution;
