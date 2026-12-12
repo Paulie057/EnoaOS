@@ -24,6 +24,8 @@ for profile in intel amd; do
     grep -Eq 'ACPI platform=[a-z-]+ profile=[0-9]+ hw_reduced=[01] low_power_s0=[01]' "$log"
     grep -Eq 'PCIe MCFG windows=[1-9][0-9]* \(inventory only; ECAM access disabled\)' "$log"
     grep -Eq 'PCI functions=[1-9][0-9]* omitted=0' "$log"
+    grep -Eq 'PCI capabilities: express=[1-9][0-9]* msi=[0-9]+ msix=[0-9]+ pm=[0-9]+ malformed=0' "$log"
+    grep -Eq 'PCIe [0-9a-f]{2}:[0-9a-f]{2}\.[0-7] cap_version=[12] type=[0-9]+' "$log"
     grep -Eq 'DISK (sata0|nvme0n1) capacity_mib=[1-9][0-9]* logical_sector=512' "$log"
     grep -Fq 'VFS: GPT boot partition identity available' "$log"
     if [[ $profile == intel ]]; then

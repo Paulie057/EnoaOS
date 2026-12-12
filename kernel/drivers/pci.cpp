@@ -78,6 +78,13 @@ void write16(const Device& d, uint8_t off, uint16_t v) {
     cpu::outw(uint16_t(0xCFC+(off&2)),v);
 }
 
+pci_caps::Info capabilities(const Device& d){
+    SpinGuard guard(config_lock);
+    return pci_caps::inspect(d.header_type,[&](uint8_t off){
+        return raw_read_locked(d.bus,d.slot,d.func,off);
+    });
+}
+
 uint64_t bar_address(const Device& d,int bar){
     SpinGuard guard(config_lock);
     return pci_config::bar(d.header_type,bar,[&](uint8_t off){

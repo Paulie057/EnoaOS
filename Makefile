@@ -525,7 +525,7 @@ test-wav:
 	$(BUILD)/tests/wav_pcm_test
 
 # Host-side desktop rendering tests (no QEMU needed).
-test-desktop: $(FONT_INC) test-hda-probe test-ethernet-dma test-platform-acpi test-firmware-validation test-pci-config test-nvme-limits test-xhci-limits test-wallpaper-bmp test-window-stack test-window-geometry test-assistant test-elf-image test-pe-image test-wav test-security-scan test-boot-volume
+test-desktop: $(FONT_INC) test-pci-caps test-hda-probe test-ethernet-dma test-platform-acpi test-firmware-validation test-pci-config test-nvme-limits test-xhci-limits test-wallpaper-bmp test-window-stack test-window-geometry test-assistant test-elf-image test-pe-image test-wav test-security-scan test-boot-volume
 	@mkdir -p $(BUILD)/tests
 	$(CXX) -std=c++20 -O2 -Wall -Wextra -I$(BUILD)/gen tests/desktop_test.cpp kernel/drivers/console.cpp -o $(BUILD)/tests/desktop_test
 	$(BUILD)/tests/desktop_test
@@ -728,3 +728,9 @@ test-ethernet-dma:
 	@mkdir -p $(BUILD)/tests
 	$(CXX) -std=c++20 -O2 -Wall -Wextra -Werror tests/ethernet_dma_test.cpp -o $(BUILD)/tests/ethernet_dma_test
 	$(BUILD)/tests/ethernet_dma_test
+
+.PHONY: test-pci-caps
+test-pci-caps:
+	@mkdir -p $(BUILD)/tests
+	$(CXX) -std=c++20 -O2 -Wall -Wextra -Werror tests/pci_caps_test.cpp -o $(BUILD)/tests/pci_caps_test
+	$(BUILD)/tests/pci_caps_test
