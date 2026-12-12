@@ -145,3 +145,7 @@ The first Gemini advisory report (before the exact concept was attached) priorit
 ## Aurora glass and typography refinement
 
 After the exact-reference Gemini review, improve the real guest's most visible differences: original smoothly shaded blue/cyan ribbons for the factory preset only, lighter translucent header and a single unified wide taskbar surface, rounded Files home chrome and proportional 14px antialiased regular text. Existing 8x16 terminal and fixed-coordinate UI outside this pass remain unchanged; window hit geometry and real VFS values are preserved. Remove the developer RAM widget (live RAM remains in Task Manager). This does not implement true backdrop blur, search, cloud, battery or additional network support. Compare the next actual QEMU gallery against the approved concept; all functional CI remains mandatory.
+
+## Full owner-approved reference set
+
+All six original submissions are preserved in docs/images (including the identical duplicate Files concept). The full review uses these and six actual guest PNGs, including Settings and the harmless Security fixture center, in one bounded request. The brief is docs/AURORA_DESIGN_REVIEW.md. Offline contract test verifies exact SHA-256 reference bytes and every image slot; transient API errors are retried at most twice. No design review output is automatically executed. Functional tests remain mandatory.

@@ -183,7 +183,7 @@ jobs:
   desktop-screenshots:
     name: Current desktop screenshots (QEMU)
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
       - name: Install build and VM tools
@@ -194,11 +194,13 @@ jobs:
         run: make -j"$(nproc)" all
       - name: Capture current developer desktop (QEMU)
         run: bash scripts/desktop-screenshot.sh build/enoaos.img /usr/share/OVMF/OVMF_CODE_4M.fd /usr/share/OVMF/OVMF_VARS_4M.fd build/desktop-current
+      - name: Capture Enoa Security center with harmless scan fixture
+        run: bash scripts/security-scan-test.sh build/enoaos.img /usr/share/OVMF/OVMF_CODE_4M.fd /usr/share/OVMF/OVMF_VARS_4M.fd build/desktop-security
       - name: Verify required PNG screenshots
         run: |
           python3 - <<'PY'
           from PIL import Image
-          for path in ("build/desktop-current.png", "build/desktop-current-plain.png", "build/desktop-current-start.png", "build/desktop-current-settings.png", "build/desktop-current-login.png", "build/desktop-current-tasks.png", "build/desktop-current-personalization.png", "build/desktop-current-files-home.png"):
+          for path in ("build/desktop-current.png", "build/desktop-current-plain.png", "build/desktop-current-start.png", "build/desktop-current-settings.png", "build/desktop-current-login.png", "build/desktop-current-tasks.png", "build/desktop-current-personalization.png", "build/desktop-current-files-home.png", "build/desktop-security-center.png"):
               with Image.open(path) as im:
                   assert im.format == "PNG", path
                   im.verify()
@@ -218,6 +220,7 @@ jobs:
             build/desktop-current-personalization.png
             build/desktop-current-files-home.png
             build/desktop-current-welcome.png
+            build/desktop-security-center.png
             build/desktop-current.serial.txt
           if-no-files-found: error
           retention-days: 30
@@ -299,6 +302,8 @@ jobs:
       - uses: actions/checkout@v4
       - name: License headers
         run: scripts/check-headers.sh
+      - name: Verify Gemini image request offline
+        run: python3 tools/test-design-review.py
 
   aurora-design-review:
     name: Gemini visual review (advisory)
@@ -327,10 +332,20 @@ jobs:
             echo "SKIPPED: GEMINI_API_KEY is unavailable to this workflow" > review-output/status.txt
             exit 0
           fi
-          brief="$(sed -n '/^## Aurora — approved visual target, 2026-12-11$/,/^## Files home — first reference-composition milestone$/p' docs/DESKTOP_DIRECTION.md)"
-          brief="$brief
-          Porovnej první obrázek (schválený vizuální koncept) s následujícími skutečnými QEMU screenshoty a písemnou specifikací. Koncept je hlavní grafický cíl; nikdy nepovažuj jeho ukázkové hodnoty, ikony služeb ani deklarovaný stav ochrany za implementované funkce. Navrhni konkrétní kroky k vizuální shodě, zachovej vlastní ikony a funkční ovládání. U každého snímku uveď 3 nejvýraznější vizuální odchylky, přesné návrhy rozměrů a barev, prioritu P0/P1/P2 a měřitelný způsob ověření. Rozliš implementované funkce od konceptu. Zaměř se na vlastní ikony, proporce, typografii, tapetu a jednotný glass vzhled. Nežádej přístupové údaje a nevymýšlej hardware ani služby. Přiložené snímky jsou syntetické QEMU testy, nikoli uživatelská data."
-          if python3 tools/design-review.py --reference docs/images/aurora-approved-reference.webp --additional review-images/desktop-current-files-home.png --additional review-images/desktop-current-start.png --additional review-images/desktop-current-login.png -- review-images/desktop-current-plain.png "$brief" > review-output/design-review.md; then
+          brief="$(cat docs/AURORA_DESIGN_REVIEW.md)"
+          if python3 tools/design-review.py \
+            --reference docs/images/aurora-approved-reference.webp \
+            --reference docs/images/aurora-reference-files-duplicate.webp \
+            --reference docs/images/aurora-reference-start.webp \
+            --reference docs/images/aurora-reference-login.webp \
+            --reference docs/images/aurora-reference-settings.webp \
+            --reference docs/images/aurora-reference-security.webp \
+            --additional review-images/desktop-current-files-home.png \
+            --additional review-images/desktop-current-start.png \
+            --additional review-images/desktop-current-login.png \
+            --additional review-images/desktop-current-settings.png \
+            --additional review-images/desktop-security-center.png \
+            -- review-images/desktop-current-plain.png "$brief" > review-output/design-review.md; then
             echo "SUCCESS: Gemini returned a review" > review-output/status.txt
           else
             rm -f review-output/design-review.md
