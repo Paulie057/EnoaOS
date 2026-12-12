@@ -90,17 +90,52 @@ with open(sys.argv[1], "r+b") as f:
     f.write(header)
 PY
 cp "$tmp/overlap.img" "$tmp/overlap-before.img"
+# A genuine 4Kn GPT fixture: primary header at byte 4096, native LBAs.
+python3 - "$tmp/native4k.img" <<'PY'
+import struct
+import sys
+import uuid
+import zlib
+sector = 4096
+blocks = 16384
+entries = bytearray(128 * 128)
+entries[:16] = uuid.UUID("ebd0a0a2-b9e5-4433-87c0-68b6b72699c7").bytes_le
+entries[16:32] = uuid.UUID("12345678-9abc-4def-8123-456789abcdef").bytes_le
+struct.pack_into("<QQQ", entries, 32, 256, 1023, 0)
+disk_guid = uuid.UUID("87654321-abcd-4abc-8123-456789abcdef").bytes_le
+def header(current, backup, table):
+    h = bytearray(sector)
+    struct.pack_into("<8sIIIIQQQQ16sQIII", h, 0, b"EFI PART", 0x10000, 92, 0, 0,
+                     current, backup, 6, blocks-6, disk_guid, table, 128, 128, zlib.crc32(entries))
+    struct.pack_into("<I", h, 16, zlib.crc32(h[:92]))
+    return h
+mbr = bytearray(sector)
+mbr[450] = 0xee
+struct.pack_into("<II", mbr, 454, 1, blocks-1)
+mbr[510:512] = b"\x55\xaa"
+with open(sys.argv[1], "wb") as f:
+    f.truncate(blocks*sector)
+    f.write(mbr)
+    f.write(header(1, blocks-1, 2))
+    f.write(entries)
+    f.seek((blocks-5)*sector)
+    f.write(entries)
+    f.write(header(blocks-1, 1, blocks-5))
+PY
+cp "$tmp/native4k.img" "$tmp/native4k-before.img"
 # Use explicit firmware boot index for root on Q35's first SATA port.
 python3 scripts/qemu-scenario.py "$out/distinct-root" --qdrive "if=none,id=chosen,format=raw,file=$tmp/root.img" \
     --device "ide-hd,drive=chosen,bus=ide.0,bootindex=0" --qdrive "if=none,id=other,format=raw,file=$tmp/other.img" \
     --device "ide-hd,drive=other,bus=ide.1" --qdrive "if=none,id=overlap,format=raw,file=$tmp/overlap.img" \
-    --device "ide-hd,drive=overlap,bus=ide.2" --nic none \
+    --device "ide-hd,drive=overlap,bus=ide.2" --nic none --nvme4k "$tmp/native4k.img" \
     --ovmf-code "$code" --ovmf-vars "$vars" --boot-wait 25 --end-wait 2 -- ""
 grep -Fq 'VFS: GPT boot partition identity available' "$out/distinct-root.serial.txt"
 grep -Fq 'VFS: / = sata0p1' "$out/distinct-root.serial.txt"
 cmp "$tmp/other-before.img" "$tmp/other.img"
 grep -Fq "rejected (overlapping partitions)" "$out/distinct-root.serial.txt"
 cmp "$tmp/overlap-before.img" "$tmp/overlap.img"
+grep -Eq 'GPT: nvme[0-9]+n1 p1 native_lba=256-1023 offset512=2048 count512=6144 read-only' "$out/distinct-root.serial.txt"
+cmp "$tmp/native4k-before.img" "$tmp/native4k.img"
 # Two identical system images must never be treated as an unambiguous root.
 cp --reflink=auto "$image" "$tmp/duplicate1.img"
 cp --reflink=auto "$image" "$tmp/duplicate2.img"
