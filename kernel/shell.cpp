@@ -619,7 +619,25 @@ void cmd_acpi(const char*) {
         kprintf("  IOAPIC id %u @ 0x%lx, GSI od %u\n", a.ioapics[i].id, a.ioapics[i].phys, a.ioapics[i].gsi_base);
     for (uint32_t i = 0; i < a.override_count; i++)
         kprintf("  override: IRQ %u -> GSI %u (flags 0x%x)\n", a.overrides[i].source, a.overrides[i].gsi, a.overrides[i].flags);
-    kprintf("  ACPI vypnuti (S5): %s\n", a.has_s5 ? "podporovano" : "nenalezeno");
+    kprintf("  ACPI vypnuti (S5): %s\n", a.has_s5&&!a.power.reduced() ? "legacy pattern found" : "unavailable");
+    if(a.power.present){
+        kprintf("  ACPI platform=%s profile=%u hw_reduced=%u low_power_s0=%u\n",
+            platform_acpi::profile_name(a.power.profile),unsigned(a.power.profile),
+            unsigned(a.power.reduced()),unsigned(a.power.low_power_s0()));
+        if(a.power.boot_arch_known)
+            kprintf("  ACPI boot_arch=0x%x i8042=%u cmos_rtc_absent=%u\n",
+                unsigned(a.power.boot_arch),unsigned(bool(a.power.boot_arch&2)),unsigned(bool(a.power.boot_arch&32)));
+        else kprintf("  ACPI boot_arch=unknown\n");
+    }else kprintf("  ACPI platform=unknown (FADT unavailable)\n");
+    const auto& m=a.mcfg;
+    if(m.state==platform_acpi::Mcfg::Valid){
+        kprintf("  PCIe MCFG windows=%u (inventory only; ECAM access disabled)\n",m.count);
+        for(unsigned i=0;i<m.count;i++){
+            const auto& w=m.windows[i];
+            kprintf("  PCIe segment=%u buses=%u-%u base=0x%lx\n",unsigned(w.segment),
+                unsigned(w.first),unsigned(w.last),w.base);
+        }
+    }else kprintf("  PCIe MCFG=%s\n",m.state==platform_acpi::Mcfg::Invalid?"invalid":"absent");
 }
 
 void cmd_uptime(const char*) {

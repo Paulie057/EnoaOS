@@ -15,12 +15,14 @@ for profile in intel amd; do
         args=(--nvme "$tmp/$profile.img" --cpu-model Opteron_G3 --smp 4 --mem 2048 --nic e1000e --usb --no-ps2 --hda)
     fi
     scenario=$'ci\nheslo1\nheslo1\nhardware-pc\n\n{w:4}ci\nheslo1\n{w:5}{!sendkey ctrl-t}{w:1}hwreport\n{w:3}'
-    scenario+=$'audio hda\n{w:2}'
+    scenario+=$'{log:20:=== END ENOA HARDWARE REPORT ===}audio hda\n{w:4}'
     python3 scripts/qemu-scenario.py "$out/$profile" --ovmf-code "$code" --ovmf-vars "$vars" \
         --boot-wait 25 --end-wait 2 "${args[@]}" -- "$scenario"
     log="$out/$profile.serial.txt"
     grep -Fq '=== ENOA HARDWARE REPORT v1 ===' "$log"
     grep -Fq '=== END ENOA HARDWARE REPORT ===' "$log"
+    grep -Eq 'ACPI platform=[a-z-]+ profile=[0-9]+ hw_reduced=[01] low_power_s0=[01]' "$log"
+    grep -Eq 'PCIe MCFG windows=[1-9][0-9]* \(inventory only; ECAM access disabled\)' "$log"
     grep -Eq 'PCI functions=[1-9][0-9]* omitted=0' "$log"
     grep -Eq 'DISK (sata0|nvme0n1) capacity_mib=[1-9][0-9]* logical_sector=512' "$log"
     grep -Fq 'VFS: GPT boot partition identity available' "$log"
@@ -34,7 +36,9 @@ for profile in intel amd; do
         if grep -Fq 'fenced:' "$log"; then cat "$log"; exit 1; fi
         grep -Fq 'HDA controllers=1 (detected only; driver pending)' "$log"
         grep -Eq 'HDA .*reset OK, codec mask=0x[1-9a-f][0-9a-f]*, output streams=[1-9]' "$log"
-        if grep -Fq 'final reset timeout' "$log"; then exit 1; fi
+        grep -Eq 'HDA codec [0-9]+: vendor=[0-9a-f]{4} device=[0-9a-f]{4} revision=[0-9a-f]{8}' "$log"
+        grep -Eq 'HDA audio group [0-9]+:[0-9]+: widgets=[1-9][0-9]* output=[1-9][0-9]* input=[0-9]+ pins=[1-9][0-9]*' "$log"
+        if grep -Eq 'final reset timeout|query stopped|invalid widget range' "$log"; then cat "$log"; exit 1; fi
     fi
     if grep -Fq 'KERNEL PANIC' "$log"; then cat "$log"; exit 1; fi
 done

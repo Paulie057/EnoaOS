@@ -149,9 +149,11 @@ void init(const enoa::BootInfo* bi) {
     // All legacy power registers through Flags must be present.
     if(fadt&&fadt->h.length<116)fadt=nullptr;
     if(fadt){
+        g.power=platform_acpi::power((const uint8_t*)fadt,fadt->h.length);
         uint64_t dsdt=(fadt->h.length>=148&&fadt->x_dsdt)?fadt->x_dsdt:fadt->dsdt;
         if(dsdt)parse_s5(checked_table(dsdt));
     }
+    if(auto* table=find("MCFG"))g.mcfg=platform_acpi::mcfg((const uint8_t*)table,table->length);
 }
 
 uint32_t isa_irq_to_gsi(uint8_t irq, uint16_t* flags) {
@@ -163,7 +165,7 @@ uint32_t isa_irq_to_gsi(uint8_t irq, uint16_t* flags) {
 
 void shutdown() {
     cpu::cli();
-    if (fadt && g.has_s5 && fadt->pm1_cnt_len>=2 && fadt->pm1a_cnt && fadt->pm1a_cnt<=0xfffe && fadt->pm1b_cnt<=0xfffe) {
+    if (fadt && !g.power.reduced() && g.has_s5 && fadt->pm1_cnt_len>=2 && fadt->pm1a_cnt && fadt->pm1a_cnt<=0xfffe && fadt->pm1b_cnt<=0xfffe) {
         if (fadt->smi_cmd && fadt->smi_cmd<=0xffff && fadt->acpi_enable && !(cpu::inw(fadt->pm1a_cnt) & 1)) {
             cpu::outb(fadt->smi_cmd, fadt->acpi_enable);
             for (int i = 0; i < 300 && !(cpu::inw(fadt->pm1a_cnt) & 1); i++) pit::wait_ms(10);

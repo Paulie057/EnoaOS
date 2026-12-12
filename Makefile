@@ -525,7 +525,7 @@ test-wav:
 	$(BUILD)/tests/wav_pcm_test
 
 # Host-side desktop rendering tests (no QEMU needed).
-test-desktop: $(FONT_INC) test-firmware-validation test-pci-config test-nvme-limits test-xhci-limits test-wallpaper-bmp test-window-stack test-window-geometry test-assistant test-elf-image test-pe-image test-wav test-security-scan test-boot-volume
+test-desktop: $(FONT_INC) test-hda-probe test-ethernet-dma test-platform-acpi test-firmware-validation test-pci-config test-nvme-limits test-xhci-limits test-wallpaper-bmp test-window-stack test-window-geometry test-assistant test-elf-image test-pe-image test-wav test-security-scan test-boot-volume
 	@mkdir -p $(BUILD)/tests
 	$(CXX) -std=c++20 -O2 -Wall -Wextra -I$(BUILD)/gen tests/desktop_test.cpp kernel/drivers/console.cpp -o $(BUILD)/tests/desktop_test
 	$(BUILD)/tests/desktop_test
@@ -710,3 +710,21 @@ test-xhci-limits:
 	@mkdir -p $(BUILD)/tests
 	$(CXX) -std=c++20 -O2 -Wall -Wextra -Werror tests/xhci_limits_test.cpp -o $(BUILD)/tests/xhci_limits_test
 	$(BUILD)/tests/xhci_limits_test
+
+.PHONY: test-platform-acpi
+test-platform-acpi:
+	@mkdir -p $(BUILD)/tests
+	$(CXX) -std=c++20 -O2 -Wall -Wextra -Werror tests/platform_acpi_test.cpp -o $(BUILD)/tests/platform_acpi_test
+	$(BUILD)/tests/platform_acpi_test
+
+.PHONY: test-hda-probe
+test-hda-probe:
+	@mkdir -p $(BUILD)/tests
+	$(CXX) -std=c++20 -O2 -Wall -Wextra -Werror tests/hda_probe_test.cpp -o $(BUILD)/tests/hda_probe_test
+	$(BUILD)/tests/hda_probe_test
+
+.PHONY: test-ethernet-dma
+test-ethernet-dma:
+	@mkdir -p $(BUILD)/tests
+	$(CXX) -std=c++20 -O2 -Wall -Wextra -Werror tests/ethernet_dma_test.cpp -o $(BUILD)/tests/ethernet_dma_test
+	$(BUILD)/tests/ethernet_dma_test

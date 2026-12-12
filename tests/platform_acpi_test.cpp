@@ -1,0 +1,35 @@
+// SPDX-License-Identifier: LicenseRef-EnoaSoft-Source-Available
+// Copyright (c) 2026 EnoaSoft. All rights reserved.
+#include "../common/platform_acpi.h"
+#include <cassert>
+#include <cstdio>
+#include <cstring>
+using namespace platform_acpi;
+void put(uint8_t* p,uint64_t v,unsigned n){for(unsigned i=0;i<n;i++)p[i]=uint8_t(v>>(i*8));}
+void window(uint8_t* p,uint64_t base,unsigned seg,unsigned first,unsigned last){
+    put(p,base,8);put(p+8,seg,2);p[10]=first;p[11]=last;
+}
+int main(){
+    uint8_t f[116]{};memcpy(f,"FACP",4);put(f+4,sizeof f,4);f[8]=6;f[45]=2;
+    put(f+109,0x22,2);put(f+112,(1u<<20)|(1u<<21),4);
+    auto p=power(f,sizeof f);
+    assert(p.present&&p.boot_arch_known&&p.profile==2&&p.boot_arch==0x22&&p.reduced()&&p.low_power_s0());
+    assert(!strcmp(profile_name(p.profile),"mobile")&&!strcmp(profile_name(255),"unknown"));
+    assert(!power(f,sizeof f-1).present);
+    f[8]=1;assert(!power(f,sizeof f).boot_arch_known);f[0]=0;assert(!power(f,sizeof f).present);
+    uint8_t m[76]{};memcpy(m,"MCFG",4);put(m+4,sizeof m,4);
+    window(m+44,0xe0000000,0,0,127);window(m+60,0xe0000000,0,128,255);
+    auto t=mcfg(m,sizeof m);
+    assert(t.state==Mcfg::Valid&&t.count==2);
+    assert(start(t.windows[1])==0xe8000000&&end(t.windows[1])==0xf0000000);
+    for(size_t n=0;n<sizeof m;n++)assert(mcfg(m,n).state==Mcfg::Invalid);
+    assert(mcfg(nullptr,0).state==Mcfg::Absent);
+    m[70]=127;assert(mcfg(m,sizeof m).state==Mcfg::Invalid);m[70]=128;
+    m[71]=127;assert(mcfg(m,sizeof m).state==Mcfg::Invalid);m[71]=255;
+    m[72]=1;assert(mcfg(m,sizeof m).state==Mcfg::Invalid);m[72]=0;
+    m[36]=1;assert(mcfg(m,sizeof m).state==Mcfg::Invalid);m[36]=0;
+    window(m+60,(1ULL<<52)-0x100000,1,0,1);assert(mcfg(m,sizeof m).state==Mcfg::Invalid);
+    window(m+60,0xe0000000,1,0,1);assert(mcfg(m,sizeof m).state==Mcfg::Invalid);
+    window(m+60,0xf0000000,1,0,1);assert(mcfg(m,sizeof m).state==Mcfg::Valid);
+    puts("PASS: bounded FADT capabilities and MCFG allocation inventory");
+}
