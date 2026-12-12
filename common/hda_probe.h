@@ -5,7 +5,7 @@
 
 namespace hda_probe {
 constexpr uint16_t BUSY=1, VALID=2;
-constexpr unsigned MAX_POLLS=20, MAX_QUERIES=192;
+constexpr unsigned MAX_POLLS=20, MAX_QUERIES=256;
 constexpr uint32_t parameter(uint8_t codec,uint8_t node,uint8_t id){
     return (uint32_t(codec)<<28)|(uint32_t(node)<<20)|(0xf00u<<8)|id;
 }
@@ -38,15 +38,19 @@ inline bool nodes(uint32_t value,Nodes& out){
     out={first,count};return true;
 }
 enum class Result{Ok,Busy,Timeout,WrongCodec,Invalid};
+enum class Query{Parameter,PinDefault,ConnectionList};
 template<class IO>
-Result read(IO& io,uint8_t codec,uint8_t node,uint8_t id,uint32_t& result,bool config_default=false){
+Result read(IO& io,uint8_t codec,uint8_t node,uint8_t id,uint32_t& result,Query query=Query::Parameter){
     result=0;
     if(codec>=15||node>=128)return Result::Invalid;
     // Never start while an immediate command or either DMA ring is active.
     if(!io.idle()||(io.status()&BUSY))return Result::Busy;
     io.set_status(VALID); // W1C: discard stale response
     if(io.status()&(BUSY|VALID))return Result::Busy;
-    io.command(config_default?pin_default_command(codec,node):parameter(codec,node,id));
+    uint32_t verb=parameter(codec,node,id);
+    if(query==Query::PinDefault)verb=pin_default_command(codec,node);
+    if(query==Query::ConnectionList)verb=(uint32_t(codec)<<28)|(uint32_t(node)<<20)|(0xf02u<<8)|id;
+    io.command(verb);
     io.set_status(BUSY);
     for(unsigned i=0;i<MAX_POLLS;i++){
         uint16_t status=io.status();
@@ -66,6 +70,10 @@ Result get(IO& io,uint8_t codec,uint8_t node,uint8_t id,uint32_t& result){
 }
 template<class IO>
 Result get_pin_default(IO& io,uint8_t codec,uint8_t node,uint32_t& result){
-    return read(io,codec,node,0,result,true);
+    return read(io,codec,node,0,result,Query::PinDefault);
+}
+template<class IO>
+Result get_connections(IO& io,uint8_t codec,uint8_t node,uint8_t index,uint32_t& result){
+    return read(io,codec,node,index,result,Query::ConnectionList);
 }
 }
