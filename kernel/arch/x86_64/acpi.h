@@ -35,6 +35,7 @@ struct Info {
     Override overrides[16];
     bool     has_s5;
     platform_acpi::Power power;
+    platform_acpi::FixedPower fixed_power;
     platform_acpi::Mcfg mcfg;
     uint32_t table_count;
     char     tables[32][5];
