@@ -45,6 +45,7 @@ struct Port {
     uint64_t mem_phys;       // CL (0x000) + FIS (0x400) + cmd table (0x800)
     uint64_t bounce_phys;
     Mutex    lock;
+    bool failed;
     BlockDevice dev;
 };
 
@@ -60,11 +61,21 @@ bool wait_clear(volatile uint8_t* base, uint32_t off, uint32_t mask, uint32_t sp
     return false;
 }
 
-void stop(Port* p) {
-    wr(p->regs, P_CMD, rd(p->regs, P_CMD) & ~CMD_ST);
-    wait_clear(p->regs, P_CMD, CMD_CR);
-    wr(p->regs, P_CMD, rd(p->regs, P_CMD) & ~CMD_FRE);
-    wait_clear(p->regs, P_CMD, CMD_FR);
+bool stop(Port* p) {
+    wr(p->regs,P_CMD,rd(p->regs,P_CMD)&~CMD_ST);
+    if(!wait_clear(p->regs,P_CMD,CMD_CR))return false;
+    wr(p->regs,P_CMD,rd(p->regs,P_CMD)&~CMD_FRE);
+    return wait_clear(p->regs,P_CMD,CMD_FR);
+}
+// Once DMA has been pointed at these pages, release only after both engines
+// stop. On failure retain the allocation until reboot, never recycle it.
+void abandon(Port* p){
+    if(!stop(p)){
+        kprintf("  ahci: DMA stop timeout; buffers retained\n");
+        p->failed=true;return;
+    }
+    if(p->bounce_phys)pmm::free_pages(p->bounce_phys,BOUNCE_PAGES);
+    pmm::free_page(p->mem_phys);delete p;
 }
 
 void start(Port* p) {
@@ -109,11 +120,18 @@ bool issue(Port* p, uint8_t command, uint64_t lba, uint32_t count, uint32_t byte
 bool rw(BlockDevice* dev, uint64_t lba, uint32_t count, void* buf, bool write) {
     auto* p = (Port*)dev->driver;
     MutexGuard g(p->lock);
+    if(p->failed||lba>dev->sectors||count>dev->sectors-lba)return false;
     auto* bounce = (uint8_t*)pmm::phys_to_virt(p->bounce_phys);
     while (count) {
         uint32_t n = count > MAX_SECTORS ? MAX_SECTORS : count;
         if (write) memcpy(bounce, buf, n * 512);
-        if (!issue(p, write ? ATA_WRITE_DMA_EXT : ATA_READ_DMA_EXT, lba, n, n * 512, write)) return false;
+        if(!issue(p,write?ATA_WRITE_DMA_EXT:ATA_READ_DMA_EXT,lba,n,n*512,write)){
+            // A timed-out command may still access its buffer. Do not reuse
+            // it for subsequent I/O; no automatic recovery is implemented.
+            p->failed=true;stop(p);
+            kprintf("  ahci: I/O failed; port disabled until reboot\n");
+            return false;
+        }
         if (!write) memcpy(buf, bounce, n * 512);
         lba += n; count -= n; buf = (uint8_t*)buf + n * 512;
     }
@@ -138,7 +156,12 @@ void setup_port(int i) {
     p->mem_phys = pmm::alloc_page();
     if (!p->mem_phys) { delete p; return; }
 
-    stop(p);
+    if(!stop(p)){
+        // The firmware's previous DMA addresses are still installed; our
+        // new page has not been published to the controller.
+        pmm::free_page(p->mem_phys);delete p;
+        kprintf("  ahci: firmware DMA did not stop; port skipped\n");return;
+    }
     wr(p->regs, P_CLB, (uint32_t)p->mem_phys);
     wr(p->regs, P_CLBU, (uint32_t)(p->mem_phys >> 32));
     wr(p->regs, P_FB, (uint32_t)(p->mem_phys + 0x400));
@@ -155,22 +178,23 @@ void setup_port(int i) {
     wr(p->regs, P_CMD, rd(p->regs, P_CMD) | CMD_FRE | CMD_SUD | CMD_POD);
     if (!wait_until(p->regs, P_SSTS, 0xF, 3, 20)) {
         wr(p->regs, P_SCTL, (rd(p->regs, P_SCTL) & ~0xFu) | 1);
-        wait_until(p->regs, P_SSTS, 0, 1, 2);                    // hold COMRESET >= 1 ms
+        uint64_t reset_start=timer::uptime_ms();
+        while(timer::uptime_ms()-reset_start<2)cpu::pause();    // COMRESET assertion >= 1 ms
         wr(p->regs, P_SCTL, rd(p->regs, P_SCTL) & ~0xFu);
         wait_until(p->regs, P_SSTS, 0xF, 3, 200);
     }
-    if (!link_up(p->regs)) { stop(p); pmm::free_page(p->mem_phys); delete p; return; }
+    if (!link_up(p->regs)) { abandon(p); return; }
     wr(p->regs, P_SERR, 0xFFFFFFFF);
     // the device signature arrives with its first D2H FIS, once BSY clears
     if (!wait_until(p->regs, P_TFD, TFD_BSY | TFD_DRQ, 0, 3000) || rd(p->regs, P_SIG) != 0x00000101) {
-        stop(p); pmm::free_page(p->mem_phys); delete p; return;   // empty, ATAPI drive or not ready
+        abandon(p); return;   // empty, ATAPI drive or not ready
     }
     p->bounce_phys = pmm::alloc_pages(BOUNCE_PAGES);
-    if (!p->bounce_phys) { stop(p); pmm::free_page(p->mem_phys); delete p; return; }
+    if (!p->bounce_phys) { abandon(p); return; }
     start(p);
 
     // IDENTIFY DEVICE
-    if (!issue(p, ATA_IDENTIFY, 0, 0, 512, false)) { kprintf("  ahci: port %d IDENTIFY selhal\n", i); return; }
+    if (!issue(p, ATA_IDENTIFY, 0, 0, 512, false)) { kprintf("  ahci: port %d IDENTIFY selhal\n", i); abandon(p);return; }
     auto* id = (uint16_t*)pmm::phys_to_virt(p->bounce_phys);
     uint64_t sectors = *(uint64_t*)(id + 100);
     if (!sectors) sectors = *(uint32_t*)(id + 60);
@@ -194,13 +218,29 @@ int init() {
     for (int nth = 0;; nth++) {
         const pci::Device* d = pci::find_class(0x01, 0x06, 0x01, nth);
         if (!d) break;
-        pci::enable_bus_master(*d);
-        hba = (volatile uint8_t*)vmm::map_mmio(pci::bar_address(*d, 5), 0x1100);
+        uint32_t raw=pci::read32(*d,0x24);
+        uint64_t bar=pci::bar_address(*d,5);
+        if(!bar||(raw&1)||(bar&0x3ff)){
+            kprintf("  ahci: invalid ABAR; controller skipped\n");continue;
+        }
+        uint16_t command=pci::read16(*d,4);
+        pci::write16(*d,4,command|2);
+        hba=(volatile uint8_t*)vmm::map_mmio(bar,0x1100);
+        if(rd(hba,HBA_CAP)==0xffffffffu){
+            pci::write16(*d,4,command);
+            kprintf("  ahci: registers inaccessible\n");continue;
+        }
 
         if (rd(hba, HBA_CAP2) & 1) {                                   // BIOS/OS handoff
             wr(hba, HBA_BOHC, rd(hba, HBA_BOHC) | 2);
-            for (int i = 0; i < 1000000 && (rd(hba, HBA_BOHC) & 1); i++) cpu::pause();
+            // Wait for both BIOS ownership and BIOS busy to clear. Never
+            // program DMA registers while firmware still owns the HBA.
+            if(!wait_until(hba,HBA_BOHC,1u|16u,0,2000)){
+                pci::write16(*d,4,command);
+                kprintf("  ahci: BIOS ownership timeout; controller skipped\n");continue;
+            }
         }
+        pci::enable_bus_master(*d);
         wr(hba, HBA_GHC, rd(hba, HBA_GHC) | (1u << 31));               // AHCI enable
         uint32_t pi = rd(hba, HBA_PI);
         for (int i = 0; i < 32; i++) {
