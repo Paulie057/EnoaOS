@@ -103,6 +103,9 @@ public:
         }
         if (!bitmap_first || bitmap_len < (clusters_ + 7) / 8) return false;
         bitmap_bytes_ = (clusters_ + 7) / 8;
+        uint64_t bitmap_count;
+        uint64_t bitmap_need = (uint64_t(bitmap_bytes_) + cluster_bytes_ - 1) >> cluster_shift_;
+        if (!chain_count(bitmap_first, bitmap_need, bitmap_count) || bitmap_count != bitmap_need) return false;
         bitmap_first_ = bitmap_first;
         bitmap_ = (uint8_t*)kmalloc(bitmap_bytes_);
         if (!bitmap_||!read_stream(bitmap_first, false, 0, bitmap_, bitmap_bytes_)) return false;
@@ -115,7 +118,10 @@ public:
         for (uint32_t i = 'a'; i <= 'z'; i++) upcase_[i] = (uint16_t)(i - 32);   // used if the table is missing
         if (upcase_first && upcase_len && upcase_len <= 2 * 65536 + 4096) {
             auto* raw = (uint8_t*)kmalloc(upcase_len);
-            if (raw&&read_stream(upcase_first, false, 0, raw, upcase_len)) {
+            uint64_t upcase_count;
+            uint64_t upcase_need = (upcase_len + cluster_bytes_ - 1) >> cluster_shift_;
+            if (raw && chain_count(upcase_first, upcase_need, upcase_count) &&
+                upcase_count == upcase_need && read_stream(upcase_first, false, 0, raw, upcase_len)) {
                 uint32_t ch = 0;
                 for (uint64_t i = 0; i + 1 < upcase_len && ch < 65536; i += 2) {
                     uint16_t v = le16(raw + i);
