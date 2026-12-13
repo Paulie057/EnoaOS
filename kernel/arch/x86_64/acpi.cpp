@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-EnoaSoft-Source-Available
 // Copyright (c) 2026 EnoaSoft. All rights reserved.
 #include "acpi.h"
+#include "../../../common/acpi_shutdown.h"
 #include "../../../common/firmware_validation.h"
 #include "cpu.h"
 #include "pic.h"
@@ -166,13 +167,30 @@ uint32_t isa_irq_to_gsi(uint8_t irq, uint16_t* flags) {
 
 void shutdown() {
     cpu::cli();
-    if (fadt && !g.power.reduced() && g.has_s5 && fadt->pm1_cnt_len>=2 && fadt->pm1a_cnt && fadt->pm1a_cnt<=0xfffe && fadt->pm1b_cnt<=0xfffe) {
-        if (fadt->smi_cmd && fadt->smi_cmd<=0xffff && fadt->acpi_enable && !(cpu::inw(fadt->pm1a_cnt) & 1)) {
-            cpu::outb(fadt->smi_cmd, fadt->acpi_enable);
-            for (int i = 0; i < 300 && !(cpu::inw(fadt->pm1a_cnt) & 1); i++) pit::wait_ms(10);
+    if (fadt && g.has_s5) {
+        auto p = acpi_shutdown::ports((const uint8_t*)fadt, fadt->h.length);
+        if (p.valid) {
+            uint16_t a = cpu::inw(p.a);
+            if (a != 0xffff && !acpi_shutdown::sci_enabled(a) && p.smi && p.enable) {
+                cpu::outb(p.smi, p.enable);
+                for (int i = 0; i < 300; ++i) {
+                    a = cpu::inw(p.a);
+                    if (a == 0xffff || acpi_shutdown::sci_enabled(a)) break;
+                    pit::wait_ms(10);
+                }
+            }
+            uint16_t b = p.b ? cpu::inw(p.b) : 0;
+            if (acpi_shutdown::sci_enabled(a) && b != 0xffff) {
+                // Preserve SCI_EN and other control bits; program sleep type
+                // before asserting SLP_EN in the firmware-defined blocks.
+                uint16_t value_a = acpi_shutdown::sleep_value(a, slp_typ_a, false);
+                uint16_t value_b = acpi_shutdown::sleep_value(b, slp_typ_b, false);
+                cpu::outw(p.a, value_a);
+                if (p.b) cpu::outw(p.b, value_b);
+                cpu::outw(p.a, value_a | 0x2000);
+                if (p.b) cpu::outw(p.b, value_b | 0x2000);
+            } else kprintf("ACPI: PM1 shutdown refused (SCI or register unavailable)\n");
         }
-        cpu::outw(fadt->pm1a_cnt, (slp_typ_a << 10) | (1 << 13));
-        if (fadt->pm1b_cnt) cpu::outw(fadt->pm1b_cnt, (slp_typ_b << 10) | (1 << 13));
     }
     pit::wait_ms(100);
     cpu::outw(0x604, 0x2000);   // QEMU fallbacks
@@ -184,13 +202,16 @@ void shutdown() {
 
 void reboot() {
     cpu::cli();
-    if (fadt && fadt->h.length >= 129 && (fadt->flags & (1 << 10))) {
-        if (fadt->reset_reg.space == 1 && fadt->reset_reg.address && fadt->reset_reg.address<=0xffff && fadt->reset_reg.width==8 && !fadt->reset_reg.offset) cpu::outb((uint16_t)fadt->reset_reg.address, fadt->reset_value);
-        else if (fadt->reset_reg.space == 0 && fadt->reset_reg.address && fadt->reset_reg.address<(1ULL<<52) && fadt->reset_reg.width==8 && !fadt->reset_reg.offset) {
-            auto* reg = (volatile uint8_t*)vmm::map_mmio(fadt->reset_reg.address, 1);
+    if (fadt) {
+        const auto& reset = g.fixed_power.reset;
+        if (reset.state == platform_acpi::RegState::Io) {
+            cpu::outb(uint16_t(reset.address), fadt->reset_value);
+            pit::wait_ms(50);
+        } else if (reset.state == platform_acpi::RegState::Memory) {
+            auto* reg = static_cast<volatile uint8_t*>(vmm::map_mmio(reset.address, 1));
             *reg = fadt->reset_value;
+            pit::wait_ms(50);
         }
-        pit::wait_ms(50);
     }
     cpu::outb(0xCF9, 0x02);                   // PCI reset control: hard reset (Intel/AMD chipsets)
     pit::wait_ms(1);
