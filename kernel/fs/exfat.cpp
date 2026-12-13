@@ -15,6 +15,7 @@
 //   loc  0 = root, else (entry index << 32) | parent first cluster | parent NOFAT (bit 63)
 #include "exfat.h"
 #include "../../common/exfat_entry.h"
+#include "../../common/exfat_stream.h"
 #include "../../common/utf8.h"
 #include "../drivers/rtc.h"
 #include "../lib/mutex.h"
@@ -88,6 +89,9 @@ public:
            cluster_heap_>=volume||uint64_t(clusters_)>(volume-cluster_heap_)/cluster_sectors||
            (uint64_t(clusters_)+2)*4>(fat_length<<sector_shift_))return false;
 
+        uint64_t root_count;
+        if (!chain_count(root_, (256ULL * 1024 * 1024) >> cluster_shift_, root_count)) return false;
+
         // root directory: bitmap and up-case table
         uint32_t bitmap_first = 0, upcase_first = 0; uint64_t bitmap_len = 0, upcase_len = 0;
         uint8_t e[32];
@@ -99,6 +103,9 @@ public:
         }
         if (!bitmap_first || bitmap_len < (clusters_ + 7) / 8) return false;
         bitmap_bytes_ = (clusters_ + 7) / 8;
+        uint64_t bitmap_count;
+        uint64_t bitmap_need = (uint64_t(bitmap_bytes_) + cluster_bytes_ - 1) >> cluster_shift_;
+        if (!chain_count(bitmap_first, bitmap_need, bitmap_count) || bitmap_count != bitmap_need) return false;
         bitmap_first_ = bitmap_first;
         bitmap_ = (uint8_t*)kmalloc(bitmap_bytes_);
         if (!bitmap_||!read_stream(bitmap_first, false, 0, bitmap_, bitmap_bytes_)) return false;
@@ -111,7 +118,10 @@ public:
         for (uint32_t i = 'a'; i <= 'z'; i++) upcase_[i] = (uint16_t)(i - 32);   // used if the table is missing
         if (upcase_first && upcase_len && upcase_len <= 2 * 65536 + 4096) {
             auto* raw = (uint8_t*)kmalloc(upcase_len);
-            if (raw&&read_stream(upcase_first, false, 0, raw, upcase_len)) {
+            uint64_t upcase_count;
+            uint64_t upcase_need = (upcase_len + cluster_bytes_ - 1) >> cluster_shift_;
+            if (raw && chain_count(upcase_first, upcase_need, upcase_count) &&
+                upcase_count == upcase_need && read_stream(upcase_first, false, 0, raw, upcase_len)) {
                 uint32_t ch = 0;
                 for (uint64_t i = 0; i + 1 < upcase_len && ch < 65536; i += 2) {
                     uint16_t v = le16(raw + i);
@@ -136,7 +146,7 @@ public:
         Set s;
         if (!find_set(dir, name, s)) return false;
         out = inode_of(dir, s);
-        return true;
+        return valid_allocation(out);
     }
 
     bool list(const vfs::Inode& dir, vfs::ListFn fn, void* ctx) override {
@@ -155,7 +165,9 @@ public:
         MutexGuard g(lock_);
         if (off >= f.size) return 0;
         if (len > f.size - off) len = f.size - off;
-        if (!read_stream(first_of(f), f.id & NOFAT, off, buf, len)) return vfs::E_IO;
+        uint64_t initialized = exfat_stream::initialized_read(off, len, f.initialized);
+        if (initialized && !read_stream(first_of(f), f.id & NOFAT, off, buf, initialized)) return vfs::E_IO;
+        if (len > initialized) memset(static_cast<uint8_t*>(buf) + initialized, 0, len - initialized);
         return (int64_t)len;
     }
 
@@ -163,12 +175,14 @@ public:
         if (!writable_) return vfs::E_ROFS;
         if (!len) return 0;
         MutexGuard g(lock_);
+        if (len > UINT64_MAX - off || !valid_allocation(f)) return vfs::E_IO;
         uint64_t end = off + len;
         int e = ensure_allocated(f, end);
         if (e) return e;
-        if (off > f.size && !zero_stream(f, f.size, off - f.size)) return vfs::E_IO;   // the gap reads as zeros
+        if (off > f.initialized && !zero_stream(f, f.initialized, off - f.initialized)) return vfs::E_IO;
         if (!write_stream(first_of(f), f.id & NOFAT, off, buf, len)) return vfs::E_IO;
         if (end > f.size) f.size = end;
+        if (end > f.initialized) f.initialized = end;
         if (!update_entry(f)) return vfs::E_IO;
         return (int64_t)len;
     }
@@ -176,8 +190,9 @@ public:
     int truncate(vfs::Inode& f) override {
         if (!writable_) return vfs::E_ROFS;
         MutexGuard g(lock_);
+        if (!valid_allocation(f)) return vfs::E_IO;
         free_chain(first_of(f), f.id & NOFAT, f.size);
-        f.id = 0; f.size = 0;
+        f.id = 0; f.size = 0; f.initialized = 0;
         return update_entry(f) ? vfs::OK : vfs::E_IO;
     }
 
@@ -224,7 +239,7 @@ public:
         put16(fe + 2, set_checksum(set, count));
         for (uint32_t k = 0; k < count; k++)
             if (!dir_entry(dir_first(d), d.id & NOFAT, index + k, set + 32 * k, true)) return vfs::E_IO;
-        out = vfs::Inode{this, first, size, is_dir, make_loc(d, index), timestamp_unix(now)};
+        out = vfs::Inode{this, first, size, is_dir, make_loc(d, index), timestamp_unix(now), size};
         return vfs::OK;
     }
 
@@ -233,8 +248,9 @@ public:
         MutexGuard g(lock_);
         Set s;
         if (!find_set(dir, name, s)) return vfs::E_NOENT;
+        vfs::Inode child = inode_of(dir, s);
+        if (!valid_allocation(child)) return vfs::E_IO;
         if (s.attr & ATTR_DIR) {
-            vfs::Inode child = inode_of(dir, s);
             Set inner;
             if (next_set(child, 0, inner)) return vfs::E_NOTEMPTY;
         }
@@ -265,7 +281,7 @@ private:
     }
     vfs::Inode inode_of(const vfs::Inode& dir, const Set& s) {
         return vfs::Inode{this, s.first | ((s.flags & 2) ? NOFAT : 0), s.size, (s.attr & ATTR_DIR) != 0,
-                          make_loc(dir, s.index), timestamp_unix(s.mtime)};
+                          make_loc(dir, s.index), timestamp_unix(s.mtime), s.valid};
     }
 
     // ---- raw I/O (byte granular on top of 512-byte device sectors)
@@ -295,7 +311,7 @@ private:
     // ---- FAT and bitmap
     uint32_t fat_get(uint32_t c) {
         uint8_t v[4];
-        if (!rw_bytes(((uint64_t)fat_offset_ << sector_shift_) + 4ULL * c, v, 4, false)) return END;
+        if (!valid(c) || !rw_bytes(((uint64_t)fat_offset_ << sector_shift_) + 4ULL * c, v, 4, false)) return 0;
         return le32(v);
     }
     bool fat_set(uint32_t c, uint32_t value) {
@@ -304,6 +320,19 @@ private:
     }
     bool valid(uint32_t c) const { return c >= 2 && c < clusters_ + 2; }
     uint32_t next(uint32_t c, bool nofat) { return nofat ? c + 1 : fat_get(c); }
+
+    bool chain_count(uint32_t first, uint64_t budget, uint64_t& count) {
+        return exfat_stream::chain_count(first, clusters_, budget,
+                                         [this](uint32_t c) { return fat_get(c); }, count);
+    }
+    bool valid_allocation(const vfs::Inode& f) {
+        if (!exfat_entry::extent(first_of(f), f.size, f.initialized, clusters_, cluster_shift_,
+                                 (f.id & NOFAT) ? 3 : 1, f.dir)) return false;
+        if (!f.size || (f.id & NOFAT)) return true;
+        uint64_t need = (f.size + cluster_bytes_ - 1) >> cluster_shift_;
+        uint64_t count;
+        return chain_count(first_of(f), need, count) && count == need;
+    }
 
     bool bitmap_set(uint32_t c, bool used) {
         uint32_t bit = c - 2;
@@ -354,6 +383,8 @@ private:
 
     // ---- streams (file contents, directories)
     bool stream_io(uint32_t first, bool nofat, uint64_t off, uint8_t* p, uint64_t len, bool write) {
+        if (off > (uint64_t(clusters_) << cluster_shift_) ||
+            len > (uint64_t(clusters_) << cluster_shift_) - off) return false;
         uint32_t c = first;
         for (uint64_t skip = off >> cluster_shift_; skip && valid(c); skip--) c = next(c, nofat);
         uint64_t in = off & (cluster_bytes_ - 1);
@@ -391,6 +422,7 @@ private:
 
     // Grows the allocation of f to hold size bytes (FAT chain afterwards).
     int ensure_allocated(vfs::Inode& f, uint64_t size, bool zero = false) {
+        if (size > (uint64_t(clusters_) << cluster_shift_)) return vfs::E_NOSPC;
         uint64_t have = (f.size + cluster_bytes_ - 1) >> cluster_shift_;
         uint64_t need = (size + cluster_bytes_ - 1) >> cluster_shift_;
         if (need <= have && first_of(f)) return vfs::OK;
@@ -475,6 +507,7 @@ private:
     // cluster when needed (dir is updated: growing may change its chain flags)
     bool free_slots(vfs::Inode& dir, uint32_t count, uint32_t& index) {
         uint64_t total = dir_size(dir) / 32;
+        if (!total) return false;
         uint8_t e[32];
         uint32_t run = 0;
         for (uint32_t i = 0; i < total; i++) {
@@ -489,14 +522,18 @@ private:
         }
         // grow by one cluster; a free run at the end continues into it
         while (run < count) {
+            if (total * 32 + cluster_bytes_ > 256ULL * 1024 * 1024) return false;
             if (!dir.loc) {                                    // root: FAT chain, no size field
                 uint32_t last = dir_first(dir);
-                for (uint32_t nx = fat_get(last); valid(nx); nx = fat_get(last)) last = nx;
+                uint64_t count;
+                if (!chain_count(last, (256ULL * 1024 * 1024) >> cluster_shift_, count)) return false;
+                for (uint64_t i = 1; i < count; ++i) last = fat_get(last);
                 if (!alloc_cluster(last, true)) return false;
             } else {
                 vfs::Inode d = dir;
                 if (ensure_allocated(d, total * 32 + cluster_bytes_, true)) return false;
                 d.size = total * 32 + cluster_bytes_;
+                d.initialized = d.size;
                 if (!update_entry(d)) return false;
                 dir = d;
             }
@@ -510,9 +547,9 @@ private:
     uint64_t dir_size(const vfs::Inode& dir) {
         if (dir.loc) return dir.size;                          // DataLength from the entry set
         {
-            uint64_t n = 0;
-            for (uint32_t c = dir_first(dir); valid(c); c = fat_get(c)) n += cluster_bytes_;
-            return n;
+            uint64_t n;
+            if (!chain_count(dir_first(dir), (256ULL * 1024 * 1024) >> cluster_shift_, n)) return 0;
+            return n << cluster_shift_;
         }
     }
 
@@ -528,12 +565,13 @@ private:
         uint8_t set[32 * 19];
         if (!entry_at(f.loc, 0, set) || set[0] != T_FILE) return false;
         uint32_t count = set[1] + 1u;
-        if (count > 19) return false;
+        if (count < 3 || count > 19) return false;
         for (uint32_t k = 1; k < count; k++) if (!entry_at(f.loc, k, set + 32 * k)) return false;
+        if (!exfat_entry::layout(set, count)) return false;
         uint8_t* st = set + 32;
         uint32_t first = first_of(f);
         st[1] = (uint8_t)(1 | ((f.id & NOFAT) ? 2 : 0));       // allocation possible (+ NoFatChain)
-        put64(st + 8, f.size); put32(st + 20, first); put64(st + 24, f.size);
+        put64(st + 8, f.initialized); put32(st + 20, first); put64(st + 24, f.size);
         uint32_t now = timestamp_now();
         put32(set + 12, now); put32(set + 16, now);
         put16(set + 2, set_checksum(set, count));

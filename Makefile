@@ -525,7 +525,7 @@ test-wav:
 	$(BUILD)/tests/wav_pcm_test
 
 # Host-side desktop rendering tests (no QEMU needed).
-test-desktop: $(FONT_INC) test-exfat-entry test-pci-caps test-hda-probe test-ethernet-dma test-platform-acpi test-firmware-validation test-pci-config test-nvme-limits test-xhci-limits test-wallpaper-bmp test-window-stack test-window-geometry test-assistant test-elf-image test-pe-image test-wav test-security-scan test-boot-volume test-pci-config-smp
+test-desktop: $(FONT_INC) test-exfat-entry test-exfat-stream test-pci-caps test-hda-probe test-ethernet-dma test-platform-acpi test-firmware-validation test-pci-config test-nvme-limits test-xhci-limits test-wallpaper-bmp test-window-stack test-window-geometry test-assistant test-elf-image test-pe-image test-wav test-security-scan test-boot-volume test-pci-config-smp
 	@mkdir -p $(BUILD)/tests
 	$(CXX) -std=c++20 -O2 -Wall -Wextra -I$(BUILD)/gen tests/desktop_test.cpp kernel/drivers/console.cpp -o $(BUILD)/tests/desktop_test
 	$(BUILD)/tests/desktop_test
@@ -744,3 +744,9 @@ test-exfat-entry:
 	@mkdir -p $(BUILD)/tests
 	$(CXX) -std=c++20 -O2 -Wall -Wextra -Werror tests/exfat_entry_test.cpp -o $(BUILD)/tests/exfat_entry_test
 	$(BUILD)/tests/exfat_entry_test
+
+.PHONY: test-exfat-stream
+test-exfat-stream:
+	@mkdir -p $(BUILD)/tests
+	$(CXX) -std=c++20 -O2 -Wall -Wextra -Werror tests/exfat_stream_test.cpp -o $(BUILD)/tests/exfat_stream_test
+	$(BUILD)/tests/exfat_stream_test

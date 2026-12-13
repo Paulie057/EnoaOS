@@ -14,6 +14,7 @@ struct Inode {
     bool        dir = false;
     uint64_t    loc = 0;       // fs-specific location of the directory entry (0 = root)
     uint64_t    mtime = 0;     // unix time
+    uint64_t    initialized = 0; // exFAT ValidDataLength; other drivers ignore
 };
 
 struct DirEntry {
