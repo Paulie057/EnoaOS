@@ -5,6 +5,7 @@
 #include "sys/trash.h"
 #include "shell.h"
 #include "../common/utf8.h"
+#include "../common/network_pci.h"
 #include "../common/profile.h"
 #include "../common/app_layout.h"
 #include "../common/elf_image.h"
@@ -804,6 +805,20 @@ void cmd_hwreport(const char*){
         kprintf("PCI %02x:%02x.%x %04x:%04x class=%02x:%02x:%02x rev=%02x\n",
             d.bus,d.slot,d.func,d.vendor,d.device,d.class_code,d.subclass,d.prog_if,d.revision);
     }
+    unsigned ethernet=0,other_network=0,modern=0;
+    for(int i=0;i<pci::count();i++){
+        const auto& d=pci::get(i);
+        auto kind=network_pci::kind(d.class_code,d.subclass);
+        if(kind==network_pci::Kind::Other)continue;
+        if(kind==network_pci::Kind::Ethernet)++ethernet;else ++other_network;
+        const char* model=network_pci::modern_model(d.vendor,d.device,d.class_code,d.subclass);
+        if(model){
+            ++modern;
+            kprintf("NET PCI %02x:%02x.%x %04x:%04x %s (inventory only; driver pending)\n",
+                    d.bus,d.slot,d.func,d.vendor,d.device,model);
+        }
+    }
+    kprintf("NET inventory: ethernet=%u other=%u modern_pending=%u\n",ethernet,other_network,modern);
     unsigned express=0,msi=0,msix=0,pm=0,malformed=0;
     for(int i=0;i<pci::count();i++){
         const auto& d=pci::get(i);
