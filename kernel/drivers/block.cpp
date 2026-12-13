@@ -29,7 +29,8 @@ void add_partition(BlockDevice* disk, int idx, uint64_t start, uint64_t count, c
     ksnprintf(p->part_type, sizeof(p->part_type), "%s", type);
     p->sectors = count;
     p->read = part_read;
-    p->write = part_write;
+    // Native 4Kn partitions are inventory/read-only until filesystem writes are validated.
+    p->write = boot_volume::installer_sector_supported(disk->logical_block)?part_write:nullptr;
     p->parent = disk;
     p->offset = start;
     p->logical_block=disk->logical_block;
@@ -59,31 +60,31 @@ bool is_fat(const uint8_t* s) {
 }
 
 void scan(BlockDevice* disk) {
-    // Partition LBAs are interpreted as 512-byte sectors below.
-    if(disk->logical_block>512){
-        kprintf("BLOCK: %s partition scan unsupported logical sector size\n",disk->name);
+    uint64_t native=0;unsigned units=0;
+    if(!boot_volume::native_geometry(disk->sectors,disk->logical_block,native,units)){
+        kprintf("BLOCK: %s invalid/unsupported logical sector geometry\n",disk->name);
         return;
     }
-    auto* sec = (uint8_t*)kmalloc(block::SECTOR * 2);
+    const unsigned logical=units*block::SECTOR;
+    auto* sec = (uint8_t*)kmalloc(logical*2);
     if (!sec)return;
-    if (!block::read(disk, 0, 2, sec)) { kfree(sec); return; }
+    if (!block::read(disk, 0, 2*units, sec)) { kfree(sec); return; }
 
-    auto* gpt = (GptHeader*)(sec + 512);
+    auto* gpt = (GptHeader*)(sec + logical);
     if (!memcmp(gpt->sig, "EFI PART", 8)) {
         uint32_t esize = gpt->entry_size, count = gpt->entry_count;
-        // Current GPT parser supports 512-byte logical sectors only.
-        if(!count||count>1024||esize<128||esize>4096||(esize&(esize-1))||gpt->header_size<92||gpt->header_size>512||
-           gpt->current_lba!=1||gpt->first_usable>gpt->last_usable||gpt->last_usable>=disk->sectors||
-           gpt->backup_lba<=gpt->last_usable||gpt->backup_lba>=disk->sectors||
-           boot_volume::crc32(sec+512,gpt->header_size,true)!=gpt->crc){kfree(sec);return;}
-        uint32_t secs = (count * esize + 511) / 512;
+        if(!count||count>1024||esize<128||esize>4096||(esize&(esize-1))||gpt->header_size<92||gpt->header_size>logical||
+           gpt->current_lba!=1||gpt->first_usable>gpt->last_usable||gpt->last_usable>=native||
+           gpt->backup_lba<=gpt->last_usable||gpt->backup_lba>=native||
+           boot_volume::crc32(sec+logical,gpt->header_size,true)!=gpt->crc){kfree(sec);return;}
+        uint32_t secs = (count * esize + logical-1) / logical;
         if(gpt->entries_lba<2||gpt->entries_lba>=gpt->first_usable||secs>gpt->first_usable-gpt->entries_lba){kfree(sec);return;}
-        auto* ents = (uint8_t*)kmalloc(secs * 512);
+        auto* ents = (uint8_t*)kmalloc(secs * logical);
         if (!ents){kfree(sec);return;}
-        if (block::read(disk, gpt->entries_lba, secs, ents)&&
+        if (block::read(disk, gpt->entries_lba*units, secs*units, ents)&&
             boot_volume::crc32(ents,uint64_t(count)*esize)==gpt->entries_crc) {
             auto valid=boot_volume::validate_gpt_entries(ents,uint64_t(count)*esize,count,esize,
-                        disk->sectors,gpt->first_usable,gpt->last_usable);
+                        native,gpt->first_usable,gpt->last_usable);
             if(valid!=boot_volume::GptEntries::Valid){
                 kprintf("GPT: %s rejected (%s)\n",disk->name,boot_volume::gpt_entries_error(valid));
                 kfree(ents);kfree(sec);return;
@@ -94,10 +95,17 @@ void scan(BlockDevice* disk) {
                 if (!memcmp(e->type, zero, 16)) continue;
                 const char* t = !memcmp(e->type, ESP_GUID, 16) ? "EFI System" :
                                 !memcmp(e->type, BDP_GUID, 16) ? "Basic data" : "GPT";
-                add_partition(disk, int(i)+1, e->first, e->last - e->first + 1, t,e->guid);
+                uint64_t start=0,length=0;
+                if(!boot_volume::native_partition(disk->sectors,disk->logical_block,e->first,e->last,start,length))continue;
+                add_partition(disk, int(i)+1, start,length,t,e->guid);
+                if(units>1)kprintf("GPT: %s p%u native_lba=%lu-%lu offset512=%lu count512=%lu read-only\n",
+                    disk->name,i+1,e->first,e->last,start,length);
             }
         }
         kfree(ents);
+    } else if(units>1){
+        // No legacy MBR interpretation on native 4Kn media.
+        kprintf("BLOCK: %s no primary 4Kn GPT\n",disk->name);
     } else if (is_fat(sec)) {
         // "superfloppy": filesystem directly on the disk, no partition table
     } else if (sec[510] == 0x55 && sec[511] == 0xAA) {

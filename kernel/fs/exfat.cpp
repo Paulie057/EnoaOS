@@ -68,14 +68,24 @@ public:
         uint8_t bs[512];
         if (!block::read(dev_, 0, 1, bs) || memcmp(bs + 3, "EXFAT   ", 8)) return false;
         sector_shift_ = bs[108];
-        cluster_shift_ = (uint8_t)(bs[108] + bs[109]);
-        if (sector_shift_ < 9 || sector_shift_ > 12 || cluster_shift_ > 25) return false;
+        unsigned shift=unsigned(bs[108])+bs[109];
+        if(sector_shift_<9||sector_shift_>12||shift>25)return false;
+        if(dev_->logical_block==4096&&sector_shift_!=12)return false;
+        cluster_shift_=uint8_t(shift);
         fat_offset_ = le32(bs + 80);
         cluster_heap_ = le32(bs + 88);
         clusters_ = le32(bs + 92);
         root_ = le32(bs + 96);
         cluster_bytes_ = 1u << cluster_shift_;
-        if (clusters_ < 1 || root_ < 2) return false;
+        uint64_t volume=le64(bs+72);
+        uint64_t units=1ULL<<(sector_shift_-9);
+        uint64_t cluster_sectors=1ULL<<(cluster_shift_-sector_shift_);
+        uint64_t fat_length=le32(bs+84);
+        if(!clusters_||clusters_>0xfffffff5u||root_<2||root_>=uint64_t(clusters_)+2||
+           !volume||volume>dev_->sectors/units||!fat_length||fat_offset_<24||
+           bs[110]!=1||fat_offset_+fat_length>cluster_heap_||
+           cluster_heap_>=volume||uint64_t(clusters_)>(volume-cluster_heap_)/cluster_sectors||
+           (uint64_t(clusters_)+2)*4>(fat_length<<sector_shift_))return false;
 
         // root directory: bitmap and up-case table
         uint32_t bitmap_first = 0, upcase_first = 0; uint64_t bitmap_len = 0, upcase_len = 0;
@@ -90,16 +100,17 @@ public:
         bitmap_bytes_ = (clusters_ + 7) / 8;
         bitmap_first_ = bitmap_first;
         bitmap_ = (uint8_t*)kmalloc(bitmap_bytes_);
-        if (!read_stream(bitmap_first, false, 0, bitmap_, bitmap_bytes_)) return false;
+        if (!bitmap_||!read_stream(bitmap_first, false, 0, bitmap_, bitmap_bytes_)) return false;
         free_ = 0;
         for (uint32_t c = 0; c < clusters_; c++) if (!(bitmap_[c / 8] & (1 << (c % 8)))) free_++;
 
         upcase_ = (uint16_t*)kmalloc(65536 * 2);
+        if(!upcase_)return false;
         for (uint32_t i = 0; i < 65536; i++) upcase_[i] = (uint16_t)i;
         for (uint32_t i = 'a'; i <= 'z'; i++) upcase_[i] = (uint16_t)(i - 32);   // used if the table is missing
         if (upcase_first && upcase_len && upcase_len <= 2 * 65536 + 4096) {
             auto* raw = (uint8_t*)kmalloc(upcase_len);
-            if (read_stream(upcase_first, false, 0, raw, upcase_len)) {
+            if (raw&&read_stream(upcase_first, false, 0, raw, upcase_len)) {
                 uint32_t ch = 0;
                 for (uint64_t i = 0; i + 1 < upcase_len && ch < 65536; i += 2) {
                     uint16_t v = le16(raw + i);
@@ -109,7 +120,7 @@ public:
             }
             kfree(raw);
         }
-        writable_ = dev_->write != nullptr;
+        writable_ = dev_->write!=nullptr&&(!dev_->logical_block||dev_->logical_block==512)&&sector_shift_==9;
         return true;
     }
 
