@@ -422,6 +422,12 @@ $(UPDATE): $(STAGE)/.done tools/enoa-update.py $(UPDATE_KEY)
 # ---- public release: production keys only, checked before anything is built
 # make release LICENSE_PUBKEY=... UPDATE_PUBKEY=... UPDATE_KEY=...   (docs/RELEASE.md)
 RELEASE_DIR := $(BUILD)/release
+# Release catalog entries (docs/UPDATE_API.md): where the files will be served and in which channel
+RELEASE_CHANNEL  ?= stable
+RELEASE_BASE_URL ?= https://download.enoaos.com
+RELEASE_NOTES    ?=
+CATALOG_ENTRY = python3 tools/release-catalog.py --version $(VERSION) --channel $(RELEASE_CHANNEL) \
+	--base-url $(RELEASE_BASE_URL) --update-pub "$(UPDATE_PUBKEY)" --notes "$(RELEASE_NOTES)"
 .PHONY: release release-preflight test-update-keys
 release-preflight:
 	python3 tools/release-check.py preflight --license-pub "$(LICENSE_PUBKEY)" --update-pub "$(UPDATE_PUBKEY)" --update-key "$(UPDATE_KEY)" \
@@ -435,7 +441,17 @@ release: release-preflight
 	cp $(BUILD)/enoaos-$(VERSION).iso $(UPDATE) $(RELEASE_DIR)/
 	openssl x509 -in "$(SB_DB_CERT)" -outform DER -out $(RELEASE_DIR)/EnoaSoft-SecureBoot-db.cer
 	cd $(RELEASE_DIR) && sha256sum enoaos-$(VERSION).iso enoaos-$(VERSION).enu EnoaSoft-SecureBoot-db.cer > SHA256SUMS
-	@echo "==> release in $(RELEASE_DIR); publish with tools/package-web.py --release --pub $(UPDATE_PUBKEY)"
+	$(CATALOG_ENTRY) $(RELEASE_DIR)/enoaos-$(VERSION).enu
+	$(CATALOG_ENTRY) $(RELEASE_DIR)/enoaos-$(VERSION).iso
+	@echo "==> release in $(RELEASE_DIR): upload the files to $(RELEASE_BASE_URL)/$(RELEASE_CHANNEL)/ and import *.catalog.json into the catalog"
+
+# catalog entries for a development build (dev channel, development key): make catalog-dev
+.PHONY: catalog-dev
+catalog-dev: $(ISO) $(UPDATE)
+	python3 tools/release-catalog.py --version $(VERSION) --channel dev --base-url $(RELEASE_BASE_URL) \
+	  --update-pub "$(UPDATE_PUBKEY)" --notes "$(RELEASE_NOTES)" $(UPDATE)
+	python3 tools/release-catalog.py --version $(VERSION) --channel dev --base-url $(RELEASE_BASE_URL) \
+	  --update-pub "$(UPDATE_PUBKEY)" --notes "$(RELEASE_NOTES)" $(ISO)
 
 test-update-keys: $(IMG) $(UPDATE)
 	python3 scripts/update-keys-test.py $(IMG) $(OVMF_CODE) $(OVMF_VARS) $(STAGE) $(VERSION)
