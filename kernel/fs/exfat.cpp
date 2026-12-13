@@ -14,6 +14,7 @@
 //   id   first cluster | NOFAT (bit 63)
 //   loc  0 = root, else (entry index << 32) | parent first cluster | parent NOFAT (bit 63)
 #include "exfat.h"
+#include "../../common/exfat_entry.h"
 #include "../../common/utf8.h"
 #include "../drivers/rtc.h"
 #include "../lib/mutex.h"
@@ -416,33 +417,45 @@ private:
     bool dir_entry(uint32_t first, bool nofat, uint32_t index, uint8_t* e, bool write) {
         uint64_t off = (uint64_t)index * 32;
         uint32_t c = first;
+        if (!valid(c) || (off >> cluster_shift_) >= clusters_) return false;
         for (uint64_t skip = off >> cluster_shift_; skip; skip--) { c = next(c, nofat); if (!valid(c)) return false; }
         if (!valid(c)) return false;
         return rw_bytes(cluster_byte(c) + (off & (cluster_bytes_ - 1)), e, 32, write);
     }
 
     bool next_set(const vfs::Inode& dir, uint32_t from, Set& s) {
-        uint8_t e[32];
-        for (uint32_t i = from;; i++) {
-            if (!dir_entry(dir_first(dir), dir.id & NOFAT, i, e, false) || e[0] == 0) return false;
-            if (e[0] != T_FILE) continue;
-            uint32_t secondary = e[1];
-            if (secondary < 2 || secondary > 18) continue;
-            s.index = i; s.count = secondary + 1;
-            s.attr = le16(e + 4); s.mtime = le32(e + 12);
-            uint8_t st[32];
-            if (!dir_entry(dir_first(dir), dir.id & NOFAT, i + 1, st, false) || st[0] != T_STREAM) continue;
+        // exFAT directories are at most 256 MiB. Subdirectories also carry
+        // their exact DataLength; never parse beyond either bound.
+        constexpr uint64_t max_entries = (256ULL * 1024 * 1024) / 32;
+        uint64_t limit = dir.loc ? dir.size / 32 : max_entries;
+        if (limit > max_entries) return false;
+        uint8_t entries[32 * 19];
+        for (uint32_t i = from; i < limit; i++) {
+            if (!dir_entry(dir_first(dir), dir.id & NOFAT, i, entries, false) || entries[0] == 0) return false;
+            if (entries[0] != T_FILE) continue;
+            uint32_t count = uint32_t(entries[1]) + 1;
+            if (count < 3 || count > 19 || count > limit - i) continue;
+            bool complete = true;
+            for (uint32_t k = 1; k < count; k++) {
+                if (!dir_entry(dir_first(dir), dir.id & NOFAT, i + k, entries + 32 * k, false)) {
+                    complete = false;
+                    break;
+                }
+            }
+            if (!complete) return false;
+            if (!exfat_entry::layout(entries, count)) continue;
+            const uint8_t* st = entries + 32;
+            s.index = i; s.count = count;
+            s.attr = le16(entries + 4); s.mtime = le32(entries + 12);
             s.flags = st[1]; s.name_len = st[3];
             s.valid = le64(st + 8); s.first = le32(st + 20); s.size = le64(st + 24);
-            uint32_t got = 0;
-            for (uint32_t k = 2; k <= secondary && got < s.name_len; k++) {
-                uint8_t ne[32];
-                if (!dir_entry(dir_first(dir), dir.id & NOFAT, i + k, ne, false) || ne[0] != T_NAME) break;
-                for (int j = 0; j < 15 && got < s.name_len; j++) s.name[got++] = le16(ne + 2 + 2 * j);
-            }
-            s.name_len = (uint8_t)got;
+            if (!exfat_entry::extent(s.first, s.size, s.valid, clusters_, cluster_shift_,
+                                     s.flags, (s.attr & ATTR_DIR) != 0)) continue;
+            for (uint32_t k = 0; k < s.name_len; k++)
+                s.name[k] = le16(entries + 32 * (2 + k / 15) + 2 + 2 * (k % 15));
             return true;
         }
+        return false;
     }
 
     bool find_set(const vfs::Inode& dir, const char* name, Set& s) {
@@ -531,9 +544,7 @@ private:
     // ---- checksums and names
     static uint16_t step(uint16_t h, uint8_t b) { return (uint16_t)(((h & 1) ? 0x8000 : 0) + (h >> 1) + b); }
     static uint16_t set_checksum(const uint8_t* set, uint32_t count) {
-        uint16_t sum = 0;
-        for (uint32_t i = 0; i < count * 32; i++) if (i != 2 && i != 3) sum = step(sum, set[i]);
-        return sum;
+        return exfat_entry::checksum(set, count);
     }
     uint16_t name_hash(const uint16_t* name, int len) {
         uint16_t h = 0;
