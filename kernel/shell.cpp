@@ -22,6 +22,8 @@
 #include "drivers/audio.h"
 #include "drivers/pci.h"
 #include "fs/vfs.h"
+#include "fs/fat32.h"
+#include "fs/exfat.h"
 #include "drivers/rtc.h"
 #include "sys/users.h"
 #include "sys/license.h"
@@ -762,6 +764,32 @@ void cmd_disks(const char*) {
     }
     if (auto* fs = vfs::root_fs())
         kprintf("  / = %s (%s), %lu MiB, volne %lu MiB\n", vfs::root_source(), fs->type(), fs->total_bytes() >> 20, fs->free_bytes() >> 20);
+}
+
+// Explicit read-only mount of a native 4Kn NVMe partition. USB media is
+// handled by xHCI hotplug; do not install a second mount for a USB device.
+void cmd_mountro(const char* arg){
+    const auto* u=users::current();
+    if(!u||!u->admin){err("  mountro: jen administrator\n");return;}
+    auto* d=*arg?block::find(arg):nullptr;
+    if(!d||!d->parent||strncmp(d->parent->name,"nvme",4)||
+       d->logical_block!=4096||d->write){
+        err("  pouziti: mountro NVME-4KN-ODDIL\n");return;
+    }
+    char path[40];
+    ksnprintf(path,sizeof(path),"/media/%s",d->name);
+    vfs::Inode existing;
+    if(vfs::lookup(path,existing)&&!existing.dir){err("  mountro: cesta neni adresar\n");return;}
+    auto* fs=fat32::probe(d)?fat32::mount(d):exfat::probe(d)?exfat::mount(d):nullptr;
+    if(!fs||fs->writable()){
+        delete fs;err("  mountro: nepodporovany souborovy system\n");return;
+    }
+    fs_policy::Grant grant(fs_policy::MOUNTS);
+    int e=installer::mkdir_p(path);
+    if(e||!vfs::mount(path,fs,d->name)){
+        delete fs;err("  mountro: pripojeni selhalo\n");return;
+    }
+    kprintf("  mountro: %s (%s) -> %s read-only\n",d->name,fs->type(),path);
 }
 
 void cmd_hwreport(const char*){
@@ -1535,17 +1563,36 @@ void cmd_update(const char* arg) {
     kprintf("  pouziti: update [status | check [SOUBOR] | online | apply [--force] SOUBOR | rollback | policy off|notify|auto]\n");
 }
 
-// Write/verify/restore an unaligned range near the end of a disk: checks a
-// driver on real hardware without losing data.
+// Write/verify/restore only on disposable whole disks without detected
+// partitions or nonzero sampled metadata/test ranges. Not proof of an empty disk.
 void cmd_disktest(const char* arg) {
-    if (!users::current()->admin) { err("  jen pro administratora\n"); return; }
+    if (!users::current()||!users::current()->admin) { err("  jen pro administratora\n"); return; }
     BlockDevice* d = *arg ? block::find(arg) : nullptr;
     if (!d) { kprintf("  pouziti: disktest DISK   (disky: disks)\n"); return; }
+    if(d->parent||!d->write||(strncmp(d->name,"nvme",4)&&strncmp(d->name,"sata",4)&&strncmp(d->name,"usb",3))){
+        err("  disktest: odmitnuto (jen testovaci cele disky)\n");return;
+    }
+    for(int i=0;i<block::count();i++){
+        auto* p=block::get(i);
+        if(p&&p->parent==d){err("  disktest: odmitnuto (disk obsahuje oddily)\n");return;}
+    }
     if (d->sectors < 4096) { err("  disk je prilis maly\n"); return; }
     const uint32_t ranges[][2] = {{1, 1}, {3, 5}, {7, 9}, {8, 16}, {13, 300}};
     auto* orig = (uint8_t*)kmalloc(300 * 512);
     auto* buf = (uint8_t*)kmalloc(300 * 512);
+    if(!orig||!buf){kfree(orig);kfree(buf);err("  disktest: nedostatek pameti\n");return;}
     uint64_t base = d->sectors - 2048;
+    auto zero_range=[&](uint64_t lba,uint32_t count){
+        if(!block::read(d,lba,count,orig))return false;
+        for(uint32_t i=0;i<count*512;i++)if(orig[i])return false;
+        return true;
+    };
+    bool empty=zero_range(0,8)&&zero_range(d->sectors-8,8);
+    for(auto& r:ranges)if(empty)empty=zero_range(base+r[0],r[1]);
+    if(!empty){
+        kfree(orig);kfree(buf);
+        err("  disktest: odmitnuto (neprazdna nebo necitelna testovaci oblast)\n");return;
+    }
     bool ok = true;
     for (auto& r : ranges) {
         uint64_t lba = base + r[0]; uint32_t n = r[1];
@@ -1556,10 +1603,11 @@ void cmd_disktest(const char* arg) {
         bool rd = w && block::read(d, lba, n, buf);
         bool same = rd;
         for (uint32_t i = 0; same && i < n * 512; i++) same = buf[i] == (uint8_t)(i * 31 + lba + n);
-        bool restored = block::write(d, lba, n, orig);
+        bool restored = block::write(d,lba,n,orig)&&block::read(d,lba,n,buf)&&!memcmp(orig,buf,n*512);
         kprintf("  LBA %lu +%-3u zapis %s, cteni %s, shoda %s, obnova %s\n", lba, n, w ? "ok" : "CHYBA", rd ? "ok" : "CHYBA",
                 same ? "ok" : "CHYBA", restored ? "ok" : "CHYBA");
         ok = ok && w && rd && same && restored;
+        if(!ok)break;
     }
     kfree(orig); kfree(buf);
     kset_color(ok ? color::GREEN : color::RED);
@@ -1773,11 +1821,12 @@ const Cmd CMDS[] = {
     {"install",  cmd_install,  "instalace z ISO na disk (live rezim)"},
     {"update",   cmd_update,   "aktualizace systemu (status, apply, rollback)"},
     {"disks",    cmd_disks,    "disky, oddily, souborovy system"},
+    {"mountro",  cmd_mountro,  "pripoji 4Kn NVMe oddil pouze pro cteni (admin)"},
     {"hwreport", cmd_hwreport, "read-only hardware report pro fyzicke PC"},
     {"lspci",    cmd_lspci,    "zarizeni na PCI"},
     {"run",      [](const char* a) { run_program(a, false); }, "spust program z /bin (Ctrl+C ukonci)"},
     {"usb",      cmd_usb, "USB radice a pripojena zarizeni"},
-    {"disktest", cmd_disktest, "overi cteni/zapis disku (data obnovi)"},
+    {"disktest", cmd_disktest, "zapisovy test jen na prazdne testovaci oblasti celeho disku"},
     {"bg",       [](const char* a) { run_program(a, true); },  "spust program na pozadi"},
     {"runwin",   [](const char* a) {
         const auto* u=users::current();

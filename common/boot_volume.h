@@ -49,6 +49,24 @@ inline uint32_t crc32(const uint8_t* bytes,uint64_t size,bool header=false){
 inline bool partition_bounds(uint64_t sectors,uint64_t first,uint64_t last){
     return first>0&&first<=last&&last<sectors;
 }
+// Block I/O uses 512-byte units even when GPT uses native 4 KiB LBAs.
+constexpr unsigned gpt_units(unsigned logical){
+    return logical==0||logical==512?1:logical==4096?8:0;
+}
+inline bool native_geometry(uint64_t sectors,unsigned logical,uint64_t& native,unsigned& units){
+    native=0;units=gpt_units(logical);
+    if(!units||sectors%units||sectors/units<3)return false;
+    native=sectors/units;return true;
+}
+inline bool native_partition(uint64_t sectors,unsigned logical,uint64_t first,uint64_t last,
+                             uint64_t& start,uint64_t& count){
+    start=count=0;
+    uint64_t native=0;unsigned units=0;
+    if(!native_geometry(sectors,logical,native,units)||!partition_bounds(native,first,last))return false;
+    start=first*units;count=(last-first+1)*units;
+    return count<=sectors-start;
+}
+inline bool installer_sector_supported(unsigned logical){return gpt_units(logical)==1;}
 enum class GptEntries { Valid, Layout, Bounds, ZeroGuid, DuplicateGuid, Overlap };
 inline uint64_t read_le64(const uint8_t* p){
     uint64_t v=0;for(unsigned i=0;i<8;i++)v|=uint64_t(p[i])<<(8*i);return v;
