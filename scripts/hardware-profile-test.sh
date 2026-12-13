@@ -197,8 +197,7 @@ with open(sys.argv[1], "wb") as f:
         struct.pack_into("<QQIIIIIIHH", region, 64, first, length,
                          24, 1, 25, 999, 2, 0x454e4f41, 0x0100, 0)
         # Revision/flags occupy bytes 104..107; geometry begins at 108.
-        struct.pack_into("<HH", region, 104, 0x0100, 0)
-        region[108:113] = bytes((12, 0, 1, 0x80, 1))
+        region[108:113] = bytes((12, 0, 1, 0x80, 0))
         region[510:512] = b"\x55\xaa"
         for i in range(1, 9):
             struct.pack_into("<I", region, (i+1)*sector-4, 0xaa550000)
@@ -212,9 +211,10 @@ with open(sys.argv[1], "wb") as f:
     f.write(region)
     f.write(region)
     fat = bytearray(sector)
-    # Clusters 2=root, 3=bitmap, 4=upcase, 5=contiguous, 6=FAT file.
-    struct.pack_into("<IIIIIII", fat, 0, 0xfffffff8, 0xffffffff,
-                     0xffffffff, 0xffffffff, 0xffffffff, 0, 0xffffffff)
+    # Clusters 2=root, 3=bitmap, 4=upcase, 5=contiguous, 6->8=FAT file.
+    # Cluster 7 is deliberately not allocated: a sequential read is wrong.
+    struct.pack_into("<9I", fat, 0, 0xfffffff8, 0xffffffff,
+                     0xffffffff, 0xffffffff, 0xffffffff, 0, 8, 0, 0xffffffff)
     f.write(fat)
     # A compact ASCII-folding upcase table with identity runs for all other
     # code points. This is a synthetic fixture, not a formatter.
@@ -241,14 +241,16 @@ with open(sys.argv[1], "wb") as f:
         struct.pack_into("<H", result, 2, rotate_add(result, 16, (2, 3)))
         return result
     contiguous = b"ENO_EXFAT_4KN_CONTIG_OK\n"
-    chained = b"ENO_EXFAT_4KN_FAT_OK\n"
+    chained = (b"A"*63 + b"\n") * 64 + b"ENO_EXFAT_4KN_FAT_OK\n"
     root[64:160] = file_set("CONTIG.TXT", contiguous, 5, 3)
     root[160:256] = file_set("CHAIN.TXT", chained, 6, 1)
     f.write(root)
-    f.write(bytes((0x1f,)) + bytes(sector-1))
+    f.write(bytes((0x5f,)) + bytes(sector-1))
     f.write(upcase.ljust(sector, b"\0"))
     f.write(contiguous.ljust(sector, b"\0"))
-    f.write(chained.ljust(sector, b"\0"))
+    f.write(chained[:sector])
+    f.write(b"!" * sector)  # unallocated cluster 7
+    f.write(chained[sector:].ljust(sector, b"\0"))
     # CRC-valid GPT, recognizable exFAT signature, impossible volume length:
     # 1024 sectors declared in a 256-sector partition.
     f.seek(4096 * sector)
@@ -278,6 +280,9 @@ grep -Fq 'disktest: odmitnuto (disk obsahuje oddily)' "$out/distinct-root.serial
 grep -Fq 'mountro: nvme0n1p2 (exfat) -> /media/nvme0n1p2 read-only' "$out/distinct-root.serial.txt"
 grep -Fq 'ENO_EXFAT_4KN_CONTIG_OK' "$out/distinct-root.serial.txt"
 grep -Fq 'ENO_EXFAT_4KN_FAT_OK' "$out/distinct-root.serial.txt"
+if grep -Fq '!!!!!!!!!!!!!!!!' "$out/distinct-root.serial.txt"; then
+    echo 'exFAT read crossed into unallocated cluster 7'; exit 1
+fi
 grep -Fq 'mkdir /media/nvme0n1p2/DENIED: jen pro cteni' "$out/distinct-root.serial.txt"
 grep -Fq 'mountro: nepodporovany souborovy system' "$out/distinct-root.serial.txt"
 if grep -Eq 'mountro: nvme0n1p3 \(|KERNEL PANIC' "$out/distinct-root.serial.txt"; then
