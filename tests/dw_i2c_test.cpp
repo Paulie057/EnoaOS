@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-EnoaSoft-Source-Available
 // Copyright (c) 2026 EnoaSoft. All rights reserved.
 #include "../common/dw_i2c.h"
+#include "../common/i2c_hid_transport.h"
 #include <cassert>
 #include <cstdio>
 #include <vector>
@@ -47,7 +48,25 @@ struct Fake {
     }
     void pause(){++pauses;}
 };
+struct DescriptorBus {
+    bool corrupt=false, fail=false;
+    Result transfer(uint8_t address,const uint8_t* tx,size_t tx_n,uint8_t* rx,size_t rx_n,unsigned polls) {
+        assert(address==0x2c && tx_n==2 && tx[0]==0x34 && tx[1]==0x12 && rx_n==30 && polls==50);
+        if(fail)return {Error::Abort,1};
+        for(size_t i=0;i<rx_n;++i)rx[i]=0;
+        rx[0]=corrupt?29:30;rx[3]=1;rx[4]=64;rx[10]=8;
+        return {Error::Ok};
+    }
+};
 int main(){
+    {
+        DescriptorBus bus; i2c_hid::Descriptor d;
+        assert(i2c_hid::fetch_descriptor(bus,0x2c,0x1234,d,50).error==Error::Ok && d.input_length==8);
+        bus.corrupt=true;
+        assert(i2c_hid::fetch_descriptor(bus,0x2c,0x1234,d,50).error==Error::Invalid && !d.input_length);
+        bus.fail=true;
+        assert(i2c_hid::fetch_descriptor(bus,0x2c,0x1234,d,50).error==Error::Abort && !d.input_length);
+    }
     uint8_t prefix[]={0x20,0}, output[3]{};
     {
         Fake f; Master m(f);
