@@ -36,6 +36,7 @@ for profile in intel amd; do
     grep -Eq 'ACPI platform=[a-z-]+ profile=[0-9]+ hw_reduced=[01] low_power_s0=[01]' "$log"
     grep -Eq 'PCIe MCFG windows=[1-9][0-9]* \(inventory only; ECAM access disabled\)' "$log"
     grep -Eq 'PCI functions=[1-9][0-9]* omitted=0' "$log"
+    grep -Fq 'NET inventory: ethernet=1 other=0 modern_pending=0' "$log"
     # Q35 does not imply that every attached device has a PCIe capability.
     # Intel's legacy e1000/SATA profile reports MSI but no PCIe endpoint.
     grep -Eq 'PCI capabilities: express=[0-9]+ msi=[1-9][0-9]* msix=[0-9]+ pm=[0-9]+ malformed=0' "$log"
