@@ -103,6 +103,73 @@ void settings_window(const char* wallpaper_note = nullptr, bool saved = true) {
                            license::edition_name(license::current().edition), ENOA_VERSION " " ENOA_CODENAME);
 }
 
+// Aktualizace window: the same operations as the update command, with buttons
+console::UpdateView update_view{};
+void updates_refresh(const char* status = nullptr) {
+    auto& v = update_view;
+    v.busy = false; v.progress = 0;
+    memset(v.installed, 0, sizeof v.installed);
+    sys_info::installed_version("/", v.installed, sizeof v.installed);
+    ksnprintf(v.track, sizeof v.track, "%s", update_channel::track());
+    ksnprintf(v.policy, sizeof v.policy, "%s", update_channel::policy_name(update_channel::policy()));
+    v.custom = update_channel::custom();
+    v.report = update_report::enabled();
+    v.admin = users::current() && users::current()->admin && !sys_info::live();
+    const uint8_t* k = updater::signing_key();
+    ksnprintf(v.key, sizeof v.key, "%02x%02x%02x%02x%s", k[0], k[1], k[2], k[3], updater::dev_key() ? " vývojový" : "");
+    if (!update_channel::staged_version(v.staged, sizeof v.staged)) v.staged[0] = 0;
+    const char* a = update_channel::available();
+    ksnprintf(v.available, sizeof v.available, "%s", a ? a : "");
+    if (status) ksnprintf(v.status, sizeof v.status, "%s", status);
+    if (sys_info::live() && !status) ksnprintf(v.status, sizeof v.status, "Live režim: systém se aktualizuje přes install.");
+}
+void updates_show() { IrqGuard g; console::show_updates(update_view); }
+void updates_window() { updates_refresh(); updates_show(); }
+
+void updates_action(int action) {
+    auto& v = update_view;
+    if (action == console::UpdatesOpen) { updates_window(); return; }
+    if (sys_info::live()) { updates_refresh("Live režim: systém se aktualizuje přes install."); updates_show(); return; }
+    if (action != console::UpdatesCheck && !(users::current() && users::current()->admin)) {
+        updates_refresh("Tuto akci může provést jen správce."); updates_show(); return;
+    }
+    if (action == console::UpdatesChannel) {
+        const char* next = !strcmp(update_channel::track(), "stable") ? "beta" : !strcmp(update_channel::track(), "beta") ? "dev" : "stable";
+        int e = update_channel::set_track(next);
+        char msg[120];
+        if (e) ksnprintf(msg, sizeof msg, "Kanál nelze změnit: %s", vfs::strerror(e));
+        else ksnprintf(msg, sizeof msg, "Kanál: %s%s", next, !strcmp(next, "dev") ? " (vývojová sestavení, jen pro testy)" : !strcmp(next, "beta") ? " (zkušební verze)" : "");
+        updates_refresh(msg); v.notes[0] = 0; updates_show();
+        return;
+    }
+    update_channel::Release r;
+    char msg[220];
+    v.busy = true; ksnprintf(v.status, sizeof v.status, "%s", action == console::UpdatesCheck ? "Kontroluji kanál..." : "Kontroluji kanál před stažením...");
+    updates_show();
+    bool ok = update_channel::check(r, msg, sizeof msg);
+    if (!ok || action == console::UpdatesCheck || !update_channel::is_newer(r)) {
+        updates_refresh(msg);
+        ksnprintf(v.notes, sizeof v.notes, "%s", ok ? r.notes : "");
+        updates_show();
+        return;
+    }
+    ksnprintf(v.notes, sizeof v.notes, "%s", r.notes);
+    ksnprintf(v.status, sizeof v.status, "Stahuji EnoaOS %s (%lu KiB)...", r.version, r.size >> 10);
+    v.busy = true; v.progress = 1;
+    updates_show();
+    ok = update_channel::stage(r, msg, sizeof msg, [](uint64_t done, uint64_t total) {
+        if (!total) return;
+        unsigned p = unsigned(done * 100 / total);
+        if (p == update_view.progress || (p % 5 && p != 100)) return;
+        update_view.progress = p ? p : 1;
+        updates_show();
+    });
+    char notes[200]; memcpy(notes, v.notes, sizeof notes);
+    updates_refresh(ok ? "Staženo a ověřeno. Nainstaluje se při příštím startu (restart)." : msg);
+    memcpy(v.notes, notes, sizeof notes);
+    updates_show();
+}
+
 bool wallpaper_entry=false,wallpaper_login=false;
 char wallpaper_path[vfs::PATH_MAX]{};
 utf8::Decoder wallpaper_decoder;
@@ -259,6 +326,7 @@ bool browse_key(uint8_t c){
 void desktop_action(int action){
     if(action==console::FilesList){cmd_files("list");return;}
     if(action==console::TasksOpen){IrqGuard g;console::show_tasks();return;}
+    if(action>=console::UpdatesCheck&&action<=console::UpdatesOpen){updates_action(action);return;}
     if(action==console::SecurityOpen){cmd_security("open");return;}
     if(action==console::SecurityScan){if(console::overlay()==console::Overlay::Security)security_key('\n');return;}
     if(action==console::AssistantOpen){{IrqGuard g;if(console::activate_window(console::Overlay::Assistant))return;}cmd_assistant("");return;}
@@ -420,7 +488,8 @@ int desktop_input(int c) {
     if (c == 27) { IrqGuard g; console::minimize_focused(); return 1; }
     unsigned index = console::selected_item();
     if(view==console::Overlay::Tasks)return 1;
-    unsigned count = view == console::Overlay::Start ? (console::width()>=640&&console::height()>=500?10:9) : (console::personalization_open()?4:2);
+    if(view==console::Overlay::Updates){if(c=='\n')updates_action(console::UpdatesCheck);return 1;}
+    unsigned count = view == console::Overlay::Start ? (console::width()>=640&&console::height()>=500?10:9) : (console::personalization_open()?4:3);
     if (c == 16 || c == 14 || c == '\t') {
         IrqGuard g;
         console::select_item((index + (c == 16 ? count - 1 : 1)) % count);
@@ -450,6 +519,8 @@ int desktop_input(int c) {
         for(int i=0;i<n;i++)if(!strcmp(current,themes[i].name))next=(i+1)%n;
         int e=login?appearance::set_login_theme(themes[next].name):appearance::set_theme(themes[next].name);
         personalization_window(e?vfs::strerror(e):"Tapeta uložena");
+    } else if (index == 2) {
+        updates_window();
     } else if (index == 0) {
         bool cz = keyboard::layout() != keyboard::Layout::CZ;
         keyboard::set_layout(cz ? keyboard::Layout::CZ : keyboard::Layout::US);
@@ -1851,6 +1922,7 @@ const Cmd CMDS[] = {
     {"studio",cmd_studio,"Enoa Studio IDE (new c|lua|web|empty JMENO; open JMENO; web)"},
     {"install",  cmd_install,  "instalace z ISO na disk (live rezim)"},
     {"update",   cmd_update,   "aktualizace systemu (status, apply, rollback)"},
+    {"aktualizace", [](const char*) { { IrqGuard g; console::set_desktop(true); } updates_window(); }, "okno Aktualizace na plose"},
     {"disks",    cmd_disks,    "disky, oddily, souborovy system"},
     {"mountro",  cmd_mountro,  "pripoji 4Kn NVMe oddil pouze pro cteni (admin)"},
     {"hwreport", cmd_hwreport, "read-only hardware report pro fyzicke PC"},

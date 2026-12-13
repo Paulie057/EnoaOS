@@ -71,6 +71,7 @@ Window window_for(Overlay o) {
     case Overlay::Assistant: return Window::Assistant;
     case Overlay::Security: return Window::Security;
     case Overlay::Tasks: return Window::Tasks;
+    case Overlay::Updates: return Window::Updates;
     default: return Window::None;
     }
 }
@@ -84,6 +85,7 @@ void sync_focus() {
     case Window::Assistant: active_overlay=Overlay::Assistant; break;
     case Window::Security: active_overlay=Overlay::Security; break;
     case Window::Tasks: active_overlay=Overlay::Tasks; break;
+    case Window::Updates: active_overlay=Overlay::Updates; break;
     default: active_overlay=Overlay::None; break;
     }
 }
@@ -118,6 +120,7 @@ int minimum_height(Window id){
     case Window::Assistant:return 196;
     case Window::Security:return 196;
     case Window::Tasks:return 196;
+    case Window::Updates:return 232;
     default:return 96;
     }
 }
@@ -473,13 +476,15 @@ void reset_placements() {
     reset(Window::Browser,{(w-bw)/2,42,bw,h-42-int(PANEL_H)-12});
     int sw=w>=800?640:w-32,sy=h>=320?44:36;
     int sh=area.h-(sy-area.y);
-    if(sh>232)sh=232;
+    if(sh>280)sh=280;
     reset(Window::Settings,{(w-sw)/2,sy,sw,sh});
     int jw=w>=800?640:w-32,jh=area.h>=340?340:area.h;
     reset(Window::Assistant,{(w-jw)/2,area.y+(area.h-jh)/2,jw,jh});
     reset(Window::Security,{(w-jw)/2,area.y+(area.h-jh)/2,jw,jh});
     int mw=w>=900?780:w-32,mh=area.h>=480?480:area.h;
     reset(Window::Tasks,{(w-mw)/2,area.y+(area.h-mh)/2,mw,mh});
+    int uw=w>=800?600:w-32,uh=area.h>=360?360:area.h;
+    reset(Window::Updates,{(w-uw)/2,area.y+(area.h-uh)/2,uw,uh});
 }
 void layout() {
     view_x=view_y=0;
@@ -526,6 +531,7 @@ void paint_status() {
             case console::Overlay::Assistant: title="EnoaK"; break;
             case console::Overlay::Security: title="Ochrana"; break;
             case console::Overlay::Tasks: title="Správce úloh"; break;
+            case console::Overlay::Updates: title="Aktualizace"; break;
             case console::Overlay::Start: title="Aplikace"; break;
             default: if(visible) title="Terminál"; break;
             }
@@ -892,6 +898,68 @@ void paint_security(){
     round_rect(button.x,button.y,button.w,button.h,5,fill);
     text(button.x+12,button.y+6,"Prověřit",security_result==console::SecurityResult::Scanning?0x4C6881:0xFFFFFF,fill);
 }
+console::UpdateView update_view{};
+// joins up to three strings (console.cpp is also built into host tests without the kernel printf)
+void join3(char* out,unsigned cap,const char* a,const char* b="",const char* c=""){
+    unsigned n=0;
+    const char* parts[3]={a,b,c};
+    for(const char* p:parts)for(;p&&*p&&n+1<cap;p++)out[n++]=*p;
+    out[n]=0;
+}
+Surface updates_button(Surface b,unsigned i){                 // 0 check, 1 download, 2 channel
+    int bw=(b.w-48)/3;
+    return {b.x+16+int(i)*(bw+8),b.y+b.h-44,bw,30};
+}
+bool update_button_enabled(unsigned i){
+    const auto& v=update_view;
+    if(v.busy)return false;
+    if(i==1)return v.admin&&v.available[0]&&!v.staged[0];
+    if(i==2)return v.admin;
+    return true;
+}
+void paint_updates(){
+    const auto b=window_box(Window::Updates);
+    const auto& v=update_view;
+    constexpr unsigned bg=0xE9F3FB,header=0xBFD9EE,card=0xF9FCFF,ink=0x183A56,muted=0x4C6881,good=0x176E65,warn=0x985520;
+    shadow(b.x,b.y,b.w,b.h);round_rect(b.x,b.y,b.w,b.h,12,bg);
+    console::fill_rect(b.x,b.y,b.w,32,header);
+    app_icon(b.x+10,b.y+4,3,24);text(b.x+42,b.y+8,"Aktualizace EnoaOS",ink,header);
+    title_controls(b.x,b.y,b.w,Window::Updates);
+    int y=b.y+44;
+    round_rect(b.x+16,y,b.w-32,74,8,card);
+    text(b.x+28,y+8,"Nainstalovaná verze",muted,card);
+    scaled_text(b.x+28,y+28,v.installed[0]?v.installed:"?",ink,2);
+    int cx=b.x+b.w/2;
+    text(cx,y+8,"Kanál",muted,card);
+    char line[96];
+    join3(line,sizeof line,v.track,v.custom?" (vlastní adresa)":"");
+    text(cx,y+28,line,ink,card);
+    join3(line,sizeof line,"Automaticky: ",!strcmp(v.policy,"off")?"vypnuto":!strcmp(v.policy,"auto")?"stáhnout":"jen oznámit");
+    text(cx,y+48,line,muted,card);
+    y+=86;
+    const char* state;unsigned tint;
+    if(v.staged[0]){join3(line,sizeof line,"EnoaOS ",v.staged," se nainstaluje při příštím startu");state=line;tint=good;}
+    else if(v.available[0]){join3(line,sizeof line,"K dispozici EnoaOS ",v.available);state=line;tint=warn;}
+    else {state="Žádná známá novější verze";tint=muted;}
+    text(b.x+20,y,state,tint,bg);
+    if(v.busy&&v.progress){
+        round_rect(b.x+20,y+22,b.w-40,8,4,0xD5E2EB);
+        round_rect(b.x+20,y+22,int((b.w-40)*int(v.progress>100?100:v.progress)/100),8,4,0x176B9B);
+    }
+    if(v.status[0])assistant_text(b.x+20,y+38,b.w-40,2,v.status,v.busy?good:ink,bg);
+    if(v.notes[0]&&b.h>=320)assistant_text(b.x+20,y+82,b.w-40,3,v.notes,muted,bg);
+    join3(line,sizeof line,"Klíč: ",v.key,v.report?" | hlášení výsledku: zapnuto":" | hlášení výsledku: vypnuto");
+    text(b.x+20,b.y+b.h-66,line,muted,bg);
+    const char* labels[]={"Zkontrolovat","Stáhnout","Změnit kanál"};
+    for(unsigned i=0;i<3;i++){
+        auto r=updates_button(b,i);
+        bool on=update_button_enabled(i);
+        unsigned fill=!on?0xD5E2EB:i==1?0x176B9B:0xC9DFF0;
+        round_rect(r.x,r.y,r.w,r.h,6,fill);
+        int tw=int(glyph_count(labels[i])*8);
+        text(r.x+(r.w-tw)/2,r.y+7,labels[i],!on?muted:i==1?0xFFFFFF:ink,fill);
+    }
+}
 void paint_tasks(){
     auto b=window_box(Window::Tasks);
     constexpr unsigned bg=0xE9F3FB,header=0xBFD9EE,card=0xF9FCFF,ink=0x183A56,muted=0x4C6881;
@@ -1136,7 +1204,12 @@ void paint_settings() {
     round_rect(x+12,y+second,w-24,28,7,selection==1?0xB3D8F5:0xF9FCFF);
     text(x+24,y+second+6,"Personalizace: tapety",0x234760,selection==1?0xB3D8F5:0xF9FCFF);
     text(x+28,y+second+30,settings_wallpaper,0x175B91,APP_BG);
-    text(x+16,y+(compact?170:204),"Šipky / Enter | Esc zpět",0x4C6881,APP_BG);
+    unsigned third=compact?162:200;
+    if(third+28<h){
+        round_rect(x+12,y+third,w-24,28,7,selection==2?0xB3D8F5:0xF9FCFF);
+        text(x+24,y+third+6,"Aktualizace systému",0x234760,selection==2?0xB3D8F5:0xF9FCFF);
+    }
+    if(third+56<h)text(x+16,y+third+40,"Šipky / Enter | Esc zpět",0x4C6881,APP_BG);
 }
 
 // Shared geometry for drawing and hit testing the file manager navigation.
@@ -1540,6 +1613,7 @@ void paint_desktop() {
     case Window::Assistant: paint_assistant(); break;
     case Window::Security: paint_security(); break;
     case Window::Tasks: paint_tasks(); break;
+    case Window::Updates: paint_updates(); break;
     case Window::Settings:
         selection=settings_selection; paint_settings(); selection=saved_selection; break;
     default: break;
@@ -1726,6 +1800,12 @@ void set_tray(const char* date,bool wifi,bool audio){
     unsigned n=0;for(;date[n]&&n+1<sizeof(date_label);n++)date_label[n]=date[n];date_label[n]=0;
     wireless_detected=wifi;audio_ready=audio;
 }
+void show_updates(const UpdateView& view){
+    if(!desktop||modal())return;
+    update_view=view;
+    open_window(Window::Updates);repaint();
+}
+bool updates_visible(){return desktop&&windows.visible(Window::Updates);}
 void show_security(SecurityResult result,const char* path){
     if(!desktop)return;
     security_result=result;
@@ -2288,6 +2368,11 @@ int pointer_event(int dx,int dy,uint8_t b){
     else if(mx>=b.x+24+fw&&mx<b.x+24+2*fw){selection=2;key='\n';}
     else if(mx>=b.x+32+2*fw&&mx<b.x+32+3*fw){selection=3;key='\n';}}}
  else {sync_focus();repaint();}}
+ else if(active_overlay==Overlay::Updates){
+    auto box=window_box(Window::Updates);
+    const int events[]={UpdatesCheck,UpdatesDownload,UpdatesChannel};
+    for(unsigned i=0;i<3;i++)if(updates_button(box,i).contains(mx,my)&&update_button_enabled(i)){key=events[i];break;}
+ }
  else if(active_overlay==Overlay::Security){
     if(security_scan_button(window_box(Window::Security)).contains(mx,my)&&security_result!=SecurityResult::Scanning)
         key=SecurityScan;
@@ -2308,6 +2393,7 @@ int pointer_event(int dx,int dy,uint8_t b){
         int first=box.h<232?62:72,second=box.h<232?112:136;
         if(yy>=first&&yy<first+28){selection=settings_selection=0;key='\n';}
         else if(yy>=second&&yy<second+28){selection=settings_selection=1;key='\n';}
+        else {int third=box.h<232?162:200;if(yy>=third&&yy<third+28){selection=settings_selection=2;key='\n';}}
     }
  }
  else if(active_overlay==Overlay::Browser) {

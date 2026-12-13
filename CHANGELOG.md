@@ -7,6 +7,14 @@ All notable changes to EnoaOS are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- Updates from the EnoaOS release catalog (api.enoaos.com): `update channel stable|beta|dev`,
+  catalog filtering (published `.enu`, x86_64, matching key, `min_version`), the catalog's
+  `automatic_install` respected; contract in docs/UPDATE_API.md.
+- Aktualizace window on the desktop (`aktualizace`, Nastavení -> Aktualizace systému): version,
+  channel, check, download with progress, channel switch.
+- Opt-in update result report (`update report on`): one anonymous POST per installed or rolled
+  back update; off by default.
+- `make release` writes release-catalog entries for the `.enu` and `.iso`; `make catalog-dev`.
 - Compact icon dock with hover labels, a memory readout on the desktop, smoother wallpaper gradients
   and UTF-8 activation text.
 - C compiler on EnoaOS: TinyCC 0.9.28 as `/bin/tcc` builds static EnoaOS
