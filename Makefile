@@ -525,7 +525,7 @@ test-wav:
 	$(BUILD)/tests/wav_pcm_test
 
 # Host-side desktop rendering tests (no QEMU needed).
-test-desktop: $(FONT_INC) test-pci-caps test-hda-probe test-ethernet-dma test-platform-acpi test-firmware-validation test-pci-config test-nvme-limits test-xhci-limits test-wallpaper-bmp test-window-stack test-window-geometry test-assistant test-elf-image test-pe-image test-wav test-security-scan test-boot-volume test-pci-config-smp
+test-desktop: $(FONT_INC) test-i2c-hid test-pci-caps test-hda-probe test-ethernet-dma test-platform-acpi test-firmware-validation test-pci-config test-nvme-limits test-xhci-limits test-wallpaper-bmp test-window-stack test-window-geometry test-assistant test-elf-image test-pe-image test-wav test-security-scan test-boot-volume test-pci-config-smp
 	@mkdir -p $(BUILD)/tests
 	$(CXX) -std=c++20 -O2 -Wall -Wextra -I$(BUILD)/gen tests/desktop_test.cpp kernel/drivers/console.cpp -o $(BUILD)/tests/desktop_test
 	$(BUILD)/tests/desktop_test
@@ -738,3 +738,9 @@ test-pci-caps:
 .PHONY: test-pci-config-smp
 test-pci-config-smp:
 	CXX="$(CXX)" bash tests/pci_config_smp_test.sh
+
+.PHONY: test-i2c-hid
+test-i2c-hid:
+	@mkdir -p $(BUILD)/tests
+	$(CXX) -std=c++20 -O2 -Wall -Wextra -Werror tests/i2c_hid_test.cpp -o $(BUILD)/tests/i2c_hid_test
+	$(BUILD)/tests/i2c_hid_test
