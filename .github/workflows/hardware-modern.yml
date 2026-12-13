@@ -28,7 +28,7 @@ jobs:
           test "$major" -ge 10
       - uses: actions/checkout@v4
       - name: PCI, HDA and native GPT host regressions
-        run: make test-pci-config test-pci-config-smp test-pci-caps test-hda-probe test-boot-volume
+        run: make test-pci-config test-pci-config-smp test-pci-caps test-hda-probe test-boot-volume test-i2c-hid
       - name: Build bootable media
         run: |
           make -j"$(nproc)"
