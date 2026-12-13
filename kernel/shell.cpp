@@ -37,6 +37,7 @@
 #include "sys/system.h"
 #include "sys/updater.h"
 #include "sys/update_channel.h"
+#include "sys/update_report.h"
 #include "drivers/xhci.h"
 #include "arch/x86_64/percpu.h"
 #include "lib/bkl.h"
@@ -1486,8 +1487,8 @@ void cmd_update(const char* arg) {
         const uint8_t* uk = updater::signing_key();
         kprintf("  klic aktualizaci    : %02x%02x%02x%02x%02x%02x%02x%02x...%s\n", uk[0], uk[1], uk[2], uk[3], uk[4], uk[5], uk[6], uk[7],
                 updater::dev_key() ? "  (VYVOJOVY - jen pro testy)" : "");
-        kprintf("  kanal               : %s\n  automaticky         : %s  (update policy off|notify|auto)\n",
-                update_channel::url(), update_channel::policy_name(update_channel::policy()));
+        kprintf("  kanal               : %s%s  (update channel stable|beta|dev)\n  automaticky         : %s  (update policy off|notify|auto)\n",
+                update_channel::track(), update_channel::custom() ? ", vlastni adresa" : "", update_channel::policy_name(update_channel::policy()));
         char staged[16];
         if (update_channel::staged_version(staged, sizeof(staged)))
             { kset_color(color::GREEN); kprintf("  pripraveno          : EnoaOS %s se nainstaluje pri pristim startu (reboot)\n", staged); kreset_color(); }
@@ -1506,7 +1507,36 @@ void cmd_update(const char* arg) {
         if (ok && update_channel::is_newer(r)) kprintf("  stahnout a pripravit: update online\n");
         return;
     }
+    if (!strcmp(sub, "report") && !*rest) {
+        char body[256];
+        kprintf("  hlaseni vysledku aktualizaci: %s  (update report on|off)\n", update_report::enabled() ? "zapnuto" : "vypnuto");
+        kprintf("  posila se jen: verze, predchozi verze, kanal a vysledek (nainstalovano / vraceno). Zadne ID ani jmena.\n");
+        if (update_report::pending(body, sizeof(body))) kprintf("  ceka na odeslani: %s\n", body);
+        return;
+    }
+    if (!strcmp(sub, "channel") && !*rest) {
+        kprintf("  kanal %s%s\n  %s\n", update_channel::track(), update_channel::custom() ? "  (vlastni adresa z /etc/update-channel)" : "", update_channel::url());
+        return;
+    }
     if (!users::current()->admin) { err("  aktualizovat muze jen administrator\n"); return; }
+    if (!strcmp(sub, "report")) {
+        bool on = !strcmp(rest, "on");
+        if (!on && strcmp(rest, "off")) { kprintf("  pouziti: update report on|off\n"); return; }
+        int e = update_report::set_enabled(on);
+        if (e) report(e, "update report", rest);
+        else kprintf("  hlaseni vysledku aktualizaci %s\n", on ? "zapnuto" : "vypnuto (cekajici hlaseni smazano)");
+        return;
+    }
+    if (!strcmp(sub, "channel")) {
+        int e = update_channel::set_track(rest);
+        if (e == vfs::E_INVAL) { kprintf("  pouziti: update channel stable|beta|dev\n"); return; }
+        if (e) { report(e, "update channel", rest); return; }
+        if (update_channel::custom()) kprintf("  pozor: /etc/update-channel urcuje vlastni adresu a ma prednost\n");
+        kset_color(color::GREEN); kprintf("  kanal aktualizaci: %s%s\n", rest,
+            !strcmp(rest, "stable") ? "" : !strcmp(rest, "beta") ? "  (zkusebni verze)" : "  (vyvojove sestaveni - jen pro testy)");
+        kreset_color();
+        return;
+    }
     if (!strcmp(sub, "apply") || !strcmp(sub, "check")) {
         bool force = false;
         if (!strncmp(rest, "--force ", 8)) { force = true; rest += 8; while (*rest == ' ') rest++; }
@@ -1531,6 +1561,7 @@ void cmd_update(const char* arg) {
         kprintf("  kanal %s\n", update_channel::url());
         if (!update_channel::check(r, msg, sizeof(msg))) { err("  %s\n", msg); return; }
         if (!update_channel::is_newer(r)) { kset_color(color::GREEN); kprintf("  %s\n", msg); kreset_color(); return; }
+        if (r.notes[0]) kprintf("  %s\n", r.notes);
         kprintf("  stahuji EnoaOS %s (%lu KiB)...\n", r.version, r.size >> 10);
         bool ok = update_channel::stage(r, msg, sizeof(msg), [](uint64_t done, uint64_t total) {
             static uint64_t last;
@@ -1560,7 +1591,7 @@ void cmd_update(const char* arg) {
         kset_color(color::GREEN); kprintf("  Obnovena verze %s. Restartuj (reboot).\n", ver); kreset_color();
         return;
     }
-    kprintf("  pouziti: update [status | check [SOUBOR] | online | apply [--force] SOUBOR | rollback | policy off|notify|auto]\n");
+    kprintf("  pouziti: update [status | check [SOUBOR] | online | apply [--force] SOUBOR | rollback | policy off|notify|auto | channel stable|beta|dev | report on|off]\n");
 }
 
 // Write/verify/restore only on disposable whole disks without detected
@@ -2042,6 +2073,7 @@ void run(const enoa::BootInfo* bi) {
     }
     prelogin_update();
     slots::confirm_if_trial();               // the system came up: an update that was started is kept
+    update_report::after_boot();             // an update that fell back to the previous version (opt-in report)
     intro_animation(false);                  // no personal greeting before authentication
     if (!users::configured()) { { IrqGuard g; console::show_terminal(true); } first_boot_setup(); }
     for (;;) {

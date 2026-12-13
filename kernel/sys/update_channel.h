@@ -4,8 +4,9 @@
 #include <stddef.h>
 #include <stdint.h>
 
-// Online update channel (docs/UPDATES.md): channel.json over HTTPS points to a
-// signed .enu package. Verified packages are staged as /system/update/pending.enu
+// Online update channel (docs/UPDATES.md, docs/UPDATE_API.md): the release
+// catalog of api.enoaos.com (or a channel.json set in /etc/update-channel)
+// points to a signed .enu package. Verified packages are staged as /system/update/pending.enu
 // and installed by the pre-login updater at the next start.
 namespace update_channel {
 
@@ -17,14 +18,19 @@ struct Release {
     uint64_t size;
     uint8_t  sha256[32];
     bool     development_key;
+    bool     automatic_allowed;                      // catalog "automatic_install"
+    char     notes[256];
 };
 
-const char* url();                                   // /etc/update-channel or the built-in default
+const char* url();                                   // /etc/update-channel or the catalog URL of the track
+const char* track();                                 // stable | beta | dev (/etc/update-track or the build default)
+bool        custom();                                // /etc/update-channel sets the address (test servers, channel.json)
+int         set_track(const char* name);             // stable | beta | dev; E_INVAL otherwise
 Policy      policy();                                // /etc/update-policy (default NOTIFY)
 int         set_policy(Policy p);
 const char* policy_name(Policy p);
 
-bool check(Release& r, char* message, size_t size);              // fetch + parse channel.json
+bool check(Release& r, char* message, size_t size);              // fetch catalog or channel.json, pick the release
 bool is_newer(const Release& r);                                  // than the installed version
 bool stage(const Release& r, char* message, size_t size,
            void (*progress)(uint64_t done, uint64_t total) = nullptr);
