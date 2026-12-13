@@ -115,6 +115,12 @@ entries = bytearray(128 * 128)
 entries[:16] = uuid.UUID("ebd0a0a2-b9e5-4433-87c0-68b6b72699c7").bytes_le
 entries[16:32] = uuid.UUID("12345678-9abc-4def-8123-456789abcdef").bytes_le
 struct.pack_into("<QQQ", entries, 32, 256, 1023, 0)
+# Separate exFAT partition and deliberately invalid exFAT volume.
+for index, first, last in ((1, 2048, 3071), (2, 4096, 4351)):
+    off = index * 128
+    entries[off:off+16] = entries[:16]
+    entries[off+16:off+32] = uuid.UUID(int=0x123456789abc4def8123456789abcdef + index).bytes_le
+    struct.pack_into("<QQQ", entries, off+32, first, last, 0)
 disk_guid = uuid.UUID("87654321-abcd-4abc-8123-456789abcdef").bytes_le
 def header(current, backup, table):
     h = bytearray(sector)
@@ -173,6 +179,82 @@ with open(sys.argv[1], "wb") as f:
     struct.pack_into("<I", root, 28, len(data))
     f.write(root)
     f.write(data)
+
+    # Synthetic exFAT with 4096-byte filesystem sectors and two files:
+    # one contiguous and one allocated through the FAT. The complete boot
+    # regions include checksums, although the current driver does not check them.
+    def rotate_add(data, bits, skip=()):
+        value = 0
+        for i, byte in enumerate(data):
+            if i not in skip:
+                value = (((value >> 1) | ((value & 1) << (bits-1))) + byte) & ((1 << bits)-1)
+        return value
+
+    def boot_region(first, length):
+        region = bytearray(12 * sector)
+        region[:3] = b"\xeb\x76\x90"
+        region[3:11] = b"EXFAT   "
+        struct.pack_into("<QQIIIIIIHH", region, 64, first, length,
+                         24, 1, 25, 999, 2, 0x454e4f41, 0x0100, 0)
+        # Revision/flags occupy bytes 104..107; geometry begins at 108.
+        struct.pack_into("<HH", region, 104, 0x0100, 0)
+        region[108:113] = bytes((12, 0, 1, 0x80, 1))
+        region[510:512] = b"\x55\xaa"
+        for i in range(1, 9):
+            struct.pack_into("<I", region, (i+1)*sector-4, 0xaa550000)
+        checksum = rotate_add(region[:11*sector], 32, (106, 107, 112))
+        region[11*sector:] = struct.pack("<I", checksum) * (sector//4)
+        return region
+
+    base = 2048 * sector
+    region = boot_region(2048, 1024)
+    f.seek(base)
+    f.write(region)
+    f.write(region)
+    fat = bytearray(sector)
+    # Clusters 2=root, 3=bitmap, 4=upcase, 5=contiguous, 6=FAT file.
+    struct.pack_into("<IIIIIII", fat, 0, 0xfffffff8, 0xffffffff,
+                     0xffffffff, 0xffffffff, 0xffffffff, 0, 0xffffffff)
+    f.write(fat)
+    # A compact ASCII-folding upcase table with identity runs for all other
+    # code points. This is a synthetic fixture, not a formatter.
+    upcase = struct.pack("<HH", 0xffff, 97)
+    upcase += struct.pack("<26H", *range(65, 91))
+    upcase += struct.pack("<HH", 0xffff, 65536-123)
+    root = bytearray(sector)
+    root[0] = 0x81
+    struct.pack_into("<IQ", root, 20, 3, (999+7)//8)
+    root[32] = 0x82
+    struct.pack_into("<I", root, 36, rotate_add(upcase, 32))
+    struct.pack_into("<IQ", root, 52, 4, len(upcase))
+    def file_set(name, data, cluster, flags):
+        name_bytes = name.encode("utf-16le")
+        result = bytearray(96)
+        result[0:2] = bytes((0x85, 2))
+        struct.pack_into("<H", result, 4, 0x20)
+        result[32:36] = bytes((0xc0, flags, 0, len(name)))
+        struct.pack_into("<H", result, 36, rotate_add(name.upper().encode("utf-16le"), 16))
+        struct.pack_into("<Q", result, 40, len(data))
+        struct.pack_into("<IQ", result, 52, cluster, len(data))
+        result[64] = 0xc1
+        result[66:66+len(name_bytes)] = name_bytes
+        struct.pack_into("<H", result, 2, rotate_add(result, 16, (2, 3)))
+        return result
+    contiguous = b"ENO_EXFAT_4KN_CONTIG_OK\n"
+    chained = b"ENO_EXFAT_4KN_FAT_OK\n"
+    root[64:160] = file_set("CONTIG.TXT", contiguous, 5, 3)
+    root[160:256] = file_set("CHAIN.TXT", chained, 6, 1)
+    f.write(root)
+    f.write(bytes((0x1f,)) + bytes(sector-1))
+    f.write(upcase.ljust(sector, b"\0"))
+    f.write(contiguous.ljust(sector, b"\0"))
+    f.write(chained.ljust(sector, b"\0"))
+    # CRC-valid GPT, recognizable exFAT signature, impossible volume length:
+    # 1024 sectors declared in a 256-sector partition.
+    f.seek(4096 * sector)
+    invalid = boot_region(4096, 1024)
+    f.write(invalid)
+    f.write(invalid)
 PY
 cp "$tmp/native4k.img" "$tmp/native4k-before.img"
 # Use explicit firmware boot index for root on Q35's first SATA port.
@@ -181,7 +263,7 @@ python3 scripts/qemu-scenario.py "$out/distinct-root" --qdrive "if=none,id=chose
     --device "ide-hd,drive=other,bus=ide.1" --qdrive "if=none,id=overlap,format=raw,file=$tmp/overlap.img" \
     --device "ide-hd,drive=overlap,bus=ide.2" --nic none --nvme4k "$tmp/native4k.img" \
     --ovmf-code "$code" --ovmf-vars "$vars" --boot-wait 25 --end-wait 2 -- \
-    $'ci\nheslo1\nheslo1\n4kn-test\n\n{w:4}ci\nheslo1\n{w:5}{!sendkey ctrl-t}{w:1}mountro nvme0n1p1\n{log:20:mountro: nvme0n1p1 (fat32)}cat /media/nvme0n1p1/PROBE.TXT\n{log:20:ENO_NATIVE_4KN_FILE_OK}mkdir /media/nvme0n1p1/DENIED\n{log:20:jen pro cteni}{w:1}disktest nvme0n1p1\n{log:20:disktest: odmitnuto (jen testovaci cele disky)}{w:1}disktest nvme0n1\n{log:20:disktest: odmitnuto (disk obsahuje oddily)}'
+    $'ci\nheslo1\nheslo1\n4kn-test\n\n{w:4}ci\nheslo1\n{w:5}{!sendkey ctrl-t}{w:1}mountro nvme0n1p1\n{log:20:mountro: nvme0n1p1 (fat32)}cat /media/nvme0n1p1/PROBE.TXT\n{log:20:ENO_NATIVE_4KN_FILE_OK}mkdir /media/nvme0n1p1/DENIED\n{log:20:jen pro cteni}{w:1}disktest nvme0n1p1\n{log:20:disktest: odmitnuto (jen testovaci cele disky)}{w:1}disktest nvme0n1\n{log:20:disktest: odmitnuto (disk obsahuje oddily)}mountro nvme0n1p2\n{log:20:mountro: nvme0n1p2 (exfat)}cat /media/nvme0n1p2/contig.txt\n{log:20:ENO_EXFAT_4KN_CONTIG_OK}cat /media/nvme0n1p2/CHAIN.TXT\n{log:20:ENO_EXFAT_4KN_FAT_OK}mkdir /media/nvme0n1p2/DENIED\n{log:20:jen pro cteni}mountro nvme0n1p3\n{log:20:mountro: nepodporovany souborovy system}'
 grep -Fq 'VFS: GPT boot partition identity available' "$out/distinct-root.serial.txt"
 grep -Fq 'VFS: / = sata0p1' "$out/distinct-root.serial.txt"
 cmp "$tmp/other-before.img" "$tmp/other.img"
@@ -193,6 +275,14 @@ grep -Fq 'ENO_NATIVE_4KN_FILE_OK' "$out/distinct-root.serial.txt"
 grep -Fq 'mkdir /media/nvme0n1p1/DENIED: jen pro cteni' "$out/distinct-root.serial.txt"
 grep -Fq 'disktest: odmitnuto (jen testovaci cele disky)' "$out/distinct-root.serial.txt"
 grep -Fq 'disktest: odmitnuto (disk obsahuje oddily)' "$out/distinct-root.serial.txt"
+grep -Fq 'mountro: nvme0n1p2 (exfat) -> /media/nvme0n1p2 read-only' "$out/distinct-root.serial.txt"
+grep -Fq 'ENO_EXFAT_4KN_CONTIG_OK' "$out/distinct-root.serial.txt"
+grep -Fq 'ENO_EXFAT_4KN_FAT_OK' "$out/distinct-root.serial.txt"
+grep -Fq 'mkdir /media/nvme0n1p2/DENIED: jen pro cteni' "$out/distinct-root.serial.txt"
+grep -Fq 'mountro: nepodporovany souborovy system' "$out/distinct-root.serial.txt"
+if grep -Eq 'mountro: nvme0n1p3 \(|KERNEL PANIC' "$out/distinct-root.serial.txt"; then
+    cat "$out/distinct-root.serial.txt"; exit 1
+fi
 cmp "$tmp/native4k-before.img" "$tmp/native4k.img"
 # Two identical system images must never be treated as an unambiguous root.
 cp --reflink=auto "$image" "$tmp/duplicate1.img"
