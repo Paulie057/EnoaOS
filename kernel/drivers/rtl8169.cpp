@@ -6,6 +6,7 @@
 // rings, polled. QEMU has no model of these chips in our test matrix; physical
 // validation remains outstanding.
 #include "rtl8169.h"
+#include "../../common/network_pci.h"
 #include "../../common/ethernet_dma.h"
 #include "pci.h"
 #include "../lib/string.h"
@@ -59,7 +60,7 @@ bool rtl8169::init(uint8_t mac[6]) {
     const pci::Device* nic = nullptr;
     for (int i = 0; i < pci::count() && !nic; i++) {
         const auto& d = pci::get(i);
-        if (d.vendor != 0x10EC || d.class_code != 2) continue;
+        if (d.vendor != 0x10EC || d.class_code != 2 || d.subclass != 0) continue;
         for (const auto& m : IDS) if (m.id == d.device) { nic = &d; name = m.name; break; }
     }
     if(!nic||(nic->header_type&0x7f))return false;
@@ -130,7 +131,7 @@ bool rtl8169::init(uint8_t mac[6]) {
     return true;
 }
 
-bool rtl8169::link_up() { return ready&&regs&&(r8(PHYSTATUS)&2); }
+bool rtl8169::link_up() { return ready&&regs&&network_pci::realtek_link(r8(PHYSTATUS)); }
 
 const char* rtl8169::model() { return name; }
 
