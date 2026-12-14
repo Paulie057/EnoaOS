@@ -27,8 +27,8 @@ jobs:
           major=$(qemu-system-x86_64 --version | head -n1 | sed -E 's/.*version ([0-9]+).*/\1/')
           test "$major" -ge 10
       - uses: actions/checkout@v4
-      - name: PCI, HDA, native GPT and ACPI host regressions
-        run: make test-pci-config test-pci-config-smp test-pci-caps test-hda-probe test-boot-volume test-platform-acpi
+      - name: PCI, HDA, native GPT, ACPI and exFAT host regressions
+        run: make test-pci-config test-pci-config-smp test-pci-caps test-hda-probe test-boot-volume test-platform-acpi test-exfat-entry test-exfat-stream
       - name: Build bootable media
         run: |
           make -j"$(nproc)"
