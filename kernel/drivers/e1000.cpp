@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-EnoaSoft-Source-Available
 #include "e1000.h"
+#include "../../common/network_pci.h"
 #include "../../common/ethernet_dma.h"
 #include "pci.h"
 #include "../lib/string.h"
@@ -68,7 +69,7 @@ bool e1000::init(uint8_t mac[6]) {
     const Model* found=nullptr;
     for(int i=0;i<pci::count() && !nic;++i) {
         const auto& d=pci::get(i);
-        if(d.vendor!=0x8086 || d.class_code!=2) continue;
+        if(d.vendor!=0x8086 || d.class_code!=2 || d.subclass!=0) continue;
         for(const auto& m:MODELS) if(m.id==d.device) { nic=&d; found=&m; break; }
     }
     if(ready)return false;
@@ -132,7 +133,7 @@ bool e1000::init(uint8_t mac[6]) {
     return true;
 }
 
-bool e1000::link_up() { return ready&&regs&&(read(STATUS)&2); }
+bool e1000::link_up() { return ready&&regs&&network_pci::intel_link(read(STATUS)); }
 
 const char* e1000::model() { return name; }
 

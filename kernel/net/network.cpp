@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-EnoaSoft-Source-Available
 #include "network.h"
+#include "../../common/network_pci.h"
 #include "../drivers/nic.h"
 #include "../drivers/pci.h"
 #include "../arch/x86_64/cpu.h"
@@ -33,6 +34,7 @@ netif iface;
 uint8_t hwaddr[6];
 const nic::Driver* card;
 bool ready=false;
+bool interface_ready=false;
 char response[web::page_size];
 
 err_t output(netif*,pbuf* buf) {
@@ -59,8 +61,9 @@ void worker(void*) {
             IrqGuard guard;
             netif_poll_all();
             if(ready) {
-                if(card->link_up()) netif_set_link_up(&iface);
-                else netif_set_link_down(&iface);
+                bool link=card->link_up();
+                if(link&&!netif_is_link_up(&iface)) netif_set_link_up(&iface);
+                else if(!link&&netif_is_link_up(&iface)) netif_set_link_down(&iface);
                 card->receive(input);
             }
             sys_check_timeouts();
@@ -75,6 +78,7 @@ void network::init() {
     lwip_init();
     ip4_addr_t any{};
     if (card && netif_add(&iface,&any,&any,&any,nullptr,setup,ethernet_input)) {
+        interface_ready=true;
         netif_set_default(&iface);
         netif_set_up(&iface);
         if (card->link_up()) netif_set_link_up(&iface);
@@ -100,20 +104,35 @@ void network::info(Info& out) {
 
 const char* network::status() {
     IrqGuard guard;
-    if(!ready) return "Offline";
-    if(!netif_is_link_up(&iface)) return "Bez kabelu";
-    return dhcp_supplied_address(&iface)?"Ethernet":"DHCP";
+    switch(network_pci::state(card!=nullptr,interface_ready,ready,
+                               interface_ready&&netif_is_link_up(&iface),
+                               ready&&dhcp_supplied_address(&iface))) {
+    case network_pci::State::NoDriver: return "Offline";
+    case network_pci::State::InterfaceFailed: return "NIC chyba";
+    case network_pci::State::DhcpFailed: return "DHCP chyba";
+    case network_pci::State::LinkDown: return "Bez kabelu";
+    case network_pci::State::Configuring: return "DHCP";
+    case network_pci::State::Configured: return "Ethernet";
+    }
+    return "Offline";
 }
 void network::describe(char* out,unsigned capacity) {
     IrqGuard guard;
     if(!ready) {
+        if(card) {
+            ksnprintf(out,capacity,"%s\nStav     %s",card->model,status());
+            return;
+        }
         // name the unsupported Ethernet / Wi-Fi chips so the user can report them
         char found[96]=""; unsigned n=0;
         for(int i=0;i<pci::count();i++) {
             const auto& d=pci::get(i);
             if(d.class_code!=2) continue;
-            n+=ksnprintf(found+n,sizeof(found)-n,"%s%04x:%04x",n?", ":"",d.vendor,d.device);
-            if(n>=sizeof(found)) break;
+            const char* model=network_pci::modern_model(d.vendor,d.device,d.class_code,d.subclass);
+            int added=ksnprintf(found+n,sizeof(found)-n,"%s%04x:%04x%s%s",n?", ":"",
+                                d.vendor,d.device,model?" ":"",model?model:"");
+            if(added<0 || unsigned(added)>=sizeof(found)-n) break;
+            n+=unsigned(added);
         }
         ksnprintf(out,capacity,"Síťový adaptér není podporován%s%s%s. Podporované: Intel PRO/1000, 82574L, I217/I218/I219, Realtek RTL8111/8168/8169, AMD PCnet. Wi-Fi zatím ne.",
                   found[0]?" (PCI ":"",found[0]?found:"",found[0]?")":"");
