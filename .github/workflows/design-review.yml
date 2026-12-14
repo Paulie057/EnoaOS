@@ -32,7 +32,7 @@ jobs:
           image="docs/images/$SCREENSHOT"
           [[ -f "$image" && ! -L "$image" ]]
           python3 tools/design-review.py -- "$image" "$BRIEF" > design-review.md
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: gemini-design-review
           path: design-review.md
