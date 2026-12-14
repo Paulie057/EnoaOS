@@ -322,6 +322,11 @@ jobs:
       - name: Enoa Security offline definition signing and verification
         run: python3 tools/test-security-defs.py
 
+      - name: Activation claim and concurrent seat integrity
+        run: |
+          make test-activation-claim
+          python3 server/activation/test_activation.py
+
   checks:
     name: Repository checks
     runs-on: ubuntu-24.04

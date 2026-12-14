@@ -110,3 +110,7 @@ The source is visible, so a determined user can rebuild the kernel without
 checks. The goals are therefore: make honest use easy, make tampering
 clearly a license violation (see section 3(d) of [LICENSE](../LICENSE)),
 keep keys unforgeable (Ed25519), and enforce seats on the server side.
+
+## Activation integrity follow-up
+
+The existing v1 activation service now allocates seats inside one SQLite BEGIN IMMEDIATE transaction, with revocation rechecked under the same write transaction. Repeated activation is idempotent and a signing or database failure rolls back the operation. The guest validates signed activation claims against the actual license ID, edition, seat limit, device fingerprint and time bounds before accepting a token and again at boot. Future issue time tolerates up to five minutes of clock skew. The server refuses to mint tokens for already overallocated licenses; such legacy rows require administrative cleanup. Regression tests exercise simultaneous activation across independent connections, release/retry, rollback and revocation, plus host claim constraints. This is v1 hardening, not the new account or short-code redemption service. Existing offline grace policy and v1 wire format remain. No guarantee against offline clock manipulation, local concurrent license changes, or production readiness; full guest CI pending.

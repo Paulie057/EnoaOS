@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-EnoaSoft-Source-Available
 // Copyright (c) 2026 EnoaSoft. All rights reserved.
 #include "activation.h"
+#include "../../common/activation_claim.h"
 #include "fs_policy.h"
 #include "users.h"
 #include "../drivers/rtc.h"
@@ -36,13 +37,7 @@ constexpr uint64_t RENEW_BEFORE = 30ULL * 86400;
 Mutex online_lock;
 char url_buf[192];
 
-struct Token {
-    uint64_t license_id;
-    uint8_t  machine[16];
-    uint16_t seats, seats_used;
-    uint32_t issued, valid_until;
-    uint8_t  edition;
-};
+using Token=activation_claim::Token;
 
 uint32_t rd32(const uint8_t* p) { return p[0] | p[1] << 8 | p[2] << 16 | (uint32_t)p[3] << 24; }
 
@@ -85,6 +80,7 @@ bool parse_token(const char* text, Token& t) {
     t.issued = rd32(blob + 32);
     t.valid_until = rd32(blob + 36);
     t.edition = blob[40];
+    for(unsigned i=41;i<48;i++)if(blob[i])return false;
     return true;
 }
 
@@ -205,7 +201,7 @@ void evaluate(license::Info& li) {
     uint64_t now = rtc::unix_time();
     if (read_text(TOKEN_FILE, text, sizeof(text)) && parse_token(text, t)) {
         uint8_t fp[16]; fingerprint(fp);
-        if (t.license_id == li.id && !memcmp(t.machine, fp, 16) && now < t.valid_until) {
+        if (activation_claim::matches(t,li.id,li.edition,li.seats,fp,now)) {
             li.activated = true;
             li.activated_until = t.valid_until;
             li.seats_used = t.seats_used;
@@ -247,10 +243,20 @@ bool activate_online(char* message, size_t size) {
     if (!post(nullptr, key, message, size, token, sizeof(token))) return false;
     Token t;
     uint8_t fp[16]; fingerprint(fp);
-    if (!parse_token(token, t) || memcmp(t.machine, fp, 16)) { ksnprintf(message, size, "server vratil neplatny token"); return false; }
+    license::Info expected;
+    if (!license::parse(key,expected) || !parse_token(token,t) ||
+        !activation_claim::matches(t,expected.id,expected.edition,expected.seats,fp,rtc::unix_time())) {
+        ksnprintf(message,size,"server vratil neplatny token");return false;
+    }
+    // A changed local entitlement must not accept a reply to the old one.
+    if (!license::current().valid || license::current().id!=expected.id ||
+        license::current().seats!=expected.seats) {
+        ksnprintf(message,size,"licence se mezitim zmenila");return false;
+    }
     int e = vfs::write_all(TOKEN_FILE, token, strlen(token));
     if (e) { ksnprintf(message, size, "token nelze ulozit: %s", vfs::strerror(e)); return false; }
     license::refresh();
+    if(!license::current().activated){ksnprintf(message,size,"aktivaci nelze potvrdit");return false;}
     ksnprintf(message, size, "aktivovano online (%u z %u mist)", t.seats_used, t.seats);
     return true;
 }

@@ -807,3 +807,9 @@ test-security-defs:
 	@mkdir -p $(BUILD)/tests
 	$(CXX) -std=c++20 -O2 -Wall -Wextra tests/security_defs_test.cpp kernel/lib/ed25519.cpp -o $(BUILD)/tests/security_defs_test
 	$(BUILD)/tests/security_defs_test
+
+.PHONY: test-activation-claim
+test-activation-claim:
+	@mkdir -p $(BUILD)/tests
+	$(CXX) -std=c++20 -O2 -Wall -Wextra -Werror tests/activation_claim_test.cpp -o $(BUILD)/tests/activation_claim_test
+	$(BUILD)/tests/activation_claim_test

@@ -23,6 +23,8 @@ API (JSON over HTTPS):
 """
 import argparse, base64, http.server, json, re, socketserver, sqlite3, ssl, struct, sys, threading, time
 
+from contextlib import contextmanager
+
 from cryptography.hazmat.primitives import serialization
 from cryptography.exceptions import InvalidSignature
 
@@ -62,11 +64,22 @@ class Store:
             CREATE TABLE IF NOT EXISTS revoked (license_id TEXT PRIMARY KEY, reason TEXT, at INTEGER);
         """)
 
-    def q(self, sql, *args):
+    @contextmanager
+    def transaction(self):
+        # Serialize the complete check-and-update operation, including
+        # across processes using the same SQLite database.
         with self.lock:
-            cur = self.db.execute(sql, args)
-            self.db.commit()
-            return cur.fetchall()
+            self.db.execute("BEGIN IMMEDIATE")
+            try:
+                yield self.db
+                self.db.commit()
+            except BaseException:
+                self.db.rollback()
+                raise
+
+    def q(self, sql, *args):
+        with self.transaction() as db:
+            return db.execute(sql, args).fetchall()
 
 
 class Service:
@@ -98,39 +111,51 @@ class Service:
             raise ApiError(403, "revoked", "Licence byla zrusena. Kontaktujte EnoaSoft.")
         return lid, lid_hex, ed, max(seats, 1), licensee.split(b"\0", 1)[0].decode("ascii", "replace")
 
+    @staticmethod
+    def require_not_revoked(db, lid_hex):
+        if db.execute("SELECT 1 FROM revoked WHERE license_id=?", (lid_hex,)).fetchone():
+            raise ApiError(403, "revoked", "Licence byla zrusena. Kontaktujte EnoaSoft.")
+
     def activate(self, req):
         lid, lid_hex, ed, seats, licensee = self.check_license(str(req.get("license", "")))
         machine = str(req.get("machine", "")).lower()
-        if not MACHINE_RE.match(machine):
+        if not MACHINE_RE.fullmatch(machine):
             raise ApiError(400, "bad_machine", "Neplatny identifikator pocitace.")
-        now = int(time.time())
-        known = self.store.q("SELECT 1 FROM activations WHERE license_id=? AND machine=?", lid_hex, machine)
-        used = self.store.q("SELECT COUNT(*) FROM activations WHERE license_id=?", lid_hex)[0][0]
-        if not known and used >= seats:
-            raise ApiError(409, "seats_exhausted",
-                           f"Vsech {seats} mist licence je obsazeno. Uvolnete misto na jinem pocitaci (license remove) nebo rozsirte licenci.")
         host = str(req.get("hostname", ""))[:64]
         version = str(req.get("version", ""))[:16]
-        if known:
-            self.store.q("UPDATE activations SET last_seen=?, hostname=?, version=? WHERE license_id=? AND machine=?",
-                         now, host, version, lid_hex, machine)
-        else:
-            self.store.q("INSERT INTO activations VALUES (?,?,?,?,?,?,?,?)",
-                         lid_hex, machine, licensee, EDITIONS[ed], host, version, now, now)
-            used += 1
-        valid_until = now + self.token_days * 86400
-        payload = TOKEN.pack(b"ENA1", lid, bytes.fromhex(machine), seats, used, now, valid_until, ed, b"")
-        token = payload + self.key.sign(ACT_DOMAIN + payload)
+        with self.store.transaction() as db:
+            # Revocation must also be checked inside the seat transaction.
+            self.require_not_revoked(db, lid_hex)
+            now = int(time.time())
+            known = db.execute("SELECT 1 FROM activations WHERE license_id=? AND machine=?", (lid_hex, machine)).fetchone()
+            used = db.execute("SELECT COUNT(*) FROM activations WHERE license_id=?", (lid_hex,)).fetchone()[0]
+            if not known and used >= seats:
+                raise ApiError(409, "seats_exhausted",
+                               f"Vsech {seats} mist licence je obsazeno. Uvolnete misto na jinem pocitaci (license remove) nebo rozsirte licenci.")
+            # Existing overallocated databases must not mint invalid tokens.
+            if used > seats:
+                raise ApiError(409, "seats_exhausted", "Pocet obsazenych mist prekrocil limit licence.")
+            if known:
+                db.execute("UPDATE activations SET last_seen=?, hostname=?, version=? WHERE license_id=? AND machine=?",
+                           (now, host, version, lid_hex, machine))
+            else:
+                db.execute("INSERT INTO activations VALUES (?,?,?,?,?,?,?,?)",
+                           (lid_hex, machine, licensee, EDITIONS[ed], host, version, now, now))
+                used += 1
+            valid_until = now + self.token_days * 86400
+            payload = TOKEN.pack(b"ENA1", lid, bytes.fromhex(machine), seats, used, now, valid_until, ed, b"")
+            token = payload + self.key.sign(ACT_DOMAIN + payload)
         return {"token": b32(token), "edition": EDITIONS[ed], "seats": seats, "seats_used": used, "valid_until": valid_until}
 
     def deactivate(self, req):
         _, lid_hex, _, _, _ = self.check_license(str(req.get("license", "")))
         machine = str(req.get("machine", "")).lower()
-        if not MACHINE_RE.match(machine):
+        if not MACHINE_RE.fullmatch(machine):
             raise ApiError(400, "bad_machine", "Neplatny identifikator pocitace.")
-        before = self.store.q("SELECT COUNT(*) FROM activations WHERE license_id=? AND machine=?", lid_hex, machine)[0][0]
-        self.store.q("DELETE FROM activations WHERE license_id=? AND machine=?", lid_hex, machine)
-        return {"released": bool(before)}
+        with self.store.transaction() as db:
+            self.require_not_revoked(db, lid_hex)
+            removed = db.execute("DELETE FROM activations WHERE license_id=? AND machine=?", (lid_hex, machine)).rowcount
+        return {"released": bool(removed)}
 
 
 def make_handler(service):
