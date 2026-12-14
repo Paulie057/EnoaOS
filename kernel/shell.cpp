@@ -6,6 +6,7 @@
 #include "shell.h"
 #include "../common/utf8.h"
 #include "../common/network_pci.h"
+#include "../common/i2c_hid.h"
 #include "../common/profile.h"
 #include "../common/app_layout.h"
 #include "../common/elf_image.h"
@@ -917,6 +918,17 @@ void cmd_hwreport(const char*){
         }
     }
     kprintf("NET inventory: ethernet=%u other=%u modern_pending=%u\n",ethernet,other_network,modern);
+    unsigned smbus=0,serial_other=0;
+    for(int i=0;i<pci::count();i++){
+        const auto& d=pci::get(i);
+        auto kind=i2c_hid::bus_class(d.class_code,d.subclass);
+        if(kind==i2c_hid::BusClass::Other)continue;
+        if(kind==i2c_hid::BusClass::SmBus)++smbus;else ++serial_other;
+        kprintf("SERIAL PCI %02x:%02x.%x %04x:%04x %s (inventory only)\n",
+            d.bus,d.slot,d.func,d.vendor,d.device,
+            kind==i2c_hid::BusClass::SmBus?"SMBus":"other serial bus");
+    }
+    kprintf("I2C inventory: smbus=%u serial_other=%u (HID devices not enumerated)\n",smbus,serial_other);
     unsigned express=0,msi=0,msix=0,pm=0,malformed=0;
     for(int i=0;i<pci::count();i++){
         const auto& d=pci::get(i);
