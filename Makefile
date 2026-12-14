@@ -95,6 +95,8 @@ PUBKEY_INC     := $(BUILD)/gen/license_pubkey.inc
 # Update packages are trusted through their own key (never the license key).
 UPDATE_PUBKEY  ?= keys/dev/update/public.key
 UPDATE_PUBKEY_INC := $(BUILD)/gen/update_pubkey.inc
+SECURITY_DEFS_PUBKEY ?=
+SECURITY_DEFS_KEY_INC := $(BUILD)/gen/security_defs_pubkey.inc
 # Development keys are recognised by content (fingerprint), not by file name.
 DEV_KEY_CHECK  := python3 tools/release-check.py is-dev
 ifeq ($(shell $(DEV_KEY_CHECK) $(LICENSE_PUBKEY) && echo yes),yes)
@@ -207,6 +209,14 @@ $(PUBKEY_INC): $(LICENSE_PUBKEY)
 $(UPDATE_PUBKEY_INC): $(UPDATE_PUBKEY)
 	@mkdir -p $(dir $@)
 	python3 -c "import sys; d=open(sys.argv[1],'rb').read(); assert len(d)==32, 'public key must be 32 raw bytes'; print(','.join('0x%02x'%b for b in d))" $< > $@
+
+.PHONY: force-security-key
+force-security-key:
+$(SECURITY_DEFS_KEY_INC): force-security-key tools/mk-security-key.py $(SECURITY_DEFS_PUBKEY)
+	@mkdir -p $(dir $@)
+	@python3 tools/mk-security-key.py "$(SECURITY_DEFS_PUBKEY)" "$(LICENSE_PUBKEY)" "$(UPDATE_PUBKEY)" "$(BOOT_PUBKEY)" > $@.tmp || { rm -f $@.tmp; exit 1; }
+	@cmp -s $@.tmp $@ && rm -f $@.tmp || mv $@.tmp $@
+$(BUILD)/kernel/shell.o: $(SECURITY_DEFS_KEY_INC)
 
 $(BUILD)/kernel/%.o: kernel/%.cpp $(FONT_INC) $(PUBKEY_INC) $(UPDATE_PUBKEY_INC) VERSION
 	@mkdir -p $(dir $@)
@@ -430,6 +440,7 @@ CATALOG_ENTRY = python3 tools/release-catalog.py --version $(VERSION) --channel 
 	--base-url $(RELEASE_BASE_URL) --update-pub "$(UPDATE_PUBKEY)" --notes "$(RELEASE_NOTES)"
 .PHONY: release release-preflight test-update-keys
 release-preflight:
+	@test -z "$(SECURITY_DEFS_PUBKEY)" || { echo 'Experimental Security definitions are not release-enabled'; exit 1; }
 	python3 tools/release-check.py preflight --license-pub "$(LICENSE_PUBKEY)" --update-pub "$(UPDATE_PUBKEY)" --update-key "$(UPDATE_KEY)" \
 	    --boot-pub "$(BOOT_PUBKEY)" --boot-key "$(BOOT_KEY)" --sb-db-cert "$(SB_DB_CERT)" --sb-db-key "$(SB_DB_KEY)"
 release: release-preflight
@@ -541,7 +552,7 @@ test-wav:
 	$(BUILD)/tests/wav_pcm_test
 
 # Host-side desktop rendering tests (no QEMU needed).
-test-desktop: $(FONT_INC) test-exfat-entry test-exfat-stream test-pci-caps test-hda-probe test-ethernet-dma test-platform-acpi test-firmware-validation test-pci-config test-nvme-limits test-xhci-limits test-wallpaper-bmp test-window-stack test-window-geometry test-assistant test-elf-image test-pe-image test-wav test-security-scan test-boot-volume test-pci-config-smp test-network-pci test-acpi-shutdown test-i2c-hid test-dw-i2c
+test-desktop: $(FONT_INC) test-exfat-entry test-exfat-stream test-pci-caps test-hda-probe test-ethernet-dma test-platform-acpi test-firmware-validation test-pci-config test-nvme-limits test-xhci-limits test-wallpaper-bmp test-window-stack test-window-geometry test-assistant test-elf-image test-pe-image test-wav test-security-scan test-boot-volume test-pci-config-smp test-network-pci test-acpi-shutdown test-i2c-hid test-dw-i2c test-security-defs
 	@mkdir -p $(BUILD)/tests
 	$(CXX) -std=c++20 -O2 -Wall -Wextra -I$(BUILD)/gen tests/desktop_test.cpp kernel/drivers/console.cpp -o $(BUILD)/tests/desktop_test
 	$(BUILD)/tests/desktop_test
@@ -790,3 +801,9 @@ test-dw-i2c:
 	@mkdir -p $(BUILD)/tests
 	$(CXX) -std=c++20 -O2 -Wall -Wextra -Werror tests/dw_i2c_test.cpp -o $(BUILD)/tests/dw_i2c_test
 	$(BUILD)/tests/dw_i2c_test
+
+.PHONY: test-security-defs
+test-security-defs:
+	@mkdir -p $(BUILD)/tests
+	$(CXX) -std=c++20 -O2 -Wall -Wextra tests/security_defs_test.cpp kernel/lib/ed25519.cpp -o $(BUILD)/tests/security_defs_test
+	$(BUILD)/tests/security_defs_test

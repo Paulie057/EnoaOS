@@ -36,6 +36,9 @@
 #include "sys/guides.h"
 #include "sys/studio.h"
 #include "sys/security_scan.h"
+#include "sys/security_defs.h"
+#include "sys/security_session_store.h"
+#include "sys/security_slots.h"
 #include "sys/system.h"
 #include "sys/updater.h"
 #include "sys/update_channel.h"
@@ -1370,6 +1373,255 @@ void cmd_secscan(const char* arg){
     kprintf("  SHA-512: %s\n",hex);
     kprintf("  Pouze testovaci signatura; zadna zaruka cistoty ani karantena.\n");
 }
+// Diagnostic only. The operator supplies a public key; this does NOT
+// enroll a trust anchor, install definitions, or influence launch policy.
+bool secdefs_token(const char*& p,char* out,unsigned cap){
+    while(*p==' ')++p;
+    unsigned n=0;
+    bool quoted=*p=='"';
+    if(quoted)++p;
+    while(*p&&(quoted?*p!='"':*p!=' ')){
+        if(n+1>=cap)return false;
+        out[n++]=*p++;
+    }
+    if(quoted){if(*p!='"')return false;++p;if(*p&&*p!=' ')return false;}
+    out[n]=0;
+    return n!=0;
+}
+bool secdefs_read(const char* path,uint8_t* data,uint64_t size){
+    auto* f=vfs::open(path,vfs::O_READ);
+    if(!f)return false;
+    bool ok=!f->node.dir&&f->node.size==size;
+    uint64_t pos=0;
+    while(ok&&pos<size){
+        uint64_t want=size-pos;if(want>4096)want=4096;
+        int64_t n=vfs::read(f,data+pos,want);
+        if(n<=0||uint64_t(n)>want){ok=false;break;}
+        pos+=uint64_t(n);
+    }
+    uint8_t tail;
+    if(ok&&vfs::read(f,&tail,1)!=0)ok=false;
+    vfs::close(f);return ok;
+}
+void cmd_secdefs(const char* arg){
+    char mode[12],raw_key[vfs::PATH_MAX],raw_db[vfs::PATH_MAX],raw_file[vfs::PATH_MAX];
+    char key_path[vfs::PATH_MAX],db_path[vfs::PATH_MAX],file_path[vfs::PATH_MAX];
+    const char* p=arg;
+    bool ok=secdefs_token(p,mode,sizeof mode);
+    bool scan=ok&&!strcmp(mode,"scan");
+    ok=ok&&(scan||!strcmp(mode,"verify"))&&secdefs_token(p,raw_key,sizeof raw_key)
+       &&secdefs_token(p,raw_db,sizeof raw_db);
+    if(ok&&scan)ok=secdefs_token(p,raw_file,sizeof raw_file);
+    while(*p==' ')++p;
+    if(!ok||*p){
+        kprintf("  Pouziti: secdefs verify PUB DB | secdefs scan PUB DB SOUBOR\n");return;
+    }
+    if(!users::current()||!users::current()->admin){err("  secdefs: pouze administrator\n");return;}
+    if(!resolve(raw_key,key_path)||!resolve(raw_db,db_path)||(scan&&!resolve(raw_file,file_path)))return;
+    kprintf("  secdefs: LOCAL_DIAGNOSTIC (operator key, not system trust)\n");
+    uint8_t key[32];
+    if(!secdefs_read(key_path,key,sizeof key)){err("  secdefs: INVALID_KEY_FILE\n");return;}
+    vfs::Inode node;
+    if(!vfs::lookup(db_path,node)||node.dir||node.size<security_defs::HEADER+security_defs::SIGNATURE||
+       node.size>security_defs::MAX_BYTES){err("  secdefs: INVALID_DATABASE_SIZE\n");return;}
+    uint64_t size=node.size;
+    auto* bytes=(uint8_t*)kmalloc(size);
+    if(!bytes){err("  secdefs: MEMORY_ERROR\n");return;}
+    if(!secdefs_read(db_path,bytes,size)){kfree(bytes);err("  secdefs: DATABASE_READ_ERROR\n");return;}
+    security_defs::Verified db;
+    auto status=security_defs::verify(bytes,size,key,0,db);
+    if(status!=security_defs::Status::Valid){
+        kfree(bytes);
+        err(status==security_defs::Status::Signature?"  secdefs: INVALID_SIGNATURE\n":"  secdefs: INVALID_FORMAT\n");
+        return;
+    }
+    kprintf("  secdefs: VERIFIED_LOCAL sequence=%lu entries=%u\n",db.sequence(),db.count());
+    if(!scan){kfree(bytes);return;}
+    auto* file=vfs::open(file_path,vfs::O_READ);
+    if(!file||file->node.dir){if(file)vfs::close(file);kfree(bytes);err("  secdefs: FILE_READ_ERROR\n");return;}
+    auto* buf=(uint8_t*)kmalloc(4096);
+    if(!buf){vfs::close(file);kfree(bytes);err("  secdefs: MEMORY_ERROR\n");return;}
+    auto result=security_defs::scan_verified(db,file->node.size,buf,4096,
+        [&](uint8_t* data,unsigned n){return vfs::read(file,data,n);},[](){sched::yield();});
+    vfs::close(file);kfree(buf);kfree(bytes);
+    const char* verdict="UNAVAILABLE";
+    switch(result.verdict){
+    case security_defs::ScanVerdict::DefinitionMatch:verdict="DEFINITION_MATCH";break;
+    case security_defs::ScanVerdict::TestMatch:verdict="TEST_SIGNATURE_MATCH";break;
+    case security_defs::ScanVerdict::NoKnownMatch:verdict="NO_KNOWN_MATCH";break;
+    case security_defs::ScanVerdict::ReadError:verdict="READ_ERROR";break;
+    case security_defs::ScanVerdict::TooLarge:verdict="TOO_LARGE";break;
+    default:break;
+    }
+    kprintf("  secdefs: %s (%lu bytes) sequence=%lu\n",verdict,result.file.bytes,result.definition_sequence);
+    kprintf("  secdefs: diagnostic only; no system protection or file changes\n");
+}
+
+constexpr uint8_t pinned_security_key[32]={
+#include "security_defs_pubkey.inc"
+};
+constinit security_defs::SessionStore session_definitions(pinned_security_key);
+
+// Experimental boot-lifetime, serialized definition store. No trust
+// enrollment from disk, no persistent rollback claim, no execution policy.
+// Fixed protected /etc paths; neither is an enrolled trust anchor.
+// Reading a damaged/missing slot is safe and never repairs or writes it.
+security_defs::SlotBytes read_definition_slot(const char* path){
+    vfs::Inode node;
+    if(!vfs::lookup(path,node)||node.dir||node.size<security_defs::HEADER+security_defs::SIGNATURE||
+       node.size>security_defs::MAX_BYTES)return {};
+    auto* bytes=(uint8_t*)kmalloc(node.size);
+    if(!bytes)return {};
+    if(!secdefs_read(path,bytes,node.size)){kfree(bytes);return {};}
+    return {bytes,size_t(node.size)};
+}
+void restore_definition_slots(){
+    auto a=read_definition_slot("/etc/security-defs-a.bin");
+    auto b=read_definition_slot("/etc/security-defs-b.bin");
+    auto choice=security_defs::select_slots(a,b,pinned_security_key,session_definitions.sequence());
+    using Choice=security_defs::SlotChoice;
+    if(choice.choice==Choice::None)err("  secdb: NO_ELIGIBLE_SLOT\n");
+    else if(choice.choice==Choice::Conflict)err("  secdb: SLOT_SEQUENCE_CONFLICT\n");
+    else{
+        auto selected=choice.choice==Choice::A?a:b;
+        auto installed=session_definitions.install(selected.data,selected.size);
+        if(installed==security_defs::InstallStatus::Installed||installed==security_defs::InstallStatus::Unchanged)
+            kprintf("  secdb: RESTORED_VOLATILE slot=%s sequence=%lu entries=%u\n",choice.choice==Choice::A?"A":"B",session_definitions.sequence(),session_definitions.count());
+        else err("  secdb: SLOT_INSTALL_REJECTED\n");
+    }
+    if(a.data)kfree(const_cast<uint8_t*>(a.data));
+    if(b.data)kfree(const_cast<uint8_t*>(b.data));
+}
+// Stage only to a fixed protected path, preserving the newest valid
+// on-disk copy. A lookup failure cannot authorize truncation: a missing
+// target uses exclusive creation, and an unreadable existing file aborts.
+bool probe_stage_slot(const char* path,security_defs::SlotBytes& bytes,bool& exists){
+    vfs::Inode node;
+    exists=vfs::lookup(path,node);
+    if(!exists)return true;
+    if(node.dir)return false;
+    if(node.size<security_defs::HEADER+security_defs::SIGNATURE||node.size>security_defs::MAX_BYTES)
+        return true; // recognized malformed size; no allocation
+    bytes=read_definition_slot(path);
+    return bytes.data!=nullptr;
+}
+struct DefinitionSlotOwner {
+    security_defs::SlotBytes bytes{};
+    ~DefinitionSlotOwner(){if(bytes.data)kfree(const_cast<uint8_t*>(bytes.data));}
+};
+void stage_definition_slot(const char* path){
+    using namespace security_defs;
+    DefinitionSlotOwner candidate,a,b,readback;
+    candidate.bytes=read_definition_slot(path);
+    if(!candidate.bytes.data){err("  secdb: CANDIDATE_READ_ERROR\n");return;}
+    constexpr const char* A="/etc/security-defs-a.bin";
+    constexpr const char* B="/etc/security-defs-b.bin";
+    bool ae=false,be=false;
+    if(!probe_stage_slot(A,a.bytes,ae)||!probe_stage_slot(B,b.bytes,be)){
+        err("  secdb: SLOT_READ_ERROR\n");return;
+    }
+    auto plan=plan_stage(candidate.bytes,a.bytes,ae,b.bytes,be,pinned_security_key,session_definitions.sequence());
+    if(plan.status!=StageStatus::Ready){
+        const char* result="NO_SAFE_SLOT";
+        switch(plan.status){
+        case StageStatus::InvalidFormat:result="INVALID_FORMAT";break;
+        case StageStatus::InvalidSignature:result="INVALID_SIGNATURE";break;
+        case StageStatus::Rollback:result="NON_NEWER_SEQUENCE";break;
+        case StageStatus::Conflict:result="SLOT_SEQUENCE_CONFLICT";break;
+        default:break;
+        }
+        kprintf("  secdb: %s\n",result);return;
+    }
+    bool target_a=plan.target==SlotChoice::A;
+    const char* target=target_a?A:B;
+    bool existed=target_a?ae:be;
+    int64_t written=-1;
+    {
+        fs_policy::Grant grant(fs_policy::SYSTEM);
+        uint32_t flags=vfs::O_WRITE|(existed?vfs::O_TRUNC:(vfs::O_CREATE|vfs::O_EXCL));
+        auto* file=vfs::open(target,flags);
+        if(file){
+            written=vfs::write(file,candidate.bytes.data,candidate.bytes.size);
+            vfs::close(file);
+        }
+    }
+    if(written!=int64_t(candidate.bytes.size)){err("  secdb: SLOT_WRITE_ERROR (active state unchanged)\n");return;}
+    readback.bytes=read_definition_slot(target);
+    if(!same_bytes(candidate.bytes,readback.bytes)){
+        err("  secdb: SLOT_READBACK_ERROR (active state unchanged)\n");return;
+    }
+    auto installed=session_definitions.install(readback.bytes.data,readback.bytes.size);
+    if(installed!=InstallStatus::Installed){
+        err("  secdb: SLOT_INSTALL_REJECTED\n");return;
+    }
+    kprintf("  secdb: STAGED_READBACK_OK slot=%s sequence=%lu entries=%u\n",target_a?"A":"B",session_definitions.sequence(),session_definitions.count());
+    kprintf("  secdb: experimental disk copy; power-loss durability not guaranteed\n");
+}
+void cmd_secdb(const char* arg){
+    char mode[12],path[vfs::PATH_MAX];
+    const char* p=arg;
+    if(!secdefs_token(p,mode,sizeof mode)){kprintf("  Pouziti: secdb status|restore|load DB|stage DB|scan SOUBOR\n");return;}
+    while(*p==' ')++p;
+    if(!strcmp(mode,"status")&&!*p){
+        if(!session_definitions.enabled())kprintf("  secdb: DISABLED (no build-time key)\n");
+        else kprintf("  secdb: EXPERIMENTAL_VOLATILE sequence=%lu entries=%u\n",session_definitions.sequence(),session_definitions.count());
+        return;
+    }
+    if(!strcmp(mode,"restore")&&!*p){
+        if(!users::current()||!users::current()->admin){err("  secdb: pouze administrator\n");return;}
+        if(!session_definitions.enabled()){err("  secdb: DISABLED (no build-time key)\n");return;}
+        restore_definition_slots();return;
+    }
+    bool load=!strcmp(mode,"load"),scan=!strcmp(mode,"scan"),stage=!strcmp(mode,"stage");
+    if((!load&&!scan&&!stage)||!*p){err("  secdb: INVALID_ARGUMENT\n");return;}
+    if(!users::current()||!users::current()->admin){err("  secdb: pouze administrator\n");return;}
+    if(!session_definitions.enabled()){err("  secdb: DISABLED (no build-time key)\n");return;}
+    if(!resolve(p,path))return;
+    if(stage){stage_definition_slot(path);return;}
+    if(load){
+        vfs::Inode node;
+        if(!vfs::lookup(path,node)||node.dir||node.size<security_defs::HEADER+security_defs::SIGNATURE||
+           node.size>security_defs::MAX_BYTES){err("  secdb: INVALID_DATABASE_SIZE\n");return;}
+        uint64_t size=node.size;
+        auto* bytes=(uint8_t*)kmalloc(size);
+        if(!bytes){err("  secdb: MEMORY_ERROR\n");return;}
+        if(!secdefs_read(path,bytes,size)){kfree(bytes);err("  secdb: DATABASE_READ_ERROR\n");return;}
+        auto result=session_definitions.install(bytes,size);
+        kfree(bytes);
+        const char* verdict="DISABLED";
+        switch(result){
+        case security_defs::InstallStatus::Installed:verdict="INSTALLED_VOLATILE";break;
+        case security_defs::InstallStatus::Unchanged:verdict="UNCHANGED";break;
+        case security_defs::InstallStatus::Format:verdict="INVALID_FORMAT";break;
+        case security_defs::InstallStatus::Signature:verdict="INVALID_SIGNATURE";break;
+        case security_defs::InstallStatus::Rollback:verdict="ROLLBACK_REJECTED";break;
+        case security_defs::InstallStatus::Conflict:verdict="SEQUENCE_CONFLICT";break;
+        default:break;
+        }
+        kprintf("  secdb: %s sequence=%lu entries=%u\n",verdict,session_definitions.sequence(),session_definitions.count());
+        return;
+    }
+    if(!session_definitions.count()){err("  secdb: UNAVAILABLE\n");return;}
+    auto* file=vfs::open(path,vfs::O_READ);
+    if(!file||file->node.dir){if(file)vfs::close(file);err("  secdb: FILE_READ_ERROR\n");return;}
+    auto* scratch=(uint8_t*)kmalloc(4096);
+    if(!scratch){vfs::close(file);err("  secdb: MEMORY_ERROR\n");return;}
+    auto result=session_definitions.scan(file->node.size,scratch,4096,
+        [&](uint8_t* data,unsigned n){return vfs::read(file,data,n);},[](){sched::yield();});
+    vfs::close(file);kfree(scratch);
+    const char* verdict="UNAVAILABLE";
+    switch(result.verdict){
+    case security_defs::ScanVerdict::DefinitionMatch:verdict="DEFINITION_MATCH";break;
+    case security_defs::ScanVerdict::TestMatch:verdict="TEST_SIGNATURE_MATCH";break;
+    case security_defs::ScanVerdict::NoKnownMatch:verdict="NO_KNOWN_MATCH";break;
+    case security_defs::ScanVerdict::ReadError:verdict="READ_ERROR";break;
+    case security_defs::ScanVerdict::TooLarge:verdict="TOO_LARGE";break;
+    default:break;
+    }
+    kprintf("  secdb: %s (%lu bytes) sequence=%lu\n",verdict,result.file.bytes,result.definition_sequence);
+    kprintf("  secdb: experimental manual scan only; no file changes or launch blocking\n");
+}
+
 void security_key(int c){
     unsigned n=strlen(security_input);
     if(c==27){security_decoder.reset();IrqGuard g;console::minimize_focused();return;}
@@ -1972,6 +2224,8 @@ const Cmd CMDS[] = {
     {"apps",     cmd_apps,     "seznam nainstalovanych aplikaci"},
     {"security", cmd_security, "Enoa Security: centrum ochrany (open|status)"},
     {"secscan",  cmd_secscan,  "Enoa Security: testovaci kontrola souboru"},
+    {"secdefs",  cmd_secdefs,  "Enoa Security: lokalni diagnostika podpisu (verify|scan)"},
+    {"secdb", cmd_secdb, "Enoa Security: experimentální databáze (status|restore|load|stage|scan)"},
     {"peimports",cmd_peimports,"EWCL staticke importy funkci PE (bez spusteni)"},
     {"pecheck",  cmd_pecheck,  "EWCL izolovane mapovani (move SOUBOR; bez spusteni)"},
     {"exeinfo",  cmd_exeinfo,  "inspekce ELF a Windows PE bez spusteni"},
