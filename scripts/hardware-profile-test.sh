@@ -117,6 +117,9 @@ entries = bytearray(128 * 128)
 entries[:16] = uuid.UUID("ebd0a0a2-b9e5-4433-87c0-68b6b72699c7").bytes_le
 entries[16:32] = uuid.UUID("12345678-9abc-4def-8123-456789abcdef").bytes_le
 struct.pack_into("<QQQ", entries, 32, 256, 1023, 0)
+entries[128:144] = entries[:16]
+entries[144:160] = uuid.UUID("22345678-9abc-4def-8123-456789abcdef").bytes_le
+struct.pack_into("<QQQ", entries, 160, 2048, 2815, 0)
 disk_guid = uuid.UUID("87654321-abcd-4abc-8123-456789abcdef").bytes_le
 def header(current, backup, table):
     h = bytearray(sector)
@@ -175,6 +178,70 @@ with open(sys.argv[1], "wb") as f:
     struct.pack_into("<I", root, 28, len(data))
     f.write(root)
     f.write(data)
+    # Independent native-sector exFAT fixture in the second GPT partition.
+    # A synthetic boot region, FAT, bitmap and two directory sets: one valid
+    # contiguous file and one whose advertised extent exceeds the cluster heap.
+    base = 2048 * sector
+    volume = 768
+    heap = 32
+    clusters = volume - heap
+    b = bytearray(sector)
+    b[:3] = b"\xeb\x76\x90"
+    b[3:11] = b"EXFAT   "
+    struct.pack_into("<QQIIII", b, 64, 2048, volume, 24, 1, heap, clusters)
+    struct.pack_into("<IIHHBBBBB", b, 96, 2, 0x12345678, 0x100, 0, 12, 0, 1, 0x80, 1)
+    b[510:512] = b"\x55\xaa"
+    # Populate primary and backup boot regions, including checksums.
+    region = bytearray(12 * sector)
+    region[:sector] = b
+    for i in range(1, 9):
+        struct.pack_into("<I", region, (i + 1) * sector - 4, 0xaa550000)
+    checksum = 0
+    for i, value in enumerate(region[:11 * sector]):
+        if i not in (106, 107, 112):
+            checksum = (((checksum >> 1) | (checksum << 31)) + value) & 0xffffffff
+    region[11 * sector:] = struct.pack("<I", checksum) * (sector // 4)
+    f.seek(base)
+    f.write(region)
+    f.write(region)
+    fat = bytearray(sector)
+    struct.pack_into("<IIIII", fat, 0, 0xfffffff8, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff)
+    f.seek(base + 24 * sector)
+    f.write(fat)
+    root = bytearray(sector)
+    root[0] = 0x81
+    struct.pack_into("<IQ", root, 20, 3, (clusters + 7) // 8)
+    def rotate16(value, byte):
+        return (((value >> 1) | (value << 15)) + byte) & 0xffff
+    def file_set(name, first, size):
+        entry = bytearray(96)
+        entry[0:2] = b"\x85\x02"
+        struct.pack_into("<H", entry, 4, 0x20)
+        entry[32:36] = bytes([0xc0, 3, 0, len(name)])
+        name_bytes = name.encode("utf-16le")
+        name_hash = 0
+        for byte in name_bytes:
+            name_hash = rotate16(name_hash, byte)
+        struct.pack_into("<H", entry, 36, name_hash)
+        struct.pack_into("<Q", entry, 40, size)
+        struct.pack_into("<IQ", entry, 52, first, size)
+        entry[64] = 0xc1
+        entry[66:66 + len(name_bytes)] = name_bytes
+        check = 0
+        for i, byte in enumerate(entry):
+            if i not in (2, 3):
+                check = rotate16(check, byte)
+        struct.pack_into("<H", entry, 2, check)
+        return entry
+    data = b"ENO_NATIVE_EXFAT_FILE_OK\n"
+    root[32:128] = file_set("PROBE.TXT", 4, len(data))
+    root[128:224] = file_set("INVALID.TXT", clusters + 1, 2 * sector)
+    f.seek(base + heap * sector)
+    f.write(root)
+    bitmap = bytearray(sector)
+    bitmap[0] = 7
+    f.write(bitmap)
+    f.write(data)
 PY
 cp "$tmp/native4k.img" "$tmp/native4k-before.img"
 # Use explicit firmware boot index for root on Q35's first SATA port.
@@ -183,7 +250,7 @@ python3 scripts/qemu-scenario.py "$out/distinct-root" --qdrive "if=none,id=chose
     --device "ide-hd,drive=other,bus=ide.1" --qdrive "if=none,id=overlap,format=raw,file=$tmp/overlap.img" \
     --device "ide-hd,drive=overlap,bus=ide.2" --nic none --nvme4k "$tmp/native4k.img" \
     --ovmf-code "$code" --ovmf-vars "$vars" --boot-wait 25 --end-wait 2 -- \
-    $'ci\nheslo1\nheslo1\n4kn-test\n\n{w:4}ci\nheslo1\n{w:5}{!sendkey ctrl-t}{w:1}mountro nvme0n1p1\n{log:20:mountro: nvme0n1p1 (fat32)}cat /media/nvme0n1p1/PROBE.TXT\n{log:20:ENO_NATIVE_4KN_FILE_OK}mkdir /media/nvme0n1p1/DENIED\n{log:20:jen pro cteni}{w:1}disktest nvme0n1p1\n{log:20:disktest: odmitnuto (jen testovaci cele disky)}{w:1}disktest nvme0n1\n{log:20:disktest: odmitnuto (disk obsahuje oddily)}'
+    $'ci\nheslo1\nheslo1\n4kn-test\n\n{w:4}ci\nheslo1\n{w:5}{!sendkey ctrl-t}{w:1}mountro nvme0n1p1\n{log:20:mountro: nvme0n1p1 (fat32)}cat /media/nvme0n1p1/PROBE.TXT\n{log:20:ENO_NATIVE_4KN_FILE_OK}{w:1}mountro nvme0n1p2\n{log:20:mountro: nvme0n1p2 (exfat)}cat /media/nvme0n1p2/PROBE.TXT\n{log:20:ENO_NATIVE_EXFAT_FILE_OK}{w:1}cat /media/nvme0n1p2/INVALID.TXT\n{log:20:soubor nenalezen: /media/nvme0n1p2/INVALID.TXT}{w:1}mkdir /media/nvme0n1p2/DENIED\n{log:20:jen pro cteni}{w:1}mkdir /media/nvme0n1p1/DENIED\n{log:20:jen pro cteni}{w:1}disktest nvme0n1p1\n{log:20:disktest: odmitnuto (jen testovaci cele disky)}{w:1}disktest nvme0n1\n{log:20:disktest: odmitnuto (disk obsahuje oddily)}'
 grep -Fq 'VFS: GPT boot partition identity available' "$out/distinct-root.serial.txt"
 grep -Fq 'VFS: / = sata0p1' "$out/distinct-root.serial.txt"
 cmp "$tmp/other-before.img" "$tmp/other.img"
@@ -192,6 +259,11 @@ cmp "$tmp/overlap-before.img" "$tmp/overlap.img"
 grep -Eq 'GPT: nvme[0-9]+n1 p1 native_lba=256-1023 offset512=2048 count512=6144 read-only' "$out/distinct-root.serial.txt"
 grep -Fq 'mountro: nvme0n1p1 (fat32) -> /media/nvme0n1p1 read-only' "$out/distinct-root.serial.txt"
 grep -Fq 'ENO_NATIVE_4KN_FILE_OK' "$out/distinct-root.serial.txt"
+grep -Eq 'GPT: nvme[0-9]+n1 p2 native_lba=2048-2815 offset512=16384 count512=6144 read-only' "$out/distinct-root.serial.txt"
+grep -Fq 'mountro: nvme0n1p2 (exfat) -> /media/nvme0n1p2 read-only' "$out/distinct-root.serial.txt"
+grep -Fq 'ENO_NATIVE_EXFAT_FILE_OK' "$out/distinct-root.serial.txt"
+grep -Fq 'soubor nenalezen: /media/nvme0n1p2/INVALID.TXT' "$out/distinct-root.serial.txt"
+grep -Fq 'mkdir /media/nvme0n1p2/DENIED: jen pro cteni' "$out/distinct-root.serial.txt"
 grep -Fq 'mkdir /media/nvme0n1p1/DENIED: jen pro cteni' "$out/distinct-root.serial.txt"
 grep -Fq 'disktest: odmitnuto (jen testovaci cele disky)' "$out/distinct-root.serial.txt"
 grep -Fq 'disktest: odmitnuto (disk obsahuje oddily)' "$out/distinct-root.serial.txt"

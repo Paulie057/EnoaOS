@@ -353,6 +353,13 @@ private:
 
     // ---- streams (file contents, directories)
     bool stream_io(uint32_t first, bool nofat, uint64_t off, uint8_t* p, uint64_t len, bool write) {
+        // Never traverse more clusters than the entire volume can contain.
+        const uint64_t capacity = uint64_t(clusters_) << cluster_shift_;
+        if (off > capacity || len > capacity - off) return false;
+        if (!len) return true;
+        if (!valid(first)) return false;
+        if (nofat && ((off + len - 1) >> cluster_shift_) >= uint64_t(clusters_) + 2 - first)
+            return false;
         uint32_t c = first;
         for (uint64_t skip = off >> cluster_shift_; skip && valid(c); skip--) c = next(c, nofat);
         uint64_t in = off & (cluster_bytes_ - 1);
@@ -415,6 +422,8 @@ private:
     // read or write the 32-byte entry `index` of a directory stream
     bool dir_entry(uint32_t first, bool nofat, uint32_t index, uint8_t* e, bool write) {
         uint64_t off = (uint64_t)index * 32;
+        if (!valid(first) || (off >> cluster_shift_) >= clusters_) return false;
+        if (nofat && (off >> cluster_shift_) >= uint64_t(clusters_) + 2 - first) return false;
         uint32_t c = first;
         for (uint64_t skip = off >> cluster_shift_; skip; skip--) { c = next(c, nofat); if (!valid(c)) return false; }
         if (!valid(c)) return false;
@@ -434,13 +443,18 @@ private:
             if (!dir_entry(dir_first(dir), dir.id & NOFAT, i + 1, st, false) || st[0] != T_STREAM) continue;
             s.flags = st[1]; s.name_len = st[3];
             s.valid = le64(st + 8); s.first = le32(st + 20); s.size = le64(st + 24);
+            const uint64_t capacity = uint64_t(clusters_) << cluster_shift_;
+            if (!s.name_len || s.valid > s.size || s.size > capacity ||
+                (s.size && !valid(s.first)) || (s.first && !valid(s.first))) continue;
+            if ((s.flags & 2) && s.size &&
+                ((s.size - 1) >> cluster_shift_) >= uint64_t(clusters_) + 2 - s.first) continue;
             uint32_t got = 0;
             for (uint32_t k = 2; k <= secondary && got < s.name_len; k++) {
                 uint8_t ne[32];
                 if (!dir_entry(dir_first(dir), dir.id & NOFAT, i + k, ne, false) || ne[0] != T_NAME) break;
                 for (int j = 0; j < 15 && got < s.name_len; j++) s.name[got++] = le16(ne + 2 + 2 * j);
             }
-            s.name_len = (uint8_t)got;
+            if (got != s.name_len) continue;
             return true;
         }
     }
