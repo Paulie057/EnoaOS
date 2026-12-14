@@ -98,9 +98,9 @@ before all checks pass.
 
 ## Online channel
 
-By default the system reads the release catalog of
-`https://api.enoaos.com/api/v1/modules/updates/catalog` for its channel
-(build with `make UPDATE_CATALOG_URL=...`); the contract is in
+By default the system asks `https://api.enoaos.com/api/v1` for a reviewed
+upgrade path and takes that release from the catalog of its channel (build
+with `make UPDATE_API_URL=...`, per machine `/etc/update-api`); the contract is in
 [UPDATE_API.md](UPDATE_API.md). `make release` writes the catalog entries
 (`*.catalog.json`). The catalog's `automatic_install: false` keeps
 `update policy auto` at notifying.

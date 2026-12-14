@@ -12,7 +12,10 @@ guest trusts, then:
   4. from the catalog the newest published package of the channel is picked
      (drafts, other channels, too new min_version skipped); switching the
      channel to beta finds the beta release;
-  5. the real package is checked, downloaded, staged (update online), with the
+  5. through the API (contract 1.9): a release without a reviewed upgrade path
+     is not offered and a withdrawn installed version is reported; once the
+     server confirms the path, the real package is checked, downloaded,
+     staged (update online), with the
      opt-in result report switched on,
   4. after a reboot the pre-login updater installs it,
   5. the next boot reports 99.0.0 and offers update rollback.
@@ -77,9 +80,20 @@ def artifact(version, ch="dev", state="published", dev=True, pkg=good, **extra):
 def catalog(file, artifacts):
     (www / file).write_text(json.dumps({"schema": 1, "automatic_install": False, "artifacts": artifacts}))
 
+# api.enoaos.com contract 1.9 emulation: /check decides the reviewed path, /recovery the distribution state
+api = {"check": None, "recovery": None, "catalog": None, "queries": []}
 class Files(http.server.SimpleHTTPRequestHandler):
     def __init__(self, *a, **k): super().__init__(*a, directory=str(www), **k)
     def log_message(self, *a): pass
+    def do_GET(self):
+        route = self.path.split("?")[0]
+        answers = {"/api/v1/modules/updates/check": "check", "/api/v1/modules/updates/recovery": "recovery",
+                   "/api/v1/modules/updates/catalog": "catalog"}
+        if route not in answers: return super().do_GET()
+        api["queries"].append(self.path)
+        body = json.dumps(api[answers[route]]).encode()
+        self.send_response(200); self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body))); self.end_headers(); self.wfile.write(body)
 srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Files)
 ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER); ctx.load_cert_chain(work / "chain.pem", work / "key.pem")
 srv.socket = ctx.wrap_socket(srv.socket, server_side=True)
@@ -128,14 +142,44 @@ expect(log, "neplatny podpis", "package signed with a foreign key refused")
 set_channel(base + "/production-only.json")
 log = run("u2c", "ci\nheslo1\n{w:5}update check\n{log:60:produkcni sestaveni}")
 expect(log, "nabizi jen produkcni sestaveni", "catalog with production builds only refused by a development system")
+def api_mode():                                    # no /etc/update-channel: the system talks to the API
+    subprocess.run(["mdel", "-i", i, "::/etc/update-channel"], capture_output=True)
+    (work / "api").write_text(base + "/api/v1\n")
+    subprocess.run(["mcopy", "-o", "-i", i, str(work / "api"), "::/etc/update-api"], check=True)
+def check_answer(reviewed, eligible, status):
+    return {"schema": 1, "current_version": "0.8.0", "source_channel": "dev", "target_channel": "dev", "architecture": "x86_64",
+            "latest_newer_iso_version": None, "latest_newer_enu_version": "99.0.0", "reviewed_enu_version": reviewed,
+            "status": status, "signature_verified": False, "eligible_for_install": eligible, "automatic_install": False}
+def recovery_answer(enu_state):
+    return {"schema": 1, "version": "0.8.0", "channel": "dev", "architecture": "x86_64",
+            "artifacts": {"iso": {"state": "published", "withdrawn_at": None},
+                          "enu": {"state": enu_state, "withdrawn_at": 1797062920 if enu_state == "withdrawn" else None}},
+            "review_recommended": enu_state == "withdrawn",
+            "recovery_policy": {"location": "local", "requires_local_recovery_target": True, "remote_rollback": False, "automatic_downgrade": False},
+            "automatic_install": False}
+api["catalog"] = json.loads((www / "catalog.json").read_text())
 set_channel(base + "/catalog.json")
 log = run("u3", "ci\nheslo1\n{w:5}update channel\n{w:2}update channel beta\n{w:2}update check\n{log:60:EnoaOS 100.0.0}"
                 "update channel dev\n{w:2}update check\n{log:60:EnoaOS 99.0.0}"
-                "update report on\n{w:2}update online\n{log:90:stazen a overen}{w:2}update\n{w:2}reboot\n", end=6)
+                "", end=3)
 expect(log, "kanal dev", "development build defaults to the dev channel")
 expect(log, "kanal aktualizaci: beta", "administrator switches the channel")
 expect(log, "k dispozici EnoaOS 100.0.0", "beta channel offers the beta release")
 expect(log, "k dispozici EnoaOS 99.0.0", "dev channel: newest published, matching release (draft, iso, min_version skipped)")
+api_mode()
+api["check"] = check_answer(None, False, "no_reviewed_path")
+api["recovery"] = recovery_answer("withdrawn")
+log = run("u3a", "ci\nheslo1\n{w:5}update check\n{log:60:schvalena cesta}{w:3}update online\n{w:15}")
+expect(log, "neni schvalena cesta aktualizace", "API: a release without a reviewed upgrade path is not offered")
+expect(log, "stazen z distribuce", "API: withdrawn installed version reported")
+if "stazen a overen" in log: print("  FAIL  downloaded without a reviewed path"); sys.exit(1)
+print("  ok    nothing downloaded without a reviewed path")
+if not any("/check?version=" in q and "channel=dev" in q for q in api["queries"]):
+    print("  FAIL  check did not send version and channel", api["queries"]); sys.exit(1)
+print("  ok    check sends the installed version and channel")
+api["check"] = check_answer("99.0.0", True, "reviewed")
+api["recovery"] = recovery_answer("published")
+log = run("u3b", "ci\nheslo1\n{w:5}update report on\n{w:2}update online\n{log:90:stazen a overen}{w:2}update\n{w:2}reboot\n", end=6)
 expect(log, "Testovaci vydani 99.0.0", "release notes shown before download")
 expect(log, "stazen a overen", "package downloaded, hash and signature verified")
 expect(log, "se nainstaluje pri pristim startu", "package staged for the next start")

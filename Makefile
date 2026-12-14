@@ -89,8 +89,8 @@ CA_BUNDLE      ?= /etc/ssl/certs/ca-certificates.crt
 ACTIVATION_URL ?= https://license.enoasoft.cz/v1/activate
 KERNEL_CXXFLAGS += -DENOA_ACTIVATION_URL='"$(ACTIVATION_URL)"'
 # Release catalog (docs/UPDATE_API.md); /etc/update-channel overrides it per machine
-UPDATE_CATALOG_URL ?= https://api.enoaos.com/api/v1/modules/updates/catalog
-KERNEL_CXXFLAGS += -DENOA_UPDATE_CATALOG_URL='"$(UPDATE_CATALOG_URL)"'
+UPDATE_API_URL ?= https://api.enoaos.com/api/v1
+KERNEL_CXXFLAGS += -DENOA_UPDATE_API_URL='"$(UPDATE_API_URL)"'
 PUBKEY_INC     := $(BUILD)/gen/license_pubkey.inc
 # Update packages are trusted through their own key (never the license key).
 UPDATE_PUBKEY  ?= keys/dev/update/public.key

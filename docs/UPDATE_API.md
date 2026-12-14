@@ -1,10 +1,33 @@
 # Update & Download API (contract between EnoaOS and api.enoaos.com)
 
-This is what EnoaOS itself reads from the release catalog at
-`https://api.enoaos.com` (public contract 1.1.0,
-`https://api.enoaos.com/api/v1/openapi.json`, schema `ReleaseCatalog`).
-The system needs nothing beyond that schema; the fields marked *optional
-extension* below make it better and can be added to the contract later.
+What EnoaOS reads from `https://api.enoaos.com/api/v1` (public contract
+1.9.0, `https://api.enoaos.com/api/v1/openapi.json`). The system needs
+nothing beyond that contract; fields marked *optional extension* make it
+better and can be added later.
+
+## 0. Order of requests
+
+1. `GET /modules/updates/check?version=<installed>&channel=<channel>&architecture=x86_64`
+   (`UpdateCheck`). Only `reviewed_enu_version` together with
+   `eligible_for_install: true` allows an update. Otherwise the system shows
+   `latest_newer_enu_version` as "released, waiting for a reviewed upgrade
+   path" and downloads nothing. In contract 1.9.0 `eligible_for_install` is
+   always `false`, so no system updates over the network yet: switching it on
+   is the server's decision.
+2. `GET /modules/updates/catalog?channel=...&kind=enu&architecture=x86_64`:
+   the artifact with exactly the reviewed version gives `url`, `sha256` and
+   `size_bytes`.
+3. Download, compare size and SHA-256, verify the Ed25519 signature with
+   the key compiled into the system (`/modules/updates/verification-policy`
+   is shown for information only; trust never comes from the network).
+4. `update check` also asks
+   `GET /modules/updates/recovery?version=<installed>&channel=...&architecture=x86_64`
+   and warns when the installed version's `.enu` or `.iso` is `withdrawn` or
+   `review_recommended` is true. Nothing is changed automatically.
+
+`/etc/update-api` overrides the API base (test servers); `/etc/update-channel`
+names a catalog or old `channel.json` directly and skips step 1 (test and
+private distribution only).
 
 Trust never comes from the API: every `.enu` package is verified by the
 kernel with the Ed25519 update key compiled into the installed system
@@ -63,7 +86,8 @@ under 64 KiB (at most 100 artifacts).
 | `min_version` | *optional extension*: oldest installed version the package can update; older systems are told to reinstall from the ISO | EnoaOS |
 | `notes` | optional, plain text, max. 2000 characters | web, EnoaOS app |
 
-EnoaOS picks the highest `version` with `kind=enu`, its channel,
+Without `/etc/update-channel` the version is the reviewed one from step 1.
+With it, EnoaOS picks the highest `version` with `kind=enu`, its channel,
 `architecture=x86_64`, `state=published` and (when present) a matching
 `development_key`. `automatic_install` is `false` in contract 1.1.0, so
 `update policy auto` behaves like `notify`: the system tells the user, the
@@ -76,7 +100,7 @@ store it and serve the file at `url`.
 
 ## 2. Update result report (proposed endpoint, optional, off by default)
 
-Not in contract 1.1.0 yet. Until the server has it, the requests get `404`
+Not in contract 1.9.0 yet. Until the server has it, the requests get `404`
 and the system just drops them.
 
 Only systems where the administrator ran `update report on` send it. One
@@ -121,6 +145,6 @@ update channel stable|beta|dev     administrator only, stored in /etc/update-tra
 ```
 
 Default: `stable` for production builds, `dev` for builds with the
-development update key. `/etc/update-channel` (a full URL) still overrides
-everything, for test servers and the old `channel.json` format (schema 1
-with `package_url`), which the client keeps reading.
+development update key. `/etc/update-api` sets another API base (test servers). `/etc/update-channel`
+(a full URL) still points at a catalog or the old `channel.json` format
+(schema 1 with `package_url`) directly, without the review step.

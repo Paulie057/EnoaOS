@@ -13,6 +13,8 @@ bool get_bool(const char* text, const char* key, bool* out);
 // Copies the index-th object of the top-level array "key" into out (NUL-terminated),
 // so the get_* calls above can read its members. false: no such element or too long.
 bool array_object(const char* text, const char* key, size_t index, char* out, size_t size);
+// Copies the top-level object member "key" into out, for reading nested objects.
+bool get_object(const char* text, const char* key, char* out, size_t size);
 // true when a top-level member "key" exists (any type)
 bool has(const char* text, const char* key);
 }

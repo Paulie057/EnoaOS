@@ -149,7 +149,9 @@ void updates_action(int action) {
     bool ok = update_channel::check(r, msg, sizeof msg);
     if (!ok || action == console::UpdatesCheck || !update_channel::is_newer(r)) {
         updates_refresh(msg);
-        ksnprintf(v.notes, sizeof v.notes, "%s", ok ? r.notes : "");
+        char warn[200];
+        if (ok && action == console::UpdatesCheck && update_channel::recovery(warn, sizeof warn)) ksnprintf(v.notes, sizeof v.notes, "%s", warn);
+        else ksnprintf(v.notes, sizeof v.notes, "%s", ok ? r.notes : "");
         updates_show();
         return;
     }
@@ -1565,6 +1567,8 @@ void cmd_update(const char* arg) {
             { kset_color(color::GREEN); kprintf("  pripraveno          : EnoaOS %s se nainstaluje pri pristim startu (reboot)\n", staged); kreset_color(); }
         else if (const char* v = update_channel::available())
             { kset_color(color::YELLOW); kprintf("  k dispozici         : EnoaOS %s   (update online)\n", v); kreset_color(); }
+        else if (const char* v = update_channel::waiting())
+            kprintf("  vydano              : EnoaOS %s, ceka na schvalenou cestu aktualizace\n", v);
         kprintf("  prikazy             : update check | update online | update apply SOUBOR.enu\n");
         return;
     }
@@ -1573,9 +1577,11 @@ void cmd_update(const char* arg) {
         char msg[200];
         kprintf("  kanal %s\n", update_channel::url());
         bool ok = update_channel::check(r, msg, sizeof(msg));
-        kset_color(!ok ? color::RED : update_channel::is_newer(r) ? color::YELLOW : color::GREEN);
+        kset_color(!ok ? color::RED : update_channel::is_newer(r) || update_channel::waiting() ? color::YELLOW : color::GREEN);
         kprintf("  %s\n", msg); kreset_color();
         if (ok && update_channel::is_newer(r)) kprintf("  stahnout a pripravit: update online\n");
+        char warn[200];
+        if (update_channel::recovery(warn, sizeof(warn))) { kset_color(color::YELLOW); kprintf("  %s\n", warn); kreset_color(); }
         return;
     }
     if (!strcmp(sub, "report") && !*rest) {

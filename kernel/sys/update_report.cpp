@@ -13,9 +13,6 @@
 #include "../net/http.h"
 #include "../net/stream.h"
 
-#ifndef ENOA_UPDATE_REPORT_URL
-#define ENOA_UPDATE_REPORT_URL "https://api.enoaos.com/api/v1/modules/updates/reports"
-#endif
 
 namespace bs = enoa::bootstate;
 
@@ -97,7 +94,9 @@ void send_pending() {
     if (!enabled()) { fs_policy::Grant g(fs_policy::UPDATE | fs_policy::SYSTEM); vfs::unlink(QUEUE); return; }
     if (!net::online()) return;
     web::Address a{};
-    if (!web::parse(ENOA_UPDATE_REPORT_URL, a) || !a.tls) return;
+    char address[256];
+    ksnprintf(address, sizeof(address), "%s/modules/updates/reports", update_channel::api());
+    if (!web::parse(address, a) || !a.tls) return;
     char raw[512], err[160]; size_t got = 0;
     if (!http::exchange("POST", a, "application/json", body, strlen(body), raw, sizeof(raw), &got, err, sizeof(err))) return;
     int status = 0; char* reply; size_t rlen;

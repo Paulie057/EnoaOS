@@ -23,6 +23,7 @@ struct Release {
 };
 
 const char* url();                                   // /etc/update-channel or the catalog URL of the track
+const char* api();                                   // API base: /etc/update-api or the build default
 const char* track();                                 // stable | beta | dev (/etc/update-track or the build default)
 bool        custom();                                // /etc/update-channel sets the address (test servers, channel.json)
 int         set_track(const char* name);             // stable | beta | dev; E_INVAL otherwise
@@ -36,5 +37,7 @@ bool stage(const Release& r, char* message, size_t size,
            void (*progress)(uint64_t done, uint64_t total) = nullptr);
 bool staged_version(char* out, size_t size);                      // verified pending package
 const char* available();                                          // newer version seen by the background check
+const char* waiting();                                            // newer release without a reviewed upgrade path
+bool recovery(char* message, size_t size);                        // distribution status of the installed version (withdrawn?)
 void start_background();
 }
