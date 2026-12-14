@@ -150,6 +150,7 @@ void init(const enoa::BootInfo* bi) {
     if(fadt&&fadt->h.length<116)fadt=nullptr;
     if(fadt){
         g.power=platform_acpi::power((const uint8_t*)fadt,fadt->h.length);
+        g.fixed_power=platform_acpi::fixed_power((const uint8_t*)fadt,fadt->h.length);
         uint64_t dsdt=(fadt->h.length>=148&&fadt->x_dsdt)?fadt->x_dsdt:fadt->dsdt;
         if(dsdt)parse_s5(checked_table(dsdt));
     }
