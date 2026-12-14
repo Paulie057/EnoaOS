@@ -28,7 +28,7 @@ jobs:
           test "$major" -ge 10
       - uses: actions/checkout@v4
       - name: PCI, HDA, native GPT, ACPI and exFAT host regressions
-        run: make test-pci-config test-pci-config-smp test-pci-caps test-hda-probe test-boot-volume test-platform-acpi test-exfat-entry test-exfat-stream test-network-pci
+        run: make test-pci-config test-pci-config-smp test-pci-caps test-hda-probe test-boot-volume test-platform-acpi test-exfat-entry test-exfat-stream test-network-pci test-acpi-shutdown
       - name: Build bootable media
         run: |
           make -j"$(nproc)"
