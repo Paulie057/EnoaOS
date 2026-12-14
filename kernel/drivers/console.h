@@ -40,7 +40,7 @@ bool desktop_enabled();
 void set_terminal_title(const char* title); // retained terminal window title
 void show_terminal(bool visible); // false = show desktop (minimize all)
 bool terminal_visible();
-enum class Overlay { None, Start, Settings, Login, Update, Files, Browser, Wizard, Assistant, Security, Tasks, Startup };
+enum class Overlay { None, Start, Settings, Login, Update, Files, Browser, Wizard, Assistant, Security, Tasks, Startup, Updates };
 Overlay overlay();
 // Restore an existing app without replacing its retained content.
 bool activate_window(Overlay app);
@@ -51,6 +51,15 @@ void toggle_start();
 bool dismiss_context_menu();
 enum class SecurityResult { NotScanned, TestMatch, NoKnownMatch, Error, Scanning };
 void show_security(SecurityResult result,const char* path="");
+// Aktualizace window (system updates): the shell fills it, buttons return UpdatesCheck/Download/Channel
+struct UpdateView {
+    char installed[16], track[8], policy[8], available[16], staged[16], key[24];
+    char status[120], notes[200];
+    bool admin, busy, report, custom;
+    unsigned progress;                     // 0..100 while downloading
+};
+void show_updates(const UpdateView& view);
+bool updates_visible();
 constexpr unsigned TASK_ROWS_MAX=128;
 struct TaskRow { char id[24], name[24], state[16], cpu_ms[24]; bool kernel; };
 struct TaskSnapshot {
@@ -81,7 +90,7 @@ namespace console {
 struct FileRow { char name[128];bool dir; };
 // Desktop file snapshot: shell owns VFS access, renderer only owns copied rows.
 constexpr unsigned DESKTOP_ITEMS_MAX=32;
-enum DesktopEvent : int { DesktopOpen=256, DesktopFolder, DesktopNewFolder, DesktopRefresh, DesktopTrash, DesktopTemp, FileTrash, FileRestore, FileDelete, FileClear, DesktopPrograms, DesktopProgramData, AssistantOpen, AssistantVersion, AssistantMemory, AssistantProject, SecurityScan, SecurityOpen, TasksOpen, FilesList };
+enum DesktopEvent : int { DesktopOpen=256, DesktopFolder, DesktopNewFolder, DesktopRefresh, DesktopTrash, DesktopTemp, FileTrash, FileRestore, FileDelete, FileClear, DesktopPrograms, DesktopProgramData, AssistantOpen, AssistantVersion, AssistantMemory, AssistantProject, SecurityScan, SecurityOpen, TasksOpen, FilesList, UpdatesCheck, UpdatesDownload, UpdatesChannel, UpdatesOpen };
 void set_desktop_items(const FileRow* rows,unsigned count);
 bool take_desktop_item(FileRow& row);
 void show_files(const char* path,const FileRow* rows,unsigned count,unsigned selected,const char* preview,const char* message,const char* input=nullptr,bool profile_home=false,bool trash_view=false,bool temp_view=false);

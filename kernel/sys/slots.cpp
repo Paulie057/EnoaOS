@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-EnoaSoft-Source-Available
 // Copyright (c) 2026 EnoaSoft. All rights reserved.
 #include "slots.h"
+#include "update_report.h"
 #include "fs_policy.h"
 #include "../fs/vfs.h"
 #include "../lib/print.h"
@@ -99,11 +100,15 @@ void confirm_if_trial() {
     bs::State s; int which;
     if (!read_state(s, which) || s.pending != running_slot) { is_trial = false; return; }
     fault("before-confirm");
+    char previous[16] = "", now[16];
+    if (s.active == bs::SLOT_A || s.active == bs::SLOT_B) { memcpy(previous, s.version[s.active - 1], 15); previous[15] = 0; }
+    { memcpy(now, s.version[running_slot - 1], 15); now[15] = 0; }
     s.active = running_slot;
     s.pending = bs::NONE;
     s.tries = 0;
     if (write_state(s, which)) { kprintf("  [aktualizace] potvrzeni startu se nepodarilo zapsat\n"); return; }
     is_trial = false;
+    update_report::installed(now, previous);
     char line[96]; ksnprintf(line, sizeof(line), "[EnoaOS] start potvrzen: slot %c je aktivni system\r\n", bs::slot_letter(running_slot));
     serial::write(line);
     // The firmware starts \EFI\BOOT\BOOTX64.EFI from the shared ESP; a new

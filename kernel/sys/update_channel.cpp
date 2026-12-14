@@ -6,6 +6,7 @@
 #include "license.h"
 #include "system.h"
 #include "updater.h"
+#include "update_report.h"
 #include "../drivers/serial.h"
 #include "../fs/vfs.h"
 #include "../lib/crypto.h"
@@ -18,20 +19,26 @@
 #include "../net/stream.h"
 #include "../sched/sched.h"
 
-#ifndef ENOA_UPDATE_CHANNEL_URL
-#define ENOA_UPDATE_CHANNEL_URL "https://enoasoft.cz/enoaos/channel.json"
+#ifndef ENOA_UPDATE_API_URL
+#define ENOA_UPDATE_API_URL "https://api.enoaos.com/api/v1"
 #endif
 
 namespace {
 
 constexpr const char* CHANNEL_FILE = "/etc/update-channel";
 constexpr const char* POLICY_FILE  = "/etc/update-policy";
+constexpr const char* TRACK_FILE   = "/etc/update-track";
+constexpr const char* API_FILE     = "/etc/update-api";             // API base for test servers
+constexpr size_t      RESPONSE_MAX = 64 * 1024;
 constexpr const char* DIR          = "/system/update";
 constexpr const char* INCOMING     = "/system/update/incoming.enu";
 constexpr const char* PENDING      = "/system/update/pending.enu";
 constexpr uint64_t MAX_PACKAGE     = 32ULL << 20;
 
 char url_buf[256];
+char track_buf[16];
+char api_buf[192];
+char waiting_version[16];          // newer release without a reviewed upgrade path
 char available_version[16];
 Mutex lock;
 
@@ -80,6 +87,83 @@ bool resolve_url(const char* base, const char* ref, char* out, size_t size) {
     return true;
 }
 
+bool known_track(const char* t) { return !strcmp(t, "stable") || !strcmp(t, "beta") || !strcmp(t, "dev"); }
+
+bool parse_sha(const char* sha, uint8_t out[32]) {
+    if (strlen(sha) != 64) return false;
+    for (int i = 0; i < 32; i++) {
+        int hi = hexval(sha[2 * i]), lo = hexval(sha[2 * i + 1]);
+        if (hi < 0 || lo < 0) return false;
+        out[i] = (uint8_t)(hi << 4 | lo);
+    }
+    return true;
+}
+
+// old format: one release in a flat channel.json
+bool parse_channel(const char* body, const char* channel, update_channel::Release& r, char* message, size_t size) {
+    char pkg[256], sha[72];
+    if (!json::get_string(body, "version", r.version, sizeof(r.version)) || !valid_version(r.version) ||
+        !json::get_string(body, "package_url", pkg, sizeof(pkg)) || !json::get_u64(body, "size", &r.size) ||
+        !json::get_string(body, "sha256", sha, sizeof(sha))) {
+        ksnprintf(message, size, "kanal ma neuplne udaje"); return false;
+    }
+    if (!parse_sha(sha, r.sha256)) { ksnprintf(message, size, "neplatny SHA-256 v kanalu"); return false; }
+    if (!resolve_url(channel, pkg, r.url, sizeof(r.url))) { ksnprintf(message, size, "balicek musi byt na https:// adrese"); return false; }
+    bool dev = false;
+    json::get_bool(body, "development_key", &dev);
+    r.development_key = dev;
+    r.automatic_allowed = true;
+    json::get_string(body, "notes", r.notes, sizeof(r.notes));
+    return true;
+}
+
+// release catalog (docs/UPDATE_API.md): newest published .enu of the track for
+// x86_64 whose signing key type matches this system
+bool parse_catalog(const char* body, const char* track, update_channel::Release& r, char* message, size_t size,
+                   const char* exact = nullptr) {
+    bool automatic = false;
+    if (!json::get_bool(body, "automatic_install", &automatic)) { ksnprintf(message, size, "katalog nema automatic_install"); return false; }
+    static char item[2048];
+    bool found = false, other_key = false, no_url = false;
+    char installed[16] = "0.0.0", too_old[16] = "";
+    sys_info::installed_version("/", installed, sizeof(installed));
+    for (size_t i = 0; i < 100 && json::array_object(body, "artifacts", i, item, sizeof(item)); i++) {
+        char v[16], ch[16], kind[8], arch[16], state[16], sha[72], url[256], minv[16];
+        uint64_t sz = 0; bool dev = false;
+        if (!json::get_string(item, "version", v, sizeof(v)) || !valid_version(v) || (exact && strcmp(v, exact)) ||
+            !json::get_string(item, "channel", ch, sizeof(ch)) || strcmp(ch, track) ||
+            !json::get_string(item, "kind", kind, sizeof(kind)) || strcmp(kind, "enu") ||
+            !json::get_string(item, "architecture", arch, sizeof(arch)) || strcmp(arch, "x86_64") ||
+            !json::get_string(item, "state", state, sizeof(state)) || strcmp(state, "published") ||
+            !json::get_u64(item, "size_bytes", &sz) || !json::get_string(item, "sha256", sha, sizeof(sha)))
+            continue;
+        if (!json::get_string(item, "url", url, sizeof(url)) || strncmp(url, "https://", 8)) { no_url = true; continue; }
+        // development_key is optional in the catalog: without it the signature check decides after the download
+        if (!json::get_bool(item, "development_key", &dev)) dev = updater::dev_key();
+        else if (dev != updater::dev_key()) { other_key = true; continue; }
+        if (found && sys_info::compare_versions(v, r.version) <= 0) continue;
+        if (json::get_string(item, "min_version", minv, sizeof(minv)) && valid_version(minv) &&
+            sys_info::compare_versions(installed, minv) < 0) { ksnprintf(too_old, sizeof(too_old), "%s", v); continue; }
+        update_channel::Release c{};
+        if (!parse_sha(sha, c.sha256)) continue;
+        ksnprintf(c.version, sizeof(c.version), "%s", v);
+        ksnprintf(c.url, sizeof(c.url), "%s", url);
+        c.size = sz;
+        c.development_key = dev;
+        c.automatic_allowed = automatic;
+        json::get_string(item, "notes", c.notes, sizeof(c.notes));
+        r = c;
+        found = true;
+    }
+    if (found) return true;
+    if (too_old[0]) ksnprintf(message, size, "EnoaOS %s vyzaduje novejsi system; preinstaluj z ISO (install -> aktualizovat)", too_old);
+    else if (other_key) ksnprintf(message, size, updater::dev_key() ? "kanal %s nabizi jen produkcni sestaveni, tento system pouziva vyvojovy klic"
+                                                                     : "kanal %s nabizi jen vyvojova sestaveni", track);
+    else if (no_url) ksnprintf(message, size, "vydani v kanalu %s zatim nema adresu ke stazeni", track);
+    else ksnprintf(message, size, "kanal %s zatim nenabizi zadne vydani", track);
+    return false;
+}
+
 void log(const char* fmt, const char* a, const char* b = "") {
     char line[256]; ksnprintf(line, sizeof(line), fmt, a, b);
     serial::write(line);
@@ -89,6 +173,7 @@ void worker(void*) {
     sched::sleep_ms(120000);                               // let the desktop and activation settle
     for (;;) {
         uint64_t wait = 24ULL * 3600 * 1000;
+        update_report::send_pending();                     // opt-in, queued only when enabled
         update_channel::Policy p = update_channel::policy();
         if (p != update_channel::OFF) {
             if (!net::online()) wait = 10ULL * 60 * 1000;
@@ -99,10 +184,11 @@ void worker(void*) {
                 else if (update_channel::is_newer(r)) {
                     log("[update] k dispozici EnoaOS %s\r\n", r.version);
                     char staged[16];
-                    if (p == update_channel::AUTO && !(update_channel::staged_version(staged, sizeof(staged)) && !strcmp(staged, r.version))) {
+                    if (p == update_channel::AUTO && r.automatic_allowed && !(update_channel::staged_version(staged, sizeof(staged)) && !strcmp(staged, r.version))) {
                         bool ok = update_channel::stage(r, msg, sizeof(msg));
                         log(ok ? "[update] %s\r\n" : "[update] stazeni selhalo: %s\r\n", msg);
-                    }
+                    } else if (p == update_channel::AUTO && !r.automatic_allowed)
+                        log("[update] katalog nepovoluje automaticke stazeni; stahni prikazem update online\r\n", "");
                 }
             }
         }
@@ -114,9 +200,32 @@ void worker(void*) {
 
 namespace update_channel {
 
+const char* track() {
+    if (read_line_file(TRACK_FILE, track_buf, sizeof(track_buf)) && known_track(track_buf)) return track_buf;
+    return updater::dev_key() ? "dev" : "stable";
+}
+
+bool custom() { char probe[8]; return read_line_file(CHANNEL_FILE, probe, sizeof(probe)); }
+
+const char* api() {
+    if (read_line_file(API_FILE, api_buf, sizeof(api_buf))) return api_buf;
+    return ENOA_UPDATE_API_URL;
+}
+
 const char* url() {
     if (read_line_file(CHANNEL_FILE, url_buf, sizeof(url_buf))) return url_buf;
-    return ENOA_UPDATE_CHANNEL_URL;
+    ksnprintf(url_buf, sizeof(url_buf), "%s/modules/updates/catalog?channel=%s&kind=enu&architecture=x86_64", api(), track());
+    return url_buf;
+}
+
+const char* waiting() { return waiting_version[0] ? waiting_version : nullptr; }
+
+int set_track(const char* name) {
+    if (!known_track(name)) return vfs::E_INVAL;
+    fs_policy::Grant grant_(fs_policy::SETTINGS | fs_policy::SYSTEM);   // maintenance scope for this operation only
+    vfs::mkdir("/etc");
+    available_version[0] = 0;
+    return vfs::write_all(TRACK_FILE, name, strlen(name));
 }
 
 Policy policy() {
@@ -136,40 +245,72 @@ int set_policy(Policy p) {
     return vfs::write_all(POLICY_FILE, n, strlen(n));
 }
 
+namespace {
+// GET an https:// URL into the shared response buffer; body points into it
+bool fetch(const char* address, char** body, int* status, char* message, size_t size) {
+    web::Address a{};
+    if (!web::parse(address, a) || !a.tls) { ksnprintf(message, size, "kanal musi byt https:// adresa (%s)", address); return false; }
+    static char* raw = nullptr;
+    if (!raw && !(raw = (char*)kmalloc(RESPONSE_MAX))) { ksnprintf(message, size, "nedostatek pameti"); return false; }
+    size_t got = 0, blen; char err[160];
+    if (!http::exchange("GET", a, nullptr, nullptr, 0, raw, RESPONSE_MAX, &got, err, sizeof(err))) {
+        ksnprintf(message, size, "server aktualizaci nedostupny: %s", err); return false;
+    }
+    if (!http::parse(raw, got, status, body, &blen)) { ksnprintf(message, size, "server vratil neplatnou odpoved"); return false; }
+    return true;
+}
+}
+
 bool check(Release& r, char* message, size_t size) {
     memset(&r, 0, sizeof(r));
     if (!net::online()) { ksnprintf(message, size, "sit neni pripojena"); return false; }
-    web::Address a{};
-    const char* channel = url();
-    if (!web::parse(channel, a) || !a.tls) { ksnprintf(message, size, "kanal musi byt https:// adresa (%s)", channel); return false; }
-    static char raw[8192];
-    size_t got = 0; char err[160];
     MutexGuard g(lock);
-    if (!http::exchange("GET", a, nullptr, nullptr, 0, raw, sizeof(raw), &got, err, sizeof(err))) {
-        ksnprintf(message, size, "kanal nedostupny: %s", err); return false;
+    char* body; int status = 0;
+    char installed[16] = "0.0.0";
+    sys_info::installed_version("/", installed, sizeof(installed));
+    const char* reviewed = nullptr;
+    char reviewed_buf[16];
+    if (!custom()) {
+        // API contract 1.9: install only the exact reviewed upgrade path the server confirms;
+        // catalog presence alone is not permission (the signature is still checked here).
+        char address[288];
+        ksnprintf(address, sizeof(address), "%s/modules/updates/check?version=%s&channel=%s&architecture=x86_64", api(), installed, track());
+        if (!fetch(address, &body, &status, message, size)) return false;
+        if (status != 200) { ksnprintf(message, size, "kontrola aktualizaci selhala (HTTP %d)", status); return false; }
+        uint64_t schema = 0; bool eligible = false;
+        char state[40] = "", newer[16] = "";
+        if (!json::get_u64(body, "schema", &schema) || schema != 1 || !json::get_string(body, "status", state, sizeof(state))) {
+            ksnprintf(message, size, "neznamy format odpovedi serveru"); return false;
+        }
+        json::get_bool(body, "eligible_for_install", &eligible);
+        if (!json::get_string(body, "latest_newer_enu_version", newer, sizeof(newer)) || !valid_version(newer)) newer[0] = 0;
+        if (!json::get_string(body, "reviewed_enu_version", reviewed_buf, sizeof(reviewed_buf)) || !valid_version(reviewed_buf)) reviewed_buf[0] = 0;
+        if (!reviewed_buf[0] || !eligible) {
+            available_version[0] = 0;
+            memcpy(waiting_version, newer, sizeof(waiting_version));
+            if (newer[0]) ksnprintf(message, size, "EnoaOS %s je vydan, ale zatim neni schvalena cesta aktualizace z %s (%s)", newer, installed, state);
+            else ksnprintf(message, size, "system je aktualni (kanal %s nema novejsi vydani)", track());
+            return true;                             // nothing to install, not an error
+        }
+        reviewed = reviewed_buf;
+        waiting_version[0] = 0;
     }
-    int status; char* body; size_t blen;
-    if (!http::parse(raw, got, &status, &body, &blen) || status != 200) { ksnprintf(message, size, "kanal vratil neplatnou odpoved"); return false; }
-    uint64_t schema = 0; char pkg[256], sha[72];
+    char address[256];
+    ksnprintf(address, sizeof(address), "%s", url());
+    if (!fetch(address, &body, &status, message, size)) return false;
+    if (status != 200) { ksnprintf(message, size, "kanal vratil neplatnou odpoved (HTTP %d)", status); return false; }
+    uint64_t schema = 0;
     if (!json::get_u64(body, "schema", &schema) || schema != 1) { ksnprintf(message, size, "neznamy format kanalu"); return false; }
-    if (!json::get_string(body, "version", r.version, sizeof(r.version)) || !valid_version(r.version) ||
-        !json::get_string(body, "package_url", pkg, sizeof(pkg)) || !json::get_u64(body, "size", &r.size) ||
-        !json::get_string(body, "sha256", sha, sizeof(sha)) || strlen(sha) != 64) {
-        ksnprintf(message, size, "kanal ma neuplne udaje"); return false;
-    }
-    for (int i = 0; i < 32; i++) {
-        int hi = hexval(sha[2 * i]), lo = hexval(sha[2 * i + 1]);
-        if (hi < 0 || lo < 0) { ksnprintf(message, size, "neplatny SHA-256 v kanalu"); return false; }
-        r.sha256[i] = (uint8_t)(hi << 4 | lo);
+    bool catalog = json::has(body, "artifacts");
+    if (catalog ? !parse_catalog(body, track(), r, message, size, reviewed)
+                : !parse_channel(body, address, r, message, size)) {
+        if (reviewed) ksnprintf(message, size, "schvalena verze %s v katalogu chybi", reviewed);
+        return false;
     }
     if (!r.size || r.size > MAX_PACKAGE) { ksnprintf(message, size, "neplatna velikost balicku"); return false; }
-    if (!resolve_url(channel, pkg, r.url, sizeof(r.url))) { ksnprintf(message, size, "balicek musi byt na https:// adrese"); return false; }
-    bool dev = false;
-    json::get_bool(body, "development_key", &dev);
-    r.development_key = dev;
-    if (dev != updater::dev_key()) {
-        ksnprintf(message, size, dev ? "kanal nabizi vyvojova sestaveni, tento system je produkcni"
-                                     : "kanal nabizi produkcni sestaveni, tento system pouziva vyvojovy klic");
+    if (r.development_key != updater::dev_key()) {
+        ksnprintf(message, size, r.development_key ? "kanal nabizi vyvojova sestaveni, tento system je produkcni"
+                                                   : "kanal nabizi produkcni sestaveni, tento system pouziva vyvojovy klic");
         return false;
     }
     if (is_newer(r)) {
@@ -180,6 +321,29 @@ bool check(Release& r, char* message, size_t size) {
         ksnprintf(message, size, "system je aktualni (kanal nabizi %s)", r.version);
     }
     return true;
+}
+
+bool recovery(char* message, size_t size) {
+    message[0] = 0;
+    if (custom() || !net::online()) return false;
+    char installed[16] = "0.0.0", address[288];
+    sys_info::installed_version("/", installed, sizeof(installed));
+    ksnprintf(address, sizeof(address), "%s/modules/updates/recovery?version=%s&channel=%s&architecture=x86_64", api(), installed, track());
+    MutexGuard g(lock);
+    char* body; int status = 0; char err[120];
+    if (!fetch(address, &body, &status, err, sizeof(err)) || status != 200) return false;
+    static char object[512], part[256];
+    bool review = false;
+    json::get_bool(body, "review_recommended", &review);
+    char enu[16] = "", iso[16] = "";
+    if (json::get_object(body, "artifacts", object, sizeof(object))) {
+        if (json::get_object(object, "enu", part, sizeof(part))) json::get_string(part, "state", enu, sizeof(enu));
+        if (json::get_object(object, "iso", part, sizeof(part))) json::get_string(part, "state", iso, sizeof(iso));
+    }
+    if (!strcmp(enu, "withdrawn") || !strcmp(iso, "withdrawn"))
+        ksnprintf(message, size, "EnoaOS %s byl stazen z distribuce; zvaz aktualizaci nebo navrat (update rollback)", installed);
+    else if (review) ksnprintf(message, size, "EnoaSoft doporucuje zkontrolovat tuto verzi (%s)", installed);
+    return message[0] != 0;
 }
 
 bool is_newer(const Release& r) {

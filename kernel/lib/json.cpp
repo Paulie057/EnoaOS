@@ -80,4 +80,56 @@ bool get_bool(const char* t, const char* key, bool* out) {
     return false;
 }
 
+bool has(const char* t, const char* key) { return find(t, key) != nullptr; }
+
+bool get_object(const char* t, const char* key, char* out, size_t size) {
+    const char* v = find(t, key);
+    if (!v || *v != '{' || !size) return false;
+    int depth = 0; bool in_string = false;
+    const char* p = v;
+    for (; *p; p++) {
+        if (in_string) { if (*p == '\\' && p[1]) { p++; continue; } if (*p == '"') in_string = false; continue; }
+        if (*p == '"') in_string = true;
+        else if (*p == '{' || *p == '[') depth++;
+        else if ((*p == '}' || *p == ']') && --depth == 0) { p++; break; }
+    }
+    if (depth) return false;
+    size_t n = (size_t)(p - v);
+    if (n + 1 > size) return false;
+    memcpy(out, v, n); out[n] = 0;
+    return true;
+}
+
+bool array_object(const char* t, const char* key, size_t index, char* out, size_t size) {
+    const char* v = find(t, key);
+    if (!v || *v != '[' || !size) return false;
+    size_t seen = 0;
+    const char* p = v + 1;
+    for (;;) {
+        while (*p == ' ' || *p == '\t' || *p == '\r' || *p == '\n' || *p == ',') p++;
+        if (*p != '{') return false;                       // end of array, or not an object
+        const char* start = p;
+        int depth = 0;
+        bool in_string = false;
+        for (; *p; p++) {
+            if (in_string) {
+                if (*p == '\\' && p[1]) { p++; continue; }
+                if (*p == '"') in_string = false;
+                continue;
+            }
+            if (*p == '"') in_string = true;
+            else if (*p == '{' || *p == '[') depth++;
+            else if ((*p == '}' || *p == ']') && --depth == 0) { p++; break; }
+        }
+        if (depth) return false;                           // truncated
+        if (seen++ == index) {
+            size_t n = (size_t)(p - start);
+            if (n + 1 > size) return false;
+            memcpy(out, start, n);
+            out[n] = 0;
+            return true;
+        }
+    }
+}
+
 }

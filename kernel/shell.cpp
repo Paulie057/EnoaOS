@@ -37,6 +37,7 @@
 #include "sys/system.h"
 #include "sys/updater.h"
 #include "sys/update_channel.h"
+#include "sys/update_report.h"
 #include "drivers/xhci.h"
 #include "arch/x86_64/percpu.h"
 #include "lib/bkl.h"
@@ -100,6 +101,75 @@ void settings_window(const char* wallpaper_note = nullptr, bool saved = true) {
     IrqGuard g;
     console::show_settings(layout, wallpaper_note ? wallpaper_note : appearance::current_theme(),
                            license::edition_name(license::current().edition), ENOA_VERSION " " ENOA_CODENAME);
+}
+
+// Aktualizace window: the same operations as the update command, with buttons
+console::UpdateView update_view{};
+void updates_refresh(const char* status = nullptr) {
+    auto& v = update_view;
+    v.busy = false; v.progress = 0;
+    memset(v.installed, 0, sizeof v.installed);
+    sys_info::installed_version("/", v.installed, sizeof v.installed);
+    ksnprintf(v.track, sizeof v.track, "%s", update_channel::track());
+    ksnprintf(v.policy, sizeof v.policy, "%s", update_channel::policy_name(update_channel::policy()));
+    v.custom = update_channel::custom();
+    v.report = update_report::enabled();
+    v.admin = users::current() && users::current()->admin && !sys_info::live();
+    const uint8_t* k = updater::signing_key();
+    ksnprintf(v.key, sizeof v.key, "%02x%02x%02x%02x%s", k[0], k[1], k[2], k[3], updater::dev_key() ? " vývojový" : "");
+    if (!update_channel::staged_version(v.staged, sizeof v.staged)) v.staged[0] = 0;
+    const char* a = update_channel::available();
+    ksnprintf(v.available, sizeof v.available, "%s", a ? a : "");
+    if (status) ksnprintf(v.status, sizeof v.status, "%s", status);
+    if (sys_info::live() && !status) ksnprintf(v.status, sizeof v.status, "Live režim: systém se aktualizuje přes install.");
+}
+void updates_show() { IrqGuard g; console::show_updates(update_view); }
+void updates_window() { updates_refresh(); updates_show(); }
+
+void updates_action(int action) {
+    auto& v = update_view;
+    if (action == console::UpdatesOpen) { updates_window(); return; }
+    if (sys_info::live()) { updates_refresh("Live režim: systém se aktualizuje přes install."); updates_show(); return; }
+    if (action != console::UpdatesCheck && !(users::current() && users::current()->admin)) {
+        updates_refresh("Tuto akci může provést jen správce."); updates_show(); return;
+    }
+    if (action == console::UpdatesChannel) {
+        const char* next = !strcmp(update_channel::track(), "stable") ? "beta" : !strcmp(update_channel::track(), "beta") ? "dev" : "stable";
+        int e = update_channel::set_track(next);
+        char msg[120];
+        if (e) ksnprintf(msg, sizeof msg, "Kanál nelze změnit: %s", vfs::strerror(e));
+        else ksnprintf(msg, sizeof msg, "Kanál: %s%s", next, !strcmp(next, "dev") ? " (vývojová sestavení, jen pro testy)" : !strcmp(next, "beta") ? " (zkušební verze)" : "");
+        updates_refresh(msg); v.notes[0] = 0; updates_show();
+        return;
+    }
+    update_channel::Release r;
+    char msg[220];
+    v.busy = true; ksnprintf(v.status, sizeof v.status, "%s", action == console::UpdatesCheck ? "Kontroluji kanál..." : "Kontroluji kanál před stažením...");
+    updates_show();
+    bool ok = update_channel::check(r, msg, sizeof msg);
+    if (!ok || action == console::UpdatesCheck || !update_channel::is_newer(r)) {
+        updates_refresh(msg);
+        char warn[200];
+        if (ok && action == console::UpdatesCheck && update_channel::recovery(warn, sizeof warn)) ksnprintf(v.notes, sizeof v.notes, "%s", warn);
+        else ksnprintf(v.notes, sizeof v.notes, "%s", ok ? r.notes : "");
+        updates_show();
+        return;
+    }
+    ksnprintf(v.notes, sizeof v.notes, "%s", r.notes);
+    ksnprintf(v.status, sizeof v.status, "Stahuji EnoaOS %s (%lu KiB)...", r.version, r.size >> 10);
+    v.busy = true; v.progress = 1;
+    updates_show();
+    ok = update_channel::stage(r, msg, sizeof msg, [](uint64_t done, uint64_t total) {
+        if (!total) return;
+        unsigned p = unsigned(done * 100 / total);
+        if (p == update_view.progress || (p % 5 && p != 100)) return;
+        update_view.progress = p ? p : 1;
+        updates_show();
+    });
+    char notes[200]; memcpy(notes, v.notes, sizeof notes);
+    updates_refresh(ok ? "Staženo a ověřeno. Nainstaluje se při příštím startu (restart)." : msg);
+    memcpy(v.notes, notes, sizeof notes);
+    updates_show();
 }
 
 bool wallpaper_entry=false,wallpaper_login=false;
@@ -258,6 +328,7 @@ bool browse_key(uint8_t c){
 void desktop_action(int action){
     if(action==console::FilesList){cmd_files("list");return;}
     if(action==console::TasksOpen){IrqGuard g;console::show_tasks();return;}
+    if(action>=console::UpdatesCheck&&action<=console::UpdatesOpen){updates_action(action);return;}
     if(action==console::SecurityOpen){cmd_security("open");return;}
     if(action==console::SecurityScan){if(console::overlay()==console::Overlay::Security)security_key('\n');return;}
     if(action==console::AssistantOpen){{IrqGuard g;if(console::activate_window(console::Overlay::Assistant))return;}cmd_assistant("");return;}
@@ -419,7 +490,8 @@ int desktop_input(int c) {
     if (c == 27) { IrqGuard g; console::minimize_focused(); return 1; }
     unsigned index = console::selected_item();
     if(view==console::Overlay::Tasks)return 1;
-    unsigned count = view == console::Overlay::Start ? (console::width()>=640&&console::height()>=500?10:9) : (console::personalization_open()?4:2);
+    if(view==console::Overlay::Updates){if(c=='\n')updates_action(console::UpdatesCheck);return 1;}
+    unsigned count = view == console::Overlay::Start ? (console::width()>=640&&console::height()>=500?10:9) : (console::personalization_open()?4:3);
     if (c == 16 || c == 14 || c == '\t') {
         IrqGuard g;
         console::select_item((index + (c == 16 ? count - 1 : 1)) % count);
@@ -449,6 +521,8 @@ int desktop_input(int c) {
         for(int i=0;i<n;i++)if(!strcmp(current,themes[i].name))next=(i+1)%n;
         int e=login?appearance::set_login_theme(themes[next].name):appearance::set_theme(themes[next].name);
         personalization_window(e?vfs::strerror(e):"Tapeta uložena");
+    } else if (index == 2) {
+        updates_window();
     } else if (index == 0) {
         bool cz = keyboard::layout() != keyboard::Layout::CZ;
         keyboard::set_layout(cz ? keyboard::Layout::CZ : keyboard::Layout::US);
@@ -1486,13 +1560,15 @@ void cmd_update(const char* arg) {
         const uint8_t* uk = updater::signing_key();
         kprintf("  klic aktualizaci    : %02x%02x%02x%02x%02x%02x%02x%02x...%s\n", uk[0], uk[1], uk[2], uk[3], uk[4], uk[5], uk[6], uk[7],
                 updater::dev_key() ? "  (VYVOJOVY - jen pro testy)" : "");
-        kprintf("  kanal               : %s\n  automaticky         : %s  (update policy off|notify|auto)\n",
-                update_channel::url(), update_channel::policy_name(update_channel::policy()));
+        kprintf("  kanal               : %s%s  (update channel stable|beta|dev)\n  automaticky         : %s  (update policy off|notify|auto)\n",
+                update_channel::track(), update_channel::custom() ? ", vlastni adresa" : "", update_channel::policy_name(update_channel::policy()));
         char staged[16];
         if (update_channel::staged_version(staged, sizeof(staged)))
             { kset_color(color::GREEN); kprintf("  pripraveno          : EnoaOS %s se nainstaluje pri pristim startu (reboot)\n", staged); kreset_color(); }
         else if (const char* v = update_channel::available())
             { kset_color(color::YELLOW); kprintf("  k dispozici         : EnoaOS %s   (update online)\n", v); kreset_color(); }
+        else if (const char* v = update_channel::waiting())
+            kprintf("  vydano              : EnoaOS %s, ceka na schvalenou cestu aktualizace\n", v);
         kprintf("  prikazy             : update check | update online | update apply SOUBOR.enu\n");
         return;
     }
@@ -1501,12 +1577,43 @@ void cmd_update(const char* arg) {
         char msg[200];
         kprintf("  kanal %s\n", update_channel::url());
         bool ok = update_channel::check(r, msg, sizeof(msg));
-        kset_color(!ok ? color::RED : update_channel::is_newer(r) ? color::YELLOW : color::GREEN);
+        kset_color(!ok ? color::RED : update_channel::is_newer(r) || update_channel::waiting() ? color::YELLOW : color::GREEN);
         kprintf("  %s\n", msg); kreset_color();
         if (ok && update_channel::is_newer(r)) kprintf("  stahnout a pripravit: update online\n");
+        char warn[200];
+        if (update_channel::recovery(warn, sizeof(warn))) { kset_color(color::YELLOW); kprintf("  %s\n", warn); kreset_color(); }
+        return;
+    }
+    if (!strcmp(sub, "report") && !*rest) {
+        char body[256];
+        kprintf("  hlaseni vysledku aktualizaci: %s  (update report on|off)\n", update_report::enabled() ? "zapnuto" : "vypnuto");
+        kprintf("  posila se jen: verze, predchozi verze, kanal a vysledek (nainstalovano / vraceno). Zadne ID ani jmena.\n");
+        if (update_report::pending(body, sizeof(body))) kprintf("  ceka na odeslani: %s\n", body);
+        return;
+    }
+    if (!strcmp(sub, "channel") && !*rest) {
+        kprintf("  kanal %s%s\n  %s\n", update_channel::track(), update_channel::custom() ? "  (vlastni adresa z /etc/update-channel)" : "", update_channel::url());
         return;
     }
     if (!users::current()->admin) { err("  aktualizovat muze jen administrator\n"); return; }
+    if (!strcmp(sub, "report")) {
+        bool on = !strcmp(rest, "on");
+        if (!on && strcmp(rest, "off")) { kprintf("  pouziti: update report on|off\n"); return; }
+        int e = update_report::set_enabled(on);
+        if (e) report(e, "update report", rest);
+        else kprintf("  hlaseni vysledku aktualizaci %s\n", on ? "zapnuto" : "vypnuto (cekajici hlaseni smazano)");
+        return;
+    }
+    if (!strcmp(sub, "channel")) {
+        int e = update_channel::set_track(rest);
+        if (e == vfs::E_INVAL) { kprintf("  pouziti: update channel stable|beta|dev\n"); return; }
+        if (e) { report(e, "update channel", rest); return; }
+        if (update_channel::custom()) kprintf("  pozor: /etc/update-channel urcuje vlastni adresu a ma prednost\n");
+        kset_color(color::GREEN); kprintf("  kanal aktualizaci: %s%s\n", rest,
+            !strcmp(rest, "stable") ? "" : !strcmp(rest, "beta") ? "  (zkusebni verze)" : "  (vyvojove sestaveni - jen pro testy)");
+        kreset_color();
+        return;
+    }
     if (!strcmp(sub, "apply") || !strcmp(sub, "check")) {
         bool force = false;
         if (!strncmp(rest, "--force ", 8)) { force = true; rest += 8; while (*rest == ' ') rest++; }
@@ -1531,6 +1638,7 @@ void cmd_update(const char* arg) {
         kprintf("  kanal %s\n", update_channel::url());
         if (!update_channel::check(r, msg, sizeof(msg))) { err("  %s\n", msg); return; }
         if (!update_channel::is_newer(r)) { kset_color(color::GREEN); kprintf("  %s\n", msg); kreset_color(); return; }
+        if (r.notes[0]) kprintf("  %s\n", r.notes);
         kprintf("  stahuji EnoaOS %s (%lu KiB)...\n", r.version, r.size >> 10);
         bool ok = update_channel::stage(r, msg, sizeof(msg), [](uint64_t done, uint64_t total) {
             static uint64_t last;
@@ -1560,7 +1668,7 @@ void cmd_update(const char* arg) {
         kset_color(color::GREEN); kprintf("  Obnovena verze %s. Restartuj (reboot).\n", ver); kreset_color();
         return;
     }
-    kprintf("  pouziti: update [status | check [SOUBOR] | online | apply [--force] SOUBOR | rollback | policy off|notify|auto]\n");
+    kprintf("  pouziti: update [status | check [SOUBOR] | online | apply [--force] SOUBOR | rollback | policy off|notify|auto | channel stable|beta|dev | report on|off]\n");
 }
 
 // Write/verify/restore only on disposable whole disks without detected
@@ -1820,6 +1928,7 @@ const Cmd CMDS[] = {
     {"studio",cmd_studio,"Enoa Studio IDE (new c|lua|web|empty JMENO; open JMENO; web)"},
     {"install",  cmd_install,  "instalace z ISO na disk (live rezim)"},
     {"update",   cmd_update,   "aktualizace systemu (status, apply, rollback)"},
+    {"aktualizace", [](const char*) { { IrqGuard g; console::set_desktop(true); } updates_window(); }, "okno Aktualizace na plose"},
     {"disks",    cmd_disks,    "disky, oddily, souborovy system"},
     {"mountro",  cmd_mountro,  "pripoji 4Kn NVMe oddil pouze pro cteni (admin)"},
     {"hwreport", cmd_hwreport, "read-only hardware report pro fyzicke PC"},
@@ -2042,6 +2151,7 @@ void run(const enoa::BootInfo* bi) {
     }
     prelogin_update();
     slots::confirm_if_trial();               // the system came up: an update that was started is kept
+    update_report::after_boot();             // an update that fell back to the previous version (opt-in report)
     intro_animation(false);                  // no personal greeting before authentication
     if (!users::configured()) { { IrqGuard g; console::show_terminal(true); } first_boot_setup(); }
     for (;;) {

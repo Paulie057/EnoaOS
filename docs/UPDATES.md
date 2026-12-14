@@ -12,6 +12,9 @@ update                          installed version, channel, policy, staged or av
 update check                    ask the online channel for a newer version
 update online                   download, verify and stage it; installed at the next start
 update policy off|notify|auto   background check every 24 h (default: notify)
+update channel [stable|beta|dev]  release channel (default: stable, dev for development builds)
+update report [on|off]          opt-in anonymous result report (default: off)
+aktualizace                     the Aktualizace window (also Nastavení -> Aktualizace systému)
 update check /path/x.enu        verify signature and contents only
 update apply /path/x.enu        back up, install, write /etc/os-release
 update apply --force /path/x    allow the same or an older version
@@ -95,10 +98,16 @@ before all checks pass.
 
 ## Online channel
 
-The channel is a static JSON file, by default
-`https://enoasoft.cz/enoaos/channel.json` (build with
-`make UPDATE_CHANNEL_URL=...`, or override per machine in `/etc/update-channel`).
-`tools/package-web.py` generates it next to the release packages:
+By default the system asks `https://api.enoaos.com/api/v1` for a reviewed
+upgrade path and takes that release from the catalog of its channel (build
+with `make UPDATE_API_URL=...`, per machine `/etc/update-api`); the contract is in
+[UPDATE_API.md](UPDATE_API.md). `make release` writes the catalog entries
+(`*.catalog.json`). The catalog's `automatic_install: false` keeps
+`update policy auto` at notifying.
+
+A machine can instead name its own address in `/etc/update-channel`: a
+catalog, or the older static channel file that `tools/package-web.py`
+generates next to the release packages:
 
 ```json
 { "schema": 1, "version": "0.7.1",
