@@ -503,6 +503,22 @@ test-crypto: tests/crypto_test.cpp kernel/lib/ed25519.cpp kernel/lib/ed25519.h
 	clang++ -std=c++20 -O2 -Wall -Wextra -o $(BUILD)/tests/crypto_test tests/crypto_test.cpp kernel/lib/ed25519.cpp
 	$(BUILD)/tests/crypto_test $(BUILD)/tests/vectors.txt
 
+# ---------------------------------------------------------- desktop simulator
+# The real desktop code on the PC (docs/DESKTOP_ARCHITECTURE.md, desktop/README.md).
+DESKTOP_SIM_SRC := desktop/sim/session.cpp kernel/drivers/console.cpp kernel/drivers/keymap.cpp
+DESKTOP_SIM_GEN := $(FONT_INC) $(ICON_INC) $(UI_FONT_INC) $(DISPLAY_FONT_INC) $(BODY_FONT_INC)
+MINGW_CXX ?= x86_64-w64-mingw32-g++
+.PHONY: desktop-sim-test desktop-sim-win
+desktop-sim-test: $(DESKTOP_SIM_GEN)
+	@mkdir -p $(BUILD)/desktop-sim
+	$(CXX) -std=c++20 -O1 -Wall -Wextra -I$(BUILD)/gen desktop/sim/sim_headless.cpp $(DESKTOP_SIM_SRC) -o $(BUILD)/desktop-sim/sim_headless
+	$(BUILD)/desktop-sim/sim_headless $(BUILD)/desktop-sim/shots
+desktop-sim-win: $(DESKTOP_SIM_GEN)
+	@mkdir -p $(BUILD)/desktop-sim
+	$(MINGW_CXX) -std=c++20 -O2 -municode -mwindows -static -I$(BUILD)/gen desktop/sim/sim_win32.cpp $(DESKTOP_SIM_SRC) \
+	  -o $(BUILD)/desktop-sim/EnoaDesktop.exe -luser32 -lgdi32 -lshell32
+	@echo "==> $(BUILD)/desktop-sim/EnoaDesktop.exe"
+
 .PHONY: test-window-stack
 test-window-stack:
 	@mkdir -p $(BUILD)/tests
