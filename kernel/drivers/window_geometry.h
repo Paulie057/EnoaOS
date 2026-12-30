@@ -12,8 +12,10 @@ struct Rect {
 constexpr int clamp(int value,int lo,int hi) {
     return value<lo?lo:value>hi?hi:value;
 }
+// Windows-style shell: no top bar, one taskbar along the bottom edge.
+constexpr int TASKBAR_H = 48;
 constexpr Rect work_area(int width,int height) {
-    return {0,32,width,height>104?height-104:0};
+    return {0,0,width,height>TASKBAR_H?height-TASKBAR_H:0};
 }
 constexpr Rect fit(Rect r,Rect area) {
     r.w=clamp(r.w,0,area.w);

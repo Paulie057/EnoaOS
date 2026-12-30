@@ -987,7 +987,9 @@ void run_program(const char* line, bool background,bool experimental32=false,boo
     if (background) { kprintf("  [%d] %s bezi na pozadi\n", p->pid, p->name); return; }
     process::set_foreground(p);
     int code = process::wait(p);
+    bool fullscreen = console::program_hid_cursor();   // killed editors leave their frame behind
     console::reset_attributes();
+    if (code != 0 && fullscreen) console::clear();
     if (code == -130) kprintf("^C\n");
     kset_color(color::GREY); kprintf("  [%s skoncil s kodem %d]\n", name, code); kreset_color();
 }

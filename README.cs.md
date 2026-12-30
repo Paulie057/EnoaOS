@@ -8,7 +8,7 @@ UEFI · x86-64 · C++20 · Aurora Desktop
 
 [![CI](https://github.com/Paulie057/EnoaOS/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Paulie057/EnoaOS/actions/workflows/ci.yml)
 [![Source-available](https://img.shields.io/badge/license-source--available-orange)](LICENSE)
-[![Version](https://img.shields.io/badge/version-0.8.0%20Genesis-blue)](VERSION)
+[![Version](https://img.shields.io/badge/version-0.9.0%20Genesis-blue)](VERSION)
 
 [English](README.md) · [Architektura](docs/ARCHITECTURE.md) · [Sestavení](docs/BUILDING.md) · [Vydání](https://github.com/Paulie057/EnoaOS/releases) · [Roadmapa](docs/ROADMAP.md)
 
@@ -18,7 +18,7 @@ UEFI · x86-64 · C++20 · Aurora Desktop
 
 EnoaOS je nezávislý operační systém pro programování, vývoj her a každodenní práci. Má vlastní UEFI bootloader, kernel v C++20, ovladače, systémová volání a userspace; není postavený na kernelu Linuxu ani Windows. Knihovny třetích stran mají vlastní licence.
 
-Cílem je vývojářská pracovní stanice s nativními nástroji, spolehlivým hardwarem a integrovaným vývojem. **0.8.0 Genesis** je aktuální vývojová verze s prostředím Aurora. Jde o pre-alpha, nikoli systém pro produkční provoz.
+Cílem je vývojářská pracovní stanice s nativními nástroji, spolehlivým hardwarem a integrovaným vývojem. **0.9.0 Genesis** je aktuální vývojová verze s prostředím Aurora. Jde o pre-alpha, nikoli systém pro produkční provoz.
 
 > [!WARNING]
 > Instalátor smaže vybraný cílový disk. Začni ve virtuálním stroji. Fyzické testy prováděj pouze na postradatelném disku s odpojenými důležitými disky. Ani live režim nezaručuje, že jsou všechna úložiště jen pro čtení.

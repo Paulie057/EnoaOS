@@ -6,7 +6,64 @@ All notable changes to EnoaOS are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-12-16
+
+### Changed
+- Windows-style desktop shell: the top bar and the floating dock are replaced by one taskbar
+  along the bottom edge - Start on the left, pinned apps (Soubory, Terminál, Web, Studio) and
+  buttons for every open window (click: focus, minimize or restore), tray with network,
+  keyboard layout, clock and date, and a "show desktop" edge on the right.
+- Start menu opens above the Start button: pinned apps, system shortcuts, the signed-in user,
+  Odhlásit and Vypnout.
+- Windows behave like on Windows: flat caption buttons (red close), double-click on the title
+  maximizes/restores, dragging a maximized or snapped window restores it under the pointer,
+  caption buttons of background windows act on the first click.
+- Keyboard: the Windows key opens Start on release; Win+E Soubory, Win+D/Win+M show desktop,
+  Win+Up maximize, Win+Down restore/minimize, Win+Left/Right snap, Alt+Tab / Alt+Shift+Tab
+  window switcher, Alt+F4 close.
+
+### Fixed
+- `preview` listed the last directory entry over and over (end of directory was not detected).
+- A full-screen program stopped with Ctrl+C (Studio, `edit`) no longer leaves its screen in the
+  terminal.
+
 ### Added
+- Aurora desktop: Start dashboard, redesigned glass sign-in, Windows-style Start and taskbar
+  context menu, live Task Manager (Úlohy) and hardware-aware status tray, coordinated light
+  application surfaces, unified glass panels and smoother factory ribbons.
+- Retained window manager: z-ordered composition, focus, minimize/restore, maximize/restore
+  within the work area, resizing from the right and bottom edges with a preview, and Enoa Snap
+  (left/right halves, top-edge maximize, restore of the pre-drag bounds).
+- Personalization: independent login and desktop themes, bounded BMP wallpaper import.
+- Enoa Soubory: Aurora home dashboard with real profile folders and volume capacity, icon grid
+  next to list view, Windows-style user profiles (`/Users/<name>` with Czech folder labels),
+  quick access sidebar, live desktop icons from the profile with a context menu and dragging.
+- Per-user recycle bin (Koš) and Temp: verified copies with original paths, restore with
+  collision handling, confirmed empty-bin and Temp cleanup.
+- Native applications in Program Files: `apps`, `appinstall`, architecture-aware installation
+  (native x86_64 or x86 directory chosen from the validated ELF), launch by name.
+- EnoaK, the offline Czech desktop assistant: its own window, safe system queries, Studio build
+  context and confirmed settings actions; never runs arbitrary commands.
+- Enoa Studio: project chooser with C, Lua, Web and empty templates, native builds and launch
+  from the desktop and shell; startup HUD and welcome sound with a per-user opt-out.
+- Experimental native i386 (32-bit) programs: compatibility-mode GDT entries, `run32`, a minimal
+  `int 0x80` ABI with file descriptors and a freestanding i386 C SDK.
+- Experimental Windows compatibility (EWCL): read-only PE32/PE32+ inspection, DLL and function
+  import inventory (`peimports`), isolated PE mapping with base relocations and admin-only
+  `runwin` for narrow PE32 console programs with a KERNEL32 subset (console, regular files,
+  bounded `VirtualAlloc`/`VirtualFree`).
+- Audio: Intel ICH AC97 PCM playback with safe DMA teardown and a WAV parser; Intel HD Audio
+  discovery (controllers, codecs, widgets, pins, analog routes) and an opt-in emulated PCM DMA test.
+- Storage: native 4Kn GPT discovery and read-only FAT32/exFAT on 4Kn media; exFAT entry-set,
+  FAT-chain and initialized-length validation.
+- Hardware inventory: read-only physical hardware report, PCIe capability and link inventory,
+  ACPI platform profile and fixed power register inventory with the PM timer, modern Ethernet
+  adapter classification and link/DHCP states, I²C HID framing and a bounded DesignWare I²C core.
+- Enoa Security prototype: read-only SHA-512 signature scanner, native protection center,
+  Ed25519-authenticated definition databases with experimental A/B slot staging.
+- Scheduler CPU sampling (busy and idle ticks) and reproducible CPU/memory measurements;
+  fewer idle GUI wake-ups.
+- Control Center integration contract and short product codes (docs/CONTROL_CENTER.md).
 - Updates from the EnoaOS release catalog (api.enoaos.com): `update channel stable|beta|dev`,
   catalog filtering (published `.enu`, x86_64, matching key, `min_version`), the catalog's
   `automatic_install` respected; contract in docs/UPDATE_API.md.
@@ -436,7 +493,8 @@ Real PCs and laptops.
 - Kernel: framebuffer console, serial log, GDT/TSS, IDT with panic screen,
   bitmap physical memory manager, PIC, PIT, PS/2 keyboard, interactive shell.
 
-[Unreleased]: https://github.com/Paulie057/EnoaOS/compare/v0.6.0...HEAD
+[Unreleased]: https://github.com/Paulie057/EnoaOS/compare/v0.9.0...HEAD
+[0.9.0]: https://github.com/Paulie057/EnoaOS/compare/v0.8.0...v0.9.0
 [0.6.0]: https://github.com/Paulie057/EnoaOS/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/Paulie057/EnoaOS/compare/v0.4.1...v0.5.0
 [0.4.1]: https://github.com/Paulie057/EnoaOS/compare/v0.4.0...v0.4.1

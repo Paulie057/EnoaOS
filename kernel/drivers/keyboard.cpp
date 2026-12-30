@@ -18,6 +18,10 @@ volatile char buffer[BUF];
 volatile int head, tail;
 keyboard::Keymap keymap;
 WaitQueue readers;
+// Window-manager shortcuts wait here; readers hand them to the desktop.
+constexpr unsigned WM_BUF = 16;
+volatile uint32_t wm_keys[WM_BUF];
+volatile unsigned wm_head, wm_tail;
 
 const char* vt_sequence(uint32_t c) {
     switch (c) {
@@ -43,6 +47,11 @@ void deliver(uint8_t byte) {
     for (unsigned i = 0; i < n; i++) {
         if (codepoints[i] == 3 && process::foreground()) {
             process::request_kill(process::foreground()); return;
+        }
+        if (keyboard::is_wm_key(codepoints[i])) {
+            if ((wm_head + 1) % WM_BUF != wm_tail) { wm_keys[wm_head] = codepoints[i]; wm_head = (wm_head + 1) % WM_BUF; }
+            readers.wake_all();
+            continue;
         }
         if (const char* seq = vt_sequence(codepoints[i])) {   // navigation key: VT100 escape sequence
             for (const char* s = seq; *s; s++) text[len++] = *s;
@@ -92,6 +101,12 @@ int getchar_interruptible(volatile bool* abort,bool desktop_events) {
         mouse::Event e;
         while(mouse::poll(e)){IrqGuard g;int c=console::pointer_event(e.dx,e.dy,e.buttons);if(c && (c<256 || desktop_events))return c;}
         IrqGuard g;
+        while(wm_tail!=wm_head){
+            uint32_t k=wm_keys[wm_tail];wm_tail=(wm_tail+1)%WM_BUF;
+            int c=console::wm_command(k);
+            // Launch requests (Win+E) need the desktop shell; other shortcuts act directly.
+            if(c && desktop_events)return c;
+        }
         if(head!=tail){char c=buffer[tail];tail=(tail+1)%BUF;return (uint8_t)c;}
         if(abort&&*abort)return -1;
         if(mouse::pending())continue;

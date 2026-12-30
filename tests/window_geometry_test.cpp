@@ -13,7 +13,7 @@ int main() {
         const auto original=p.box(area);
         p.toggle();
         auto max=p.box(area);
-        assert(max.x==0 && max.y==32 && max.w==w && max.h==h-104);
+        assert(max.x==0 && max.y==0 && max.w==w && max.h==h-TASKBAR_H);
         p.move(100,100,area);
         p.toggle();
         auto restored=p.box(area);

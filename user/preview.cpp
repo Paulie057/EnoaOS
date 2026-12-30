@@ -100,7 +100,7 @@ void listing(int fd, const char* fs_path, const char* url, bool head) {
                      "<h2>%s</h2>\n", url, url);
     if (strcmp(url, "/")) n += snprintf(page + n, 65536 - n, "<a href=\"../\">..</a>\n");
     sys::DirEntry e;
-    for (uint64_t i = 0; readdir(fs_path, i, &e) >= 0 && n < 65000; i++)
+    for (uint64_t i = 0; readdir(fs_path, i, &e) > 0 && n < 65000; i++)
         n += snprintf(page + n, 65536 - n, "<a href=\"%s%s\">%s%s</a>\n", e.name, e.is_dir ? "/" : "", e.name, e.is_dir ? "/" : "");
     char hdr[480];
     int hl = snprintf(hdr, sizeof hdr, "HTTP/1.0 200 OK\r\nContent-Type: text/html; charset=utf-8\r\n"

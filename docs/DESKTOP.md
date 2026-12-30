@@ -4,6 +4,34 @@ První verze desktopu používá vlastní framebuffer a bitmapový font. Má tap
 horní stavový panel, spodní lištu a jedno okno **Enoa Terminalu** s vlastním
 shellem EnoaOS. Nevyžaduje externí desktop ani příkazový interpret.
 
+## 0.9: ovládání jako ve Windows
+
+Od 0.9 se plocha ovládá jako Windows, vzhled zůstává Aurora. Horní lišta a dok
+zmizely; vše je v **hlavním panelu** dole:
+
+- **Start** vlevo otevře nabídku nad tlačítkem: připnuté aplikace, Systém
+  (Nastavení, Správce úloh, Enoa Security), přihlášený uživatel, Odhlásit, Vypnout.
+- **Tlačítka aplikací**: připnuté Soubory, Terminál, Web a Studio, za nimi každé
+  další otevřené okno. Klik spustí aplikaci, přepne na její okno, nebo okno
+  minimalizuje, když už je v popředí. Proužek pod ikonou = běží, delší = v popředí.
+- **Oznamovací oblast** vpravo: síť (klik otevře stav sítě), CZ/US (Nastavení),
+  čas a datum. Úplně vpravo je okraj **Zobrazit plochu** (druhý klik okna vrátí).
+- Pravé tlačítko na panelu: Správce úloh a Nastavení.
+
+Okna mají plochá tlačítka minimalizovat / maximalizovat / zavřít (zavřít je při
+najetí červené). Dvojklik na titulek okno maximalizuje nebo obnoví, přetažení
+maximalizovaného okna ho obnoví pod kurzorem, přetažení k okraji ho přichytí.
+
+| Zkratka | Akce |
+|---|---|
+| Win (puštění) | Start |
+| Win+E | Soubory |
+| Win+D, Win+M | Zobrazit plochu / vrátit okna |
+| Win+↑ / Win+↓ | Maximalizovat / obnovit, pak minimalizovat |
+| Win+← / Win+→ | Přichytit k levé / pravé polovině |
+| Alt+Tab, Alt+Shift+Tab | Přepínač oken (puštěním Alt se přepne) |
+| Alt+F4 | Zavřít okno v popředí |
+
 Průvodce prvním spuštěním a přihlášení se zobrazují v terminálu. Po přihlášení
 se otevře plocha. V live ISO zůstává terminál otevřený s pokyny k instalaci.
 

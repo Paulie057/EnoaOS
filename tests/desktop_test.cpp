@@ -51,7 +51,7 @@ static void check_mode(uint32_t w, uint32_t h, uint32_t format) {
         console::select_item(1); assert(console::selected_item() == 1);
         console::show_settings("US QWERTY", "aurora", "EnoaSoft");
         auto before_version=pixels;
-        console::show_settings("US QWERTY", "aurora", "EnoaSoft", "0.8.0 Genesis");
+        console::show_settings("US QWERTY", "aurora", "EnoaSoft", "0.9.0 Genesis");
         if(w>=532) assert(pixels!=before_version);
         assert(console::selected_item() == 1); // refresh keeps keyboard focus
         console::close_focused(); assert(console::terminal_visible());
@@ -142,9 +142,9 @@ static void check_interaction(uint32_t w, uint32_t h) {
     console::putc('X');
     assert(pixels==after_clear); // Clear must also reset deferred wrap.
     console::show_settings("CZ QWERTZ","default","Free");
-    unsigned sw=w>=800?640:w-32, sx=(w-sw)/2, sy=h>=320?44:36;
+    unsigned sw=w>=800?640:w-32, sx=(w-sw)/2, sy=h>=320?32:12;
     console::pointer_event(-2000,-2000,0);
-    console::pointer_event(sx+sw-22,sy+16,1);
+    console::pointer_event(sx+sw-23,sy+16,1);
     assert(console::overlay()==console::Overlay::None && console::terminal_visible());
     console::pointer_event(0,0,0);
     console::pointer_event(-2000,-2000,0);
@@ -155,7 +155,7 @@ static void check_interaction(uint32_t w, uint32_t h) {
     console::show_files("/",&row,1,0,"xA","");
     const auto ascii=pixels;
     console::show_files("/",&row,1,0,"  ","");
-    const unsigned x=(w>=800?80:16)+24, y=48+112;
+    const unsigned x=(w>=800?80:16)+24, y=24+112;
     bool different=false, nonempty=false, second_nonempty=false;
     for(unsigned dy=0;dy<16;dy++)for(unsigned dx=0;dx<8;dx++){
         unsigned i=16+(y+dy)*pitch+x+dx;
@@ -209,25 +209,25 @@ static void check_window_composition() {
     assert(console::overlay()==console::Overlay::Settings && console::selected_item()==1);
     // Move Settings, then use its relocated controls.
     console::pointer_event(-2000,-2000,0);
-    console::pointer_event(350,58,1);
+    console::pointer_event(350,48,1);
     console::pointer_event(80,50,1);
     console::pointer_event(0,0,0);
-    assert(click(420,94+82)=='\n');
+    assert(click(420,82+82)=='\n');
     assert(console::selected_item()==0);
-    assert(click(400+640-22,94+16)==0);
+    assert(click(400+640-23,82+16)==0);
     assert(console::overlay()==console::Overlay::Files);
     assert(!console::activate_window(console::Overlay::Settings));
 
     console::show_browser("enoa:start","Test","",false,0);
     console::pointer_event(-2000,-2000,0);
-    console::pointer_event(250,56,1);
+    console::pointer_event(250,30,1);
     console::pointer_event(60,10,1);
     console::pointer_event(0,0,0);
-    assert(click(380,96)==12); // relocated browser address bar
-    assert(click(280+840-90,52+16)==0); // minimize via title button
+    assert(click(380,70)==12); // relocated browser address bar
+    assert(click(280+840-115,26+16)==0); // minimize via title button
     assert(console::overlay()==console::Overlay::Files);
     assert(console::activate_window(console::Overlay::Browser));
-    assert(click(280+840-22,52+16)==0);
+    assert(click(280+840-23,26+16)==0);
     assert(console::overlay()==console::Overlay::Files);
     console::show_terminal(false);
     assert(!console::terminal_visible());
@@ -250,10 +250,10 @@ static void check_resize() {
     console::write("retained text");
     console::pointer_enable();
     unsigned cols=console::cols(),rows=console::rows();
-    int tw=1152,th=592;
-    // The normal Terminal rectangle at 1280x800 is x=64,y=64,w=1152,h=592.
+    int tw=1152,th=640;
+    // The normal Terminal rectangle at 1280x800 is x=64,y=40,w=1152,h=640.
     console::pointer_event(-2000,-2000,0);
-    console::pointer_event(64+tw-2,64+th-2,1);
+    console::pointer_event(64+tw-2,40+th-2,1);
     console::pointer_event(-160,-96,1);
     assert(console::cols()==cols && console::rows()==rows); // preview only
     console::pointer_event(0,0,0);
@@ -285,23 +285,23 @@ static void check_desktop_items() {
         return event?event:released;
     };
     console::FileRow picked{};
-    assert(click(56,510)==0);
+    assert(click(56,480)==0);
     assert(!console::take_desktop_item(picked));
-    assert(click(56,510)==console::DesktopOpen);
+    assert(click(56,480)==console::DesktopOpen);
     assert(console::take_desktop_item(picked) && picked.dir);
     assert(!console::take_desktop_item(picked));
     // Move the first icon from slot 5 to the next column, without opening.
     console::pointer_event(-2000,-2000,0);
-    console::pointer_event(56,510,1);
+    console::pointer_event(56,480,1);
     console::pointer_event(92,-440,1);
     assert(console::pointer_event(0,0,0)==0);
     assert(!console::take_desktop_item(picked));
-    assert(click(56,510)==0);
+    assert(click(56,480)==0);
     assert(click(148,70)==0);
     assert(click(148,70)==console::DesktopOpen);
     assert(console::take_desktop_item(picked)&&picked.dir);
-    assert(click(56,598)==0);
-    assert(click(56,598)==console::DesktopOpen);
+    assert(click(56,570)==0);
+    assert(click(56,570)==console::DesktopOpen);
     assert(console::take_desktop_item(picked) && !picked.dir);
     assert(click(500,400,2)==0);
     assert(click(520,420)==console::DesktopFolder);
@@ -316,9 +316,9 @@ static void check_desktop_items() {
     assert(click(500,400,2)==0);
     assert(click(300,300)==0);
     console::show_login("test",0,false,"");
-    assert(click(56,510)==0 && !console::take_desktop_item(picked));
+    assert(click(56,480)==0 && !console::take_desktop_item(picked));
     console::show_terminal(true);console::show_terminal(false);
-    assert(click(56,510)==0 && !console::take_desktop_item(picked));
+    assert(click(56,480)==0 && !console::take_desktop_item(picked));
     for(unsigned y=0;y<h;y++)for(unsigned x=w;x<pitch;x++)assert(p[16+y*pitch+x]==guard);
     for(unsigned i=0;i<16;i++){assert(p[i]==guard);assert(p[16+pitch*h+i]==guard);}
 }
@@ -340,25 +340,23 @@ static void check_files_grid_and_animation(){
     console::FileRow entries[]={{"Desktop",true},{"Documents",true},{"test.txt",false}};
     console::show_files("/Users/demo",entries,3,0,"","test",nullptr,true);
     auto list=p;
-    assert(click(1160,132)==0); // icon-grid toggle
+    assert(click(1160,108)==0); // icon-grid toggle
     assert(p!=list);
-    assert(click(436,180)==25); // second grid cell
+    assert(click(436,156)==25); // second grid cell
     assert(console::picked_file()==1);
-    assert(click(630,100)==console::FileTrash);
+    assert(click(630,76)==console::FileTrash);
     console::show_files("/Users/demo/Trash",entries,3,0,"","test",nullptr,false,true);
-    assert(click(330,100)==console::FileRestore);
-    assert(click(400,100)==console::FileDelete);
+    assert(click(330,76)==console::FileRestore);
+    assert(click(400,76)==console::FileDelete);
     console::show_files("/Users/demo/Temp",entries,3,0,"","test",nullptr,false,false,true);
-    assert(click(330,100)==console::FileDelete);
+    assert(click(330,76)==console::FileDelete);
     console::show_terminal(false);
+    // The taskbar has no idle animation: hovering repaints once, ticks change nothing.
     console::pointer_event(-2000,-2000,0);
-    console::pointer_event(439,760,0);
-    const auto dock=p;
-    console::animation_tick();
-    assert(p!=dock);
-    for(int i=0;i<4;i++)console::animation_tick();
+    console::pointer_event(70,775,0);
     const auto steady=p;
     console::animation_tick();assert(p==steady);
+    assert(!console::animation_pending());
     console::toggle_start();
     const auto first=p;
     console::animation_tick();assert(p!=first);
@@ -384,12 +382,12 @@ static void check_snap() {
         console::pointer_event(0,0,0);
     };
     unsigned cols=console::cols(),rows=console::rows();
-    gesture(140,80,0,200);
+    gesture(140,56,0,200);
     assert(console::cols()==(w/2-16)/8 && console::rows()>=rows);
     console::FileRow entry{};
     entry.name[0]='A';entry.dir=true;
     console::show_files("/Users/demo/Projects",&entry,1,0,"","test");
-    gesture(140,64,w-1,200);
+    gesture(140,40,w-1,200);
     assert(console::overlay()==console::Overlay::Files);
     // Each half can be focused independently.
     gesture(100,160,100,160);
@@ -402,7 +400,7 @@ static void check_snap() {
     console::toggle_maximize_focused();
     assert(console::cols()==cols && console::rows()==rows);
     // A top-edge drag maximizes, then restores normal geometry.
-    gesture(140,80,640,12);
+    gesture(140,56,640,12);
     assert(console::cols()==(w-16)/8);
     console::toggle_maximize_focused();
     assert(console::cols()==cols && console::rows()==rows);
@@ -464,10 +462,10 @@ static void check_maximize(unsigned w,unsigned h,unsigned format) {
         console::pointer_event(0,0,0);
         return key;
     };
-    unsigned sw=w>=800?640:w-32, sx=(w-sw)/2, sy=h>=320?44:36;
-    assert(click(sx+sw-56,sy+16)==0);
-    assert(click(w-56,48)==0); // restore from maximized title bar
-    assert(click(sx+sw-22,sy+16)==0);
+    unsigned sw=w>=800?640:w-32, sx=(w-sw)/2, sy=h>=320?32:12;
+    assert(click(sx+sw-69,sy+16)==0);   // maximize caption button
+    assert(click(w-69,16)==0);          // restore from the maximized title bar
+    assert(click(sx+sw-23,sy+16)==0);   // close
     assert(console::terminal_visible());
     for(unsigned y=0;y<h;y++)for(unsigned x=w;x<pitch;x++)assert(p[16+y*pitch+x]==guard);
     for(unsigned i=0;i<16;i++){assert(p[i]==guard);assert(p[16+pitch*h+i]==guard);}
@@ -489,8 +487,8 @@ static void check_assistant(unsigned w,unsigned h){
     assert(console::activate_window(console::Overlay::Assistant));
     console::toggle_maximize_focused();console::toggle_maximize_focused();
     console::pointer_enable();
-    int jw=w>=800?640:w-32,jh=int(h)-104>=340?340:int(h)-104;
-    int x=(int(w)-jw)/2,y=32+(int(h)-104-jh)/2;
+    int jw=w>=800?640:w-32,jh=int(h)-48>=340?340:int(h)-48;
+    int x=(int(w)-jw)/2,y=(int(h)-48-jh)/2;
     console::pointer_event(-2000,-2000,0);
     assert(console::pointer_event(x+16+10,y+jh-30,1)==console::AssistantVersion);
     console::pointer_event(0,0,0);

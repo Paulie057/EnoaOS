@@ -50,3 +50,6 @@ uint64_t uptime_us() {
 void set_second_hook(void (*fn)()) { second_hook = fn; }
 
 }
+
+// Clock for the desktop (double-click timing); console.cpp references it weakly.
+extern "C" uint64_t enoa_uptime_ms() { return timer::uptime_ms(); }

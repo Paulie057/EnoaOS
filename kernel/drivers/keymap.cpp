@@ -96,13 +96,41 @@ unsigned Keymap::feed(uint8_t sc, uint32_t out[2]) {
     if (!ext && code == 0x36) { right_shift_ = !release; return 0; }
     if (code == 0x1D) { (ext ? right_ctrl_ : left_ctrl_) = !release; return 0; }
     if (ext && code == 0x38) { altgr_ = !release; return 0; }
-    if (!ext && code == 0x38) { left_alt_ = !release; return 0; }
+    if (!ext && code == 0x38) {
+        left_alt_ = !release;
+        if (release && switching_) { switching_ = false; out[0] = KEY_WM_SWITCH_DONE; return 1; }
+        return 0;
+    }
+    // Windows key: alone it opens Start when released; held, it starts a shortcut.
+    if (ext && (code == 0x5B || code == 0x5C)) {
+        if (!release) { if (!gui_) gui_combo_ = false; gui_ = true; return 0; }
+        gui_ = false;
+        if (!gui_combo_) { out[0] = 31; return 1; }
+        return 0;
+    }
     if (!ext && code == 0x3A) {
         if (!release && !caps_down_) caps_ = !caps_;
         caps_down_ = !release;
         return 0;
     }
     if (release) return 0;
+    if (gui_) {
+        gui_combo_ = true;
+        uint32_t wm = 0;
+        if (ext) switch (code) {
+            case 0x48: wm = KEY_WM_MAXIMIZE; break;   case 0x50: wm = KEY_WM_RESTORE; break;
+            case 0x4B: wm = KEY_WM_SNAP_LEFT; break;  case 0x4D: wm = KEY_WM_SNAP_RIGHT; break;
+        } else switch (code) {
+            case 0x20: case 0x32: wm = KEY_WM_DESKTOP; break;   // D, M
+            case 0x12: wm = KEY_WM_FILES; break;                // E
+        }
+        if (wm) { out[0] = wm; return 1; }
+        return 0;                                               // other Win combinations are reserved
+    }
+    if (left_alt_ && !altgr_ && !(left_ctrl_ || right_ctrl_) && !ext) {
+        if (code == 0x0F) { switching_ = true; out[0] = (left_shift_ || right_shift_) ? KEY_WM_SWITCH_BACK : KEY_WM_SWITCH; return 1; }
+        if (code == 0x3E) { out[0] = KEY_WM_CLOSE; return 1; }
+    }
     // Available during login too; choosing a layout does not depend on the
     // current mapping or require entering a command with the wrong layout.
     if (!ext && left_alt_ && (left_ctrl_ || right_ctrl_)) {
@@ -122,7 +150,6 @@ unsigned Keymap::feed(uint8_t sc, uint32_t out[2]) {
         case 0x52: c = KEY_INSERT; break;   case 0x53: c = KEY_DELETE; break;
         }
         if (c >= KEY_UP) { out[0] = c; return 1; }   // no Caps Lock, Ctrl or dead keys for these
-        if (code == 0x5B || code == 0x5C) c = 31; // Super / Windows: Start
     } else if (layout_ == Layout::CZ) {
         c = altgr_ ? altgr(code) : (shift ? CZ_SHIFT[code] : CZ[code]);
         if (code == 0x56 && !altgr_) c = shift ? '|' : '\\';

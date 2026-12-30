@@ -16,6 +16,7 @@ void clear();
 void set_fg(uint32_t rgb);
 void set_status(const char* left, const char* right);
 void draw_cursor(bool on);
+bool program_hid_cursor();             // a full-screen program left the cursor hidden
 void reset_attributes();                 // drop ANSI colors/modes a program left set
 uint32_t cols();
 uint32_t rows();
@@ -100,6 +101,9 @@ bool files_home_visible();
 unsigned picked_file();
 void set_file_icon_view(bool enabled);
 int pointer_event(int dx,int dy,uint8_t buttons);
+// Window-manager shortcut (keyboard::KEY_WM_*): acts on the desktop; returns a
+// key for the shell when it must launch something (Win+E -> Files), else 0.
+int wm_command(uint32_t key);
 void pointer_enable();
 void set_input_layout(bool cz);
 bool browser_can_scroll();

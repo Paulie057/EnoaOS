@@ -8,7 +8,7 @@ UEFI · x86-64 · C++20 · Aurora Desktop
 
 [![CI](https://github.com/Paulie057/EnoaOS/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Paulie057/EnoaOS/actions/workflows/ci.yml)
 [![Source-available](https://img.shields.io/badge/license-source--available-orange)](LICENSE)
-[![Version](https://img.shields.io/badge/version-0.8.0%20Genesis-blue)](VERSION)
+[![Version](https://img.shields.io/badge/version-0.9.0%20Genesis-blue)](VERSION)
 
 [Česky](README.cs.md) · [Architecture](docs/ARCHITECTURE.md) · [Build guide](docs/BUILDING.md) · [Releases](https://github.com/Paulie057/EnoaOS/releases) · [Roadmap](docs/ROADMAP.md)
 
@@ -18,7 +18,7 @@ UEFI · x86-64 · C++20 · Aurora Desktop
 
 EnoaOS is a native operating system for software development, games and everyday desktop productivity. It uses its own UEFI loader, C++ kernel, device drivers, system-call ABI and userspace rather than the Linux or Windows kernel. Third-party libraries retain their own licenses.
 
-The goal is a complete developer workstation with native tooling, reliable hardware support and integrated development workflows. **0.8.0 Genesis** is the current development version, with Aurora as its evolving desktop environment. This is pre-alpha software, not a production-ready release.
+The goal is a complete developer workstation with native tooling, reliable hardware support and integrated development workflows. **0.9.0 Genesis** is the current development version, with Aurora as its evolving desktop environment. This is pre-alpha software, not a production-ready release.
 
 > [!WARNING]
 > The installer erases the selected target disk. Start with a VM. Physical tests should use a dedicated spare computer and expendable storage, with important drives disconnected. Live mode does not guarantee all attached disks are read-only.

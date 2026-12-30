@@ -45,7 +45,16 @@ int main() {
     none(map, 0xE0); none(map, 0x2A); key(map, 0x10, 'q');
     none(map, 0xE1); for (uint8_t sc : {0x1D,0x45,0xE1,0x9D,0xC5}) none(map, sc);
     key(map, 0x10, 'q');
-    none(map, 0xE0); key(map, 0x5B, 31); // Start key
+    // Windows key: Start opens on release, combinations never open it.
+    none(map, 0xE0); none(map, 0x5B); none(map, 0xE0); key(map, 0xDB, 31);
+    none(map, 0xE0); none(map, 0x5B); key(map, 0x12, keyboard::KEY_WM_FILES); none(map, 0x92);
+    none(map, 0xE0); key(map, 0x48, keyboard::KEY_WM_MAXIMIZE); none(map, 0xE0); none(map, 0xC8);
+    key(map, 0x20, keyboard::KEY_WM_DESKTOP); none(map, 0x1E); none(map, 0xE0); none(map, 0xDB);
+    key(map, 0x12, 'e');
+    // Alt+Tab cycles; releasing Alt commits the switch. Alt+F4 closes.
+    none(map, 0x38); key(map, 0x0F, keyboard::KEY_WM_SWITCH); key(map, 0x0F, keyboard::KEY_WM_SWITCH);
+    key(map, 0xB8, keyboard::KEY_WM_SWITCH_DONE);
+    none(map, 0x38); key(map, 0x3E, keyboard::KEY_WM_CLOSE); none(map, 0xB8);
     key(map, 0x3B, 31); key(map, 0x3C, 30); // F1 / F2
     none(map, 0xE0); key(map, 0x48, keyboard::KEY_UP); none(map, 0xE0); key(map, 0x50, keyboard::KEY_DOWN);
     none(map, 0xE0); key(map, 0x4B, keyboard::KEY_LEFT); none(map, 0xE0); key(map, 0x53, keyboard::KEY_DELETE);
