@@ -6,6 +6,16 @@ All notable changes to EnoaOS are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed
+- The desktop has its own folder `desktop/` (docs/DESKTOP_ARCHITECTURE.md, phase 1a):
+  `kernel/drivers/console.cpp` is split into `core/`, `gfx/`, `term/`, `wm/`, `shell/` and
+  `apps/` with shared state in `desktop/internal.h`; `window_stack.h` and `window_geometry.h`
+  moved to `desktop/wm/`. No change in behaviour (screenshots are byte-identical).
+
+### Added
+- Desktop simulator for the PC: `make desktop-sim-win` (EnoaDesktop.exe for Windows) and
+  `make desktop-sim-test` (headless scenario with screenshots).
+
 ## [0.9.0] - 2026-12-16
 
 ### Changed

@@ -19,6 +19,9 @@
 #include <vector>
 #include "session.h"
 
+// Clock for double-click detection (the kernel provides it in EnoaOS).
+extern "C" uint64_t enoa_uptime_ms() { return GetTickCount64(); }
+
 namespace {
 unsigned W = 1280, H = 800;
 std::vector<uint32_t> pixels;

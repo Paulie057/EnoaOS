@@ -31,7 +31,9 @@ BOOT_EFI := $(BUILD)/BOOTX64.EFI
 # ---- kernel: ELF64, higher half ----
 KERNEL_CXXFLAGS := $(COMMON_FLAGS) -DENOA_VERSION='"$(VERSION)"' -target x86_64-unknown-none-elf -mcmodel=kernel -fno-pic -fno-pie \
                    -mgeneral-regs-only -fno-omit-frame-pointer -Ikernel -I$(BUILD)/gen
-KERNEL_CPP := $(shell find kernel -name '*.cpp')
+# The desktop (docs/DESKTOP_ARCHITECTURE.md) is linked into the kernel; desktop/sim is PC-only.
+DESKTOP_CPP := $(shell find desktop -name '*.cpp' -not -path 'desktop/sim/*')
+KERNEL_CPP := $(shell find kernel -name '*.cpp') $(DESKTOP_CPP)
 KERNEL_ASM := $(shell find kernel -name '*.asm')
 KERNEL_OBJ := $(KERNEL_CPP:%.cpp=$(BUILD)/%.o) $(KERNEL_ASM:%.asm=$(BUILD)/%.asm.o)
 KERNEL_ELF := $(BUILD)/kernel.elf
@@ -181,7 +183,7 @@ DISPLAY_FONT_INC := $(BUILD)/gen/display-font.inc
 BODY_FONT_INC := $(BUILD)/gen/body-font.inc
 DISPLAY_FONT_TTF ?= /usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf
 UI_FONT_TTF ?= /usr/share/fonts/truetype/dejavu/DejaVuSans.ttf
-$(BUILD)/kernel/drivers/console.o test-desktop test-windows test-dock: $(ICON_INC) $(UI_FONT_INC) $(DISPLAY_FONT_INC) $(BODY_FONT_INC)
+$(DESKTOP_CPP:%.cpp=$(BUILD)/%.o) test-desktop test-windows test-dock desktop-sim-test desktop-sim-win: $(ICON_INC) $(UI_FONT_INC) $(DISPLAY_FONT_INC) $(BODY_FONT_INC)
 
 $(UI_FONT_INC): tools/mkuifont.py tools/mkfont.py common/utf8.h
 	@mkdir -p $(dir $@)
@@ -219,6 +221,10 @@ $(SECURITY_DEFS_KEY_INC): force-security-key tools/mk-security-key.py $(SECURITY
 $(BUILD)/kernel/shell.o: $(SECURITY_DEFS_KEY_INC)
 
 $(BUILD)/kernel/%.o: kernel/%.cpp $(FONT_INC) $(PUBKEY_INC) $(UPDATE_PUBKEY_INC) VERSION
+	@mkdir -p $(dir $@)
+	$(CXX) $(KERNEL_CXXFLAGS) -MMD -MP -c $< -o $@
+
+$(BUILD)/desktop/%.o: desktop/%.cpp $(FONT_INC) VERSION
 	@mkdir -p $(dir $@)
 	$(CXX) $(KERNEL_CXXFLAGS) -MMD -MP -c $< -o $@
 
@@ -505,7 +511,7 @@ test-crypto: tests/crypto_test.cpp kernel/lib/ed25519.cpp kernel/lib/ed25519.h
 
 # ---------------------------------------------------------- desktop simulator
 # The real desktop code on the PC (docs/DESKTOP_ARCHITECTURE.md, desktop/README.md).
-DESKTOP_SIM_SRC := desktop/sim/session.cpp kernel/drivers/console.cpp kernel/drivers/keymap.cpp
+DESKTOP_SIM_SRC := desktop/sim/session.cpp $(DESKTOP_CPP) kernel/drivers/keymap.cpp
 DESKTOP_SIM_GEN := $(FONT_INC) $(ICON_INC) $(UI_FONT_INC) $(DISPLAY_FONT_INC) $(BODY_FONT_INC)
 MINGW_CXX ?= x86_64-w64-mingw32-g++
 .PHONY: desktop-sim-test desktop-sim-win
@@ -570,7 +576,7 @@ test-wav:
 # Host-side desktop rendering tests (no QEMU needed).
 test-desktop: $(FONT_INC) test-exfat-entry test-exfat-stream test-pci-caps test-hda-probe test-ethernet-dma test-platform-acpi test-firmware-validation test-pci-config test-nvme-limits test-xhci-limits test-wallpaper-bmp test-window-stack test-window-geometry test-assistant test-elf-image test-pe-image test-wav test-security-scan test-boot-volume test-pci-config-smp test-network-pci test-acpi-shutdown test-i2c-hid test-dw-i2c test-security-defs test-product-code
 	@mkdir -p $(BUILD)/tests
-	$(CXX) -std=c++20 -O2 -Wall -Wextra -I$(BUILD)/gen tests/desktop_test.cpp kernel/drivers/console.cpp -o $(BUILD)/tests/desktop_test
+	$(CXX) -std=c++20 -O2 -Wall -Wextra -I$(BUILD)/gen tests/desktop_test.cpp $(DESKTOP_CPP) -o $(BUILD)/tests/desktop_test
 	$(BUILD)/tests/desktop_test
 
 # Host-side PS/2 layout and UTF-8 tests.
@@ -650,14 +656,14 @@ test-mouse:
 
 test-windows: $(FONT_INC)
 	@mkdir -p $(BUILD)/tests
-	$(CXX) -std=c++20 -O2 -I$(BUILD)/gen tests/window_test.cpp kernel/drivers/console.cpp -o $(BUILD)/tests/window_test
+	$(CXX) -std=c++20 -O2 -I$(BUILD)/gen tests/window_test.cpp $(DESKTOP_CPP) -o $(BUILD)/tests/window_test
 	$(BUILD)/tests/window_test
 	$(CXX) -std=c++20 -O2 -DENOA_HOST_TEST tests/exclusive_test.cpp kernel/fs/vfs.cpp -o $(BUILD)/tests/exclusive_test
 	$(BUILD)/tests/exclusive_test
 
 test-dock: $(FONT_INC)
 	@mkdir -p $(BUILD)/tests
-	$(CXX) -std=c++20 -O2 -I$(BUILD)/gen tests/dock_test.cpp kernel/drivers/console.cpp -o $(BUILD)/tests/dock_test
+	$(CXX) -std=c++20 -O2 -I$(BUILD)/gen tests/dock_test.cpp $(DESKTOP_CPP) -o $(BUILD)/tests/dock_test
 	$(BUILD)/tests/dock_test
 
 .PHONY: test-web test-network test-online test-update-online test-sockets test-usb test-pc test-exfat test-smp test-edit test-lua

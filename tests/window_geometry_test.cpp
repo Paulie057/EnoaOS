@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-EnoaSoft-Source-Available
 // Copyright (c) 2026 EnoaSoft. All rights reserved.
-#include "../kernel/drivers/window_geometry.h"
+#include "../desktop/wm/window_geometry.h"
 #include <cassert>
 #include <cstdio>
 

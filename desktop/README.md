@@ -1,11 +1,22 @@
 # Enoa Desktop
 
 Plocha EnoaOS: panel úloh, Start, správce oken a (zatím) zobrazení aplikací.
+
+| Složka | |
+|---|---|
+| `internal.h` | sdílený stav a pomocné funkce (namespace `desk`) |
+| `core/` | stav, inicializace framebufferu |
+| `gfx/` | pixely, kreslení, fonty, ikony |
+| `term/` | terminál: textová mřížka, ANSI |
+| `wm/` | správce oken, titulky, Alt+Tab, kompozitor, myš |
+| `shell/` | panel úloh, Start, plocha, přihlášení |
+| `apps/` | okna aplikací (do fáze 3) |
+| `sim/` | simulátor na PC (není součástí kernelu) |
 Plán oddělení od kernelu je v [docs/DESKTOP_ARCHITECTURE.md](../docs/DESKTOP_ARCHITECTURE.md).
 
 ## Simulátor na PC
 
-Skutečný kód plochy (`kernel/drivers/console.cpp`, od fáze 1 `desktop/`) běží
+Skutečný kód plochy (`desktop/`) běží
 v okně na Windows. EnoaOS není potřeba bootovat.
 
 ```sh

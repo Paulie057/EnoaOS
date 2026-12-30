@@ -6,6 +6,10 @@ import argparse, hashlib, json, pathlib, re, shutil, subprocess, sys, os
 from PIL import Image
 from urllib.parse import urlparse
 
+def desktop_sources():
+    """Desktop renderer sources (docs/DESKTOP_ARCHITECTURE.md), without the PC simulator."""
+    return sorted(str(p) for p in pathlib.Path("desktop").rglob("*.cpp") if "sim" not in p.parts)
+
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--iso",required=True)
@@ -35,7 +39,7 @@ def main():
             target.parent.mkdir(parents=True,exist_ok=True); shutil.copyfile(source,target)
     renderer=pathlib.Path("build/render-preview")
     subprocess.run([os.environ.get("CXX","clang++"),"-std=c++20","-O2","-Ibuild/gen",
-                    "tools/render-preview.cpp","kernel/drivers/console.cpp","-o",str(renderer)],check=True)
+                    "tools/render-preview.cpp",*desktop_sources(),"-o",str(renderer)],check=True)
     ppm=out/"assets/login.ppm"
     subprocess.run([str(renderer.resolve()),str(ppm)],check=True)
     with Image.open(ppm) as image: image.save(out/"assets/login.png")

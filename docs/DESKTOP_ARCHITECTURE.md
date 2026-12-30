@@ -11,9 +11,9 @@ Celá plocha běží v kernelu:
 
 | Soubor | Co dělá dnes |
 |---|---|
-| `kernel/drivers/console.cpp` (~120 KB) | textový terminál + framebuffer + kompozitor, panel úloh, Start, okna, kreslení všech aplikací |
+| `kernel/drivers/console.cpp` (~120 KB, do 0.9.0) | textový terminál + framebuffer + kompozitor, panel úloh, Start, okna, kreslení všech aplikací |
 | `kernel/shell.cpp` (~130 KB) | příkazová řádka + logika plochy (`desktop_input`, `desktop_action`), Soubory, Web, Nastavení, … |
-| `kernel/drivers/window_stack.h`, `window_geometry.h` | pořadí oken, umístění, přichycení |
+| `kernel/drivers/window_stack.h`, `window_geometry.h` (dnes `desktop/wm/`) | pořadí oken, umístění, přichycení |
 
 Programy v userspace mají pro grafiku jen syscall `FB_FILL`; chybí sdílená
 paměť, okna, roury i `fork`. Pád kódu plochy je pád kernelu.
@@ -48,26 +48,38 @@ dwm.exe + explorer.exe, aplikace ≈ samostatné procesy s okny.
 - Logika sezení (`desktop/sim/session.cpp`) je zatím **kopie** části
   `kernel/shell.cpp`; fáze 1 ji nahradí sdíleným kódem.
 
-### Fáze 1 – plocha jako modul (v kernelu, ale oddělená)
+### Fáze 1a – kód plochy ve složce `desktop/` (hotovo)
 
-Přesun kódu z `console.cpp` a `shell.cpp` do `desktop/`, bez změny chování:
+`kernel/drivers/console.cpp` (2 600 řádků v jednom souboru) je rozdělený do
+`desktop/` bez změny chování – snímky obrazovky před a po jsou bajtově shodné:
 
 | Složka | Obsah |
 |---|---|
-| `desktop/gfx/` | kreslení (obdélníky, zaoblení, stíny, průhlednost), fonty, ikony, tapety |
-| `desktop/wm/` | správce oken: pořadí, umístění, přichycení, titulky, Alt+Tab, kompozice |
-| `desktop/shell/` | panel úloh, Start, ikony plochy, oznamovací oblast, sezení (dnešní `desktop_input`/`desktop_action`) |
-| `desktop/apps/` | dočasně: zobrazení Souborů, Webu, Nastavení, Úloh, … (do fáze 3) |
-| `desktop/platform.h` | **jediné rozhraní** k systému: výpis složky, čtení souboru, mkdir, koš, uživatel, síť, čas, rozložení klávesnice, vypnutí |
+| `desktop/internal.h` | sdílený stav a pomocné funkce plochy (namespace `desk`) |
+| `desktop/core/` | stav (framebuffer, okna, data aplikací), inicializace |
+| `desktop/gfx/` | pixely a ukazatel, kreslení (text, tapety, zaoblení, stíny), fonty, ikony |
+| `desktop/term/` | textová mřížka terminálu, ANSI sekvence, `console::write` |
+| `desktop/wm/` | správce oken: rozložení, titulky, Alt+Tab, kompozitor, myš, `window_stack.h`, `window_geometry.h` |
+| `desktop/shell/` | panel úloh, Start, ikony plochy, přihlášení, úvodní animace |
+| `desktop/apps/` | okna aplikací: Soubory, Web, Nastavení, Úlohy, Ochrana, EnoaK, Aktualizace, průvodce |
 
-Kernel implementuje `platform.h` v `kernel/desktop_platform.cpp`, simulátor v
-`desktop/sim/platform_host.cpp`. Simulátor pak běží na **stejném** kódu sezení
-jako EnoaOS. V `kernel/drivers/console.cpp` zůstane jen textový terminál a
-ovladač framebufferu.
+Veřejné rozhraní je zatím `kernel/drivers/console.h` (namespace `console`).
+Kernel linkuje všechny `desktop/**/*.cpp` kromě `desktop/sim/`.
+
+### Fáze 1b – sezení plochy přes `platform.h`
+
+Logika sezení z `kernel/shell.cpp` (`desktop_input`, `desktop_action`,
+Soubory, Web, Nastavení) se přesune do `desktop/shell/session.cpp` a se
+systémem bude mluvit jen přes `desktop/platform.h`: výpis složky, čtení
+souboru, mkdir, koš, uživatel, síť, čas, rozložení klávesnice, vypnutí.
+Kernel ho implementuje v `kernel/desktop_platform.cpp`, simulátor v
+`desktop/sim/platform_host.cpp` – simulátor pak běží na **stejném** sezení
+jako EnoaOS a `desktop/sim/session.cpp` zmizí.
 
 Hotovo, když: kernel se sestaví, projdou všechny dosavadní testy (`test-desktop`,
 `test-windows`, `test-dock`, `test`, `test-install`), simulátor používá sdílené
-sezení a `desktop/` nezávisí na ničem z `kernel/` kromě `platform.h`.
+sezení a `desktop/` nezávisí na ničem z `kernel/` kromě `console.h`, `keymap.h`
+a `platform.h`.
 
 ### Fáze 2 – plocha jako samostatný proces
 
@@ -95,4 +107,5 @@ při pádu restartuje; mezitím ukáže nouzový textový terminál.
 - Nový kód plochy patří do `desktop/`, ne do `kernel/`.
 - Každá změna se dá vyzkoušet v simulátoru (`make desktop-sim-win`,
   `make desktop-sim-test`) a má host test.
-- Kód v `desktop/` nesmí volat kernel přímo, jen přes `platform.h` (od fáze 1).
+- Kód v `desktop/` nesmí volat kernel přímo, jen přes `platform.h` (od fáze 1b).
+- Sdílený stav patří do `desktop/internal.h`; nový soubor do složky podle oblasti.
